@@ -1,7 +1,8 @@
 /**
  * onnxruntime-web の実行ファイル（WASM）を public/ort/ にコピーする。
  * ブラウザの紙スキャン（PaddleOCR）が /ort/ から読み込む。
- * コピー先は .gitignore 済み。dev / build の前に自動で実行される。
+ * public/ort はコミットしてあり（ビルド設定に依存せず配信できるように）、
+ * dev / build の前に、インストール済みのバージョンに合わせて更新される。
  */
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";

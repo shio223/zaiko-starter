@@ -52,9 +52,6 @@ yarn-error.log*
 /analysis_queries.txt
 /.mdbtools/
 
-# onnxruntime-web の実行ファイル（dev / build の前に scripts/copy-ort-assets.mjs がコピーする）
-/public/ort/
-
 # typescript
 *.tsbuildinfo
 next-env.d.ts
