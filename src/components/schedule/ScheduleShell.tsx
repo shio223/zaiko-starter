@@ -1,0 +1,117 @@
+"use client";
+
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { requestPaperScan } from "@/lib/utils/paper-scan-bridge";
+
+const MAIN_TABS = [
+  { href: "/schedule", label: "今日の配置", match: (path: string) => path === "/schedule" },
+  {
+    href: "/schedule/month",
+    label: "月間予定",
+    match: (path: string) => path === "/schedule/month",
+  },
+] as const;
+
+/** 在庫画面の Access 風フォントではなく、読みやすい日本語フォントを使う */
+const SCHEDULE_FONT_FAMILY =
+  '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", "Yu Gothic UI", sans-serif';
+
+const NAV_BASE =
+  "inline-flex min-h-16 flex-1 items-center justify-center rounded-xl px-4 text-xl font-bold sm:px-5 sm:text-2xl md:flex-none";
+
+function CameraNavIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-7 w-7 shrink-0">
+      <path
+        d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="13.5" r="3.5" fill="none" stroke="currentColor" strokeWidth="2" />
+    </svg>
+  );
+}
+
+/** スケジュール画面共通の枠（トップへ戻る・画面切り替え・紙スキャン） */
+export function ScheduleShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const onMembers = pathname === "/schedule/members";
+  /** 社員マスタではボードが無いため紙スキャンは無効（今日／月間でのみ開く） */
+  const paperScanAvailable =
+    pathname === "/schedule" || pathname === "/schedule/month";
+
+  return (
+    <div
+      className="min-h-screen bg-slate-100 text-slate-900"
+      style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
+    >
+      <header className="sticky top-0 z-30 border-b-2 border-emerald-200 bg-white shadow-sm print:static">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 px-3 py-3 sm:gap-3 sm:px-5">
+          <Link
+            href="/"
+            className="inline-flex min-h-16 items-center rounded-xl border-2 border-slate-300 bg-white px-4 text-xl font-bold text-slate-700 hover:bg-slate-50 active:bg-slate-100"
+          >
+            ← トップ画面へ
+          </Link>
+
+          <nav className="order-last flex w-full flex-wrap gap-2 md:order-none md:w-auto" aria-label="スケジュール画面">
+            {MAIN_TABS.map((tab) => {
+              const active = tab.match(pathname);
+              return (
+                <Link
+                  key={tab.href}
+                  href={tab.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`${NAV_BASE} ${
+                    active
+                      ? "bg-emerald-700 text-white shadow"
+                      : "bg-slate-200 text-slate-800 hover:bg-slate-300"
+                  }`}
+                >
+                  {tab.label}
+                </Link>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => requestPaperScan()}
+              disabled={!paperScanAvailable}
+              title={
+                paperScanAvailable
+                  ? "紙の予定を読み取る"
+                  : "今日の配置または月間予定の画面で利用できます"
+              }
+              className={`${NAV_BASE} gap-2 border-2 ${
+                paperScanAvailable
+                  ? "border-emerald-700 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 active:bg-emerald-200"
+                  : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+              }`}
+            >
+              <CameraNavIcon />
+              紙スキャン
+            </button>
+          </nav>
+
+          <Link
+            href="/schedule/members"
+            aria-current={onMembers ? "page" : undefined}
+            className={`ml-auto inline-flex min-h-16 items-center rounded-xl border-2 px-4 text-xl font-bold ${
+              onMembers
+                ? "border-emerald-700 bg-emerald-700 text-white shadow"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            社員マスタ
+          </Link>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-[1600px] px-3 py-4 sm:px-5">{children}</main>
+    </div>
+  );
+}

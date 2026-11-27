@@ -1,0 +1,81 @@
+/**
+ * スケジュール表示用の並び替え・担当者まわりの共通処理
+ */
+import type { Schedule, ScheduleEntryType, ScheduleMember } from "@/lib/types/schedule";
+
+const ENTRY_TYPE_ORDER: Record<ScheduleEntryType, number> = {
+  visit: 0,
+  office: 1,
+  off: 2,
+};
+
+/** 同じ日の中では「お客様先 → 事務所 → 休み」、その中は開始時刻 → 登録順 */
+export function compareSchedulesForDisplay(a: Schedule, b: Schedule): number {
+  if (a.schedule_date !== b.schedule_date) {
+    return a.schedule_date < b.schedule_date ? -1 : 1;
+  }
+  const typeDiff = ENTRY_TYPE_ORDER[a.entry_type] - ENTRY_TYPE_ORDER[b.entry_type];
+  if (typeDiff !== 0) {
+    return typeDiff;
+  }
+  const aTime = a.start_time ?? "99:99";
+  const bTime = b.start_time ?? "99:99";
+  if (aTime !== bTime) {
+    return aTime < bTime ? -1 : 1;
+  }
+  if (a.created_at === b.created_at) {
+    return 0;
+  }
+  return a.created_at < b.created_at ? -1 : 1;
+}
+
+export function groupSchedulesByDate(schedules: Schedule[]): Map<string, Schedule[]> {
+  const grouped = new Map<string, Schedule[]>();
+  for (const schedule of [...schedules].sort(compareSchedulesForDisplay)) {
+    const list = grouped.get(schedule.schedule_date);
+    if (list) {
+      list.push(schedule);
+    } else {
+      grouped.set(schedule.schedule_date, [schedule]);
+    }
+  }
+  return grouped;
+}
+
+export function compareMembers(a: ScheduleMember, b: ScheduleMember): number {
+  if (a.display_order !== b.display_order) {
+    return a.display_order - b.display_order;
+  }
+  return a.name.localeCompare(b.name, "ja");
+}
+
+/** 予定の担当者を社員マスタの表示順で返す（マスタに無いIDは除外） */
+export function membersOfSchedule(
+  schedule: Pick<Schedule, "member_ids">,
+  memberById: Map<string, ScheduleMember>
+): ScheduleMember[] {
+  return schedule.member_ids
+    .map((id) => memberById.get(id))
+    .filter((member): member is ScheduleMember => Boolean(member))
+    .sort(compareMembers);
+}
+
+const MAGNET_COLOR_CLASSES = [
+  "bg-sky-100 border-sky-400 text-sky-950",
+  "bg-amber-100 border-amber-400 text-amber-950",
+  "bg-emerald-100 border-emerald-400 text-emerald-950",
+  "bg-rose-100 border-rose-400 text-rose-950",
+  "bg-violet-100 border-violet-400 text-violet-950",
+  "bg-lime-100 border-lime-500 text-lime-950",
+  "bg-orange-100 border-orange-400 text-orange-950",
+  "bg-teal-100 border-teal-400 text-teal-950",
+] as const;
+
+/** 同じ人はどの画面でも同じ色のマグネットになるよう、IDから色を決める */
+export function magnetColorClass(memberId: string): string {
+  let hash = 0;
+  for (let i = 0; i < memberId.length; i += 1) {
+    hash = (hash * 31 + memberId.charCodeAt(i)) >>> 0;
+  }
+  return MAGNET_COLOR_CLASSES[hash % MAGNET_COLOR_CLASSES.length];
+}

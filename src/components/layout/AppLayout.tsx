@@ -14,7 +14,7 @@ export function AppLayout({ children, showBackToMenu = true }: AppLayoutProps) {
       <div className="app-layout-inner">
         {showBackToMenu && (
           <div className="mb-2">
-            <Link href="/">
+            <Link href="/menu">
               <AccessButton variant="blue">メインメニューへ</AccessButton>
             </Link>
           </div>

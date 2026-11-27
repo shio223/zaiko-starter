@@ -1,167 +1,111 @@
 /**
- * メインメニュー画面（Access版と同じ3列レイアウト）
- * 青=データ閲覧 / 緑=設定・マスタ / オレンジ=操作 / 赤=終了
+ * 共通トップ画面：「在庫管理」か「スケジュール管理」を選ぶ
+ * 在庫管理 → /menu（既存の在庫メインメニュー）
+ * スケジュール管理 → /schedule（今日の配置）
  */
-"use client";
+import Link from "next/link";
+import { LogoutButton } from "@/components/auth/LogoutButton";
 
-import { MainMenuHeader } from "@/components/menu/MainMenuHeader";
-import { MenuButton } from "@/components/menu/MenuButton";
-import {
-  BarcodeIcon,
-  DataTransferIcon,
-  ExitIcon,
-  HistoryIcon,
-  InventoryCountIcon,
-  InventoryListIcon,
-  InventoryStartIcon,
-  MasterIcon,
-  MonthlyMovementIcon,
-  SettingsIcon,
-  UnregisteredIcon,
-} from "@/components/menu/MenuIcons";
+const TOP_FONT_FAMILY =
+  '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", "Yu Gothic UI", sans-serif';
 
-/** 左列：青ボタン（在庫・履歴系） */
-const column1 = [
-  {
-    number: 1,
-    label: "在庫リスト",
-    href: "/inventory",
-    variant: "blue" as const,
-    Icon: InventoryListIcon,
-  },
-  {
-    number: 2,
-    label: "月別移動量",
-    href: "/monthly-movement",
-    variant: "blue" as const,
-    Icon: MonthlyMovementIcon,
-  },
-  {
-    number: 3,
-    label: "入出庫履歴",
-    href: "/history",
-    variant: "blue" as const,
-    Icon: HistoryIcon,
-  },
-  {
-    number: 4,
-    label: "棚卸リスト",
-    href: "/inventory-count",
-    variant: "blue" as const,
-    Icon: InventoryCountIcon,
-  },
-];
-
-/** 中央列：緑ボタン（設定・マスタ系） */
-const column2 = [
-  {
-    number: 5,
-    label: "環境設定",
-    href: "/settings",
-    variant: "green" as const,
-    Icon: SettingsIcon,
-  },
-  {
-    number: 6,
-    label: "マスタ保守",
-    href: "/master",
-    variant: "green" as const,
-    Icon: MasterIcon,
-  },
-  {
-    number: 7,
-    label: "未登録リスト",
-    href: "/unregistered",
-    variant: "green" as const,
-    Icon: UnregisteredIcon,
-  },
-  {
-    number: 8,
-    label: "バーコード印刷",
-    href: "/barcode",
-    variant: "green" as const,
-    Icon: BarcodeIcon,
-  },
-];
-
-/** 右列：オレンジボタン（操作系）＋終了ボタン */
-const column3 = [
-  {
-    number: 9,
-    label: "データ転送",
-    href: "/data-transfer",
-    variant: "orange" as const,
-    Icon: DataTransferIcon,
-  },
-  {
-    number: 10,
-    label: "棚卸開始",
-    href: "/inventory-start",
-    variant: "orange" as const,
-    Icon: InventoryStartIcon,
-  },
-];
-
-export default function MainMenuPage() {
+function BoxIcon() {
   return (
-    <div className="menu-screen">
-      <div className="menu-window">
-        <MainMenuHeader />
+    <svg
+      viewBox="0 0 48 48"
+      width={52}
+      height={52}
+      aria-hidden="true"
+      className="top-choice-icon top-choice-icon-inventory"
+    >
+      <path
+        d="M24 4 6 13v22l18 9 18-9V13L24 4Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M6 13l18 9 18-9M24 22v22"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
-        <div className="menu-body">
-          <div className="menu-columns">
-            <div className="menu-column">
-              {column1.map((item) => (
-                <MenuButton
-                  key={item.number}
-                  number={item.number}
-                  label={item.label}
-                  href={item.href}
-                  variant={item.variant}
-                  icon={<item.Icon className="menu-icon-svg" />}
-                />
-              ))}
-            </div>
+function CalendarIcon() {
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      width={52}
+      height={52}
+      aria-hidden="true"
+      className="top-choice-icon top-choice-icon-schedule"
+    >
+      <rect
+        x="5"
+        y="9"
+        width="38"
+        height="34"
+        rx="4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3"
+      />
+      <path
+        d="M5 19h38M15 4v10M33 4v10"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
+      <path
+        d="M13 27h6M21 27h6M29 27h6M13 35h6M21 35h6"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
-            <div className="menu-column">
-              {column2.map((item) => (
-                <MenuButton
-                  key={item.number}
-                  number={item.number}
-                  label={item.label}
-                  href={item.href}
-                  variant={item.variant}
-                  icon={<item.Icon className="menu-icon-svg" />}
-                />
-              ))}
-            </div>
-
-            <div className="menu-column menu-column-right">
-              {column3.map((item) => (
-                <MenuButton
-                  key={item.number}
-                  number={item.number}
-                  label={item.label}
-                  href={item.href}
-                  variant={item.variant}
-                  icon={<item.Icon className="menu-icon-svg" />}
-                />
-              ))}
-
-              {/* 終了ボタンを右列の下に配置（Access版と同じ） */}
-              <div className="menu-spacer" aria-hidden="true" />
-
-              <MenuButton
-                number={11}
-                label="終　了"
-                variant="red"
-                icon={<ExitIcon className="menu-icon-svg" />}
-                onClick={() => window.close()}
-              />
-            </div>
+export default function TopPage() {
+  return (
+    <main className="top-choice-page" style={{ fontFamily: TOP_FONT_FAMILY }}>
+      <div className="top-choice-inner">
+        <header className="top-choice-header">
+          <div className="top-choice-header-row">
+            <p className="top-choice-brand">Zaiko STARTER</p>
+            <LogoutButton />
           </div>
+          <h1 className="top-choice-title">業務管理システム</h1>
+          <p className="top-choice-subtitle">使う業務を選んでください</p>
+        </header>
+
+        <div className="top-choice-grid">
+          <Link href="/menu" className="top-choice-card top-choice-card-inventory">
+            <span className="top-choice-icon-wrap top-choice-icon-wrap-inventory">
+              <BoxIcon />
+            </span>
+            <span className="top-choice-card-title">在庫管理</span>
+            <span className="top-choice-card-desc">在庫確認・入出庫管理</span>
+          </Link>
+
+          <Link
+            href="/schedule"
+            className="top-choice-card top-choice-card-schedule"
+          >
+            <span className="top-choice-icon-wrap top-choice-icon-wrap-schedule">
+              <CalendarIcon />
+            </span>
+            <span className="top-choice-card-title">スケジュール管理</span>
+            <span className="top-choice-card-desc">今日の配置・月間予定</span>
+          </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

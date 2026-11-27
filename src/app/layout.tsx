@@ -6,8 +6,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Zaiko STARTER - 在庫管理システム",
-  description: "在庫管理システム Zaiko STARTER Web版",
+  title: "Zaiko STARTER - 業務管理システム",
+  description: "在庫管理・スケジュール管理 Zaiko STARTER Web版",
 };
 
 export default function RootLayout({

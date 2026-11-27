@@ -38,6 +38,427 @@ body {
   color: #000;
 }
 
+/*
+ * ログイン画面（/login）— 共通トップと同系の業務用スタイル
+ */
+.auth-login-page {
+  box-sizing: border-box;
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  background: #f7f8fa;
+  color: #0f172a;
+}
+
+.auth-login-card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 460px;
+  padding: 36px 28px 28px;
+  border: 2px solid #e2e8f0;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.auth-login-header {
+  margin-bottom: 28px;
+  text-align: center;
+}
+
+.auth-login-brand {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 0.04em;
+  color: #64748b;
+}
+
+.auth-login-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.auth-login-subtitle {
+  margin: 12px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.auth-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auth-login-label {
+  margin-top: 10px;
+  font-size: 15px;
+  font-weight: bold;
+  color: #334155;
+}
+
+.auth-login-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 14px;
+  border: 2px solid #94a3b8;
+  border-radius: 12px;
+  background: #fff;
+  /* 16px以上で iOS の自動ズームを防ぐ */
+  font-size: 16px;
+  line-height: 1.4;
+  color: #0f172a;
+}
+
+.auth-login-input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
+}
+
+.auth-login-input:disabled {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.auth-login-password-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.auth-login-input-password {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.auth-login-toggle {
+  flex: 0 0 auto;
+  min-width: 76px;
+  min-height: 52px;
+  padding: 0 12px;
+  border: 2px solid #94a3b8;
+  border-radius: 12px;
+  background: #f8fafc;
+  font-size: 15px;
+  font-weight: bold;
+  color: #334155;
+  cursor: pointer;
+}
+
+.auth-login-toggle:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.auth-login-toggle:focus-visible {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
+}
+
+.auth-login-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.auth-login-error {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 2px solid #fecaca;
+  border-radius: 12px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 15px;
+  font-weight: bold;
+  line-height: 1.5;
+}
+
+.auth-login-submit {
+  margin-top: 18px;
+  min-height: 56px;
+  border: none;
+  border-radius: 14px;
+  background: #1d4ed8;
+  color: #fff;
+  font-size: 18px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.auth-login-submit:hover:not(:disabled) {
+  background: #1e40af;
+}
+
+.auth-login-submit:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35);
+}
+
+.auth-login-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.top-choice-logout {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 2px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  color: #475569;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.top-choice-logout:hover:not(:disabled) {
+  background: #f8fafc;
+  color: #0f172a;
+  border-color: #94a3b8;
+}
+
+.top-choice-logout:focus-visible {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
+}
+
+.top-choice-logout:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/*
+ * 共通トップ画面（/）専用
+ * Tailwind ユーティリティに依存せず、SVG の肥大化やカード崩れを防ぐ
+ */
+.top-choice-page {
+  box-sizing: border-box;
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  background: #f7f8fa;
+  color: #0f172a;
+}
+
+.top-choice-inner {
+  width: 100%;
+  max-width: 960px;
+}
+
+.top-choice-header {
+  margin-bottom: 32px;
+  text-align: center;
+}
+
+.top-choice-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.top-choice-brand {
+  margin: 0;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  text-align: left;
+}
+
+.top-choice-title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.top-choice-subtitle {
+  margin: 12px 0 0;
+  font-size: 16px;
+  color: #475569;
+}
+
+.top-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+}
+
+.top-choice-card {
+  box-sizing: border-box;
+  display: flex;
+  min-height: 220px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px 28px;
+  border: 2px solid #e2e8f0;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.top-choice-card:hover {
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+
+.top-choice-card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
+}
+
+.top-choice-card:active {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.top-choice-card-inventory {
+  border-color: #bfdbfe;
+}
+
+.top-choice-card-inventory:hover {
+  border-color: #3b82f6;
+}
+
+.top-choice-card-schedule {
+  border-color: #a7f3d0;
+}
+
+.top-choice-card-schedule:hover {
+  border-color: #10b981;
+}
+
+.top-choice-icon-wrap {
+  display: flex;
+  width: 72px;
+  height: 72px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+}
+
+.top-choice-icon-wrap-inventory {
+  background: #eff6ff;
+}
+
+.top-choice-icon-wrap-schedule {
+  background: #ecfdf5;
+}
+
+.top-choice-icon {
+  display: block;
+  width: 52px;
+  height: 52px;
+  max-width: 52px;
+  max-height: 52px;
+  flex-shrink: 0;
+}
+
+.top-choice-icon-inventory {
+  color: #1d4ed8;
+}
+
+.top-choice-icon-schedule {
+  color: #047857;
+}
+
+.top-choice-card-title {
+  font-size: 24px;
+  font-weight: bold;
+  line-height: 1.3;
+}
+
+.top-choice-card-inventory .top-choice-card-title {
+  color: #1e40af;
+}
+
+.top-choice-card-schedule .top-choice-card-title {
+  color: #065f46;
+}
+
+.top-choice-card-desc {
+  font-size: 15px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+@media (min-width: 640px) {
+  .top-choice-title {
+    font-size: 32px;
+  }
+
+  .top-choice-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+  }
+
+  .top-choice-card {
+    min-height: 240px;
+    padding: 32px;
+  }
+}
+
+@media (max-width: 639px) {
+  .auth-login-page,
+  .top-choice-page {
+    padding: 20px 14px;
+    align-items: flex-start;
+    padding-top: 36px;
+  }
+
+  .auth-login-card {
+    padding: 28px 18px 22px;
+  }
+
+  .top-choice-header {
+    margin-bottom: 24px;
+  }
+
+  .top-choice-title {
+    font-size: 26px;
+  }
+
+  .top-choice-card {
+    min-height: 180px;
+    padding: 22px 20px;
+  }
+
+  .top-choice-icon-wrap {
+    width: 64px;
+    height: 64px;
+  }
+
+  .top-choice-icon {
+    width: 44px;
+    height: 44px;
+    max-width: 44px;
+    max-height: 44px;
+  }
+
+  .top-choice-card-title {
+    font-size: 22px;
+  }
+}
+
 /* Access風の立体的ボタン */
 .btn-access {
   display: inline-flex;
@@ -438,7 +859,9 @@ body {
   color: #000;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 0.4mm;
+  overflow: hidden;
   break-inside: avoid;
   page-break-inside: avoid;
 }
@@ -448,6 +871,7 @@ body {
 }
 
 .barcode-label-shelf {
+  flex: 0 0 auto;
   font-size: 19px;
   font-weight: 800;
   line-height: 1.1;
@@ -459,6 +883,7 @@ body {
 }
 
 .barcode-label-name {
+  flex: 0 0 auto;
   font-size: 15px;
   font-weight: 800;
   line-height: 1.15;
@@ -470,19 +895,24 @@ body {
 
 .barcode-label-code {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   width: 100%;
+  min-height: 0;
   margin-bottom: 0;
+  overflow: hidden;
   break-inside: avoid;
   page-break-inside: avoid;
 }
 
 .barcode-label-code svg {
-  width: 100%;
+  /* width:100% + height:auto だと短い品番で縦に拡大し棚番を押し出すため、高さ上限を固定 */
+  width: auto;
   max-width: 55mm;
   height: auto;
+  max-height: 9mm;
   display: block;
 }
 
@@ -501,6 +931,7 @@ body {
 }
 
 .barcode-label-part {
+  flex: 0 0 auto;
   font-size: 17px;
   font-weight: 800;
   line-height: 1.1;
@@ -608,7 +1039,9 @@ body {
     box-shadow: none !important;
     display: flex !important;
     flex-direction: column !important;
-    justify-content: space-between !important;
+    justify-content: flex-start !important;
+    gap: 0.4mm !important;
+    overflow: hidden !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
     page-break-after: always;

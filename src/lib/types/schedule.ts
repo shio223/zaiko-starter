@@ -1,0 +1,89 @@
+/**
+ * スケジュール管理（今日の配置 / 月間予定）の型定義
+ * DB: supabase/migrations/016_create_schedules.sql
+ */
+
+/** visit=お客様先 / office=事務所 / off=休み */
+export type ScheduleEntryType = "visit" | "office" | "off";
+
+/** manual=手動登録 / maintenance=保守管理システム由来（将来） */
+export type ScheduleSourceType = "manual" | "maintenance";
+
+export type ScheduleMember = {
+  id: string;
+  name: string;
+  display_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Schedule = {
+  id: string;
+  /** YYYY-MM-DD */
+  schedule_date: string;
+  entry_type: ScheduleEntryType;
+  /** 依頼者 */
+  customer_name: string;
+  /** 出頭先（現場・実際に訪問する場所） */
+  site_name: string;
+  equipment_name: string;
+  inspection_type: string;
+  /** HH:MM（未入力は null） */
+  start_time: string | null;
+  end_time: string | null;
+  notes: string;
+  source_type: ScheduleSourceType;
+  source_id: string | null;
+  /** 帰社日時（null = 未帰社）。お客様先の予定だけ。保存は set_schedule_returned で行う */
+  returned_at: string | null;
+  created_at: string;
+  updated_at: string;
+  member_ids: string[];
+};
+
+/** 画面から保存する内容（source_type / source_id は画面から変更しない） */
+export type ScheduleInput = {
+  schedule_date: string;
+  entry_type: ScheduleEntryType;
+  customer_name: string;
+  site_name: string;
+  equipment_name: string;
+  inspection_type: string;
+  start_time: string | null;
+  end_time: string | null;
+  notes: string;
+  member_ids: string[];
+};
+
+export const SCHEDULE_ENTRY_TYPE_LABELS: Record<ScheduleEntryType, string> = {
+  visit: "お客様先",
+  office: "事務所",
+  off: "休み",
+};
+
+/** 点検区分のよく使う候補（自由入力も可） */
+export const INSPECTION_TYPE_PRESETS = ["1年点検", "2年点検", "3年点検"] as const;
+
+type ScheduleNameFields = Pick<Schedule, "entry_type" | "customer_name" | "site_name">;
+
+/** 予定の見出し（お客様先は出頭先、空なら依頼者。それ以外は「事務所」「休み」） */
+export function scheduleTitle(schedule: ScheduleNameFields): string {
+  if (schedule.entry_type === "visit") {
+    return schedule.site_name.trim() || schedule.customer_name.trim();
+  }
+  return SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type];
+}
+
+/**
+ * 見出しの下に「依頼者：○○」として添える依頼者名。
+ * 出頭先が見出しになっているときだけ返す（依頼者が見出しのときは二重に出さない）。
+ */
+export function scheduleRequesterNote(schedule: ScheduleNameFields): string {
+  if (schedule.entry_type !== "visit") {
+    return "";
+  }
+  const site = schedule.site_name.trim();
+  const customer = schedule.customer_name.trim();
+  return site && customer && site !== customer ? customer : "";
+}

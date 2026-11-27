@@ -1,0 +1,536 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { deleteSchedule, saveSchedule } from "@/lib/supabase/schedules";
+import {
+  INSPECTION_TYPE_PRESETS,
+  SCHEDULE_ENTRY_TYPE_LABELS,
+  scheduleTitle,
+  type Schedule,
+  type ScheduleEntryType,
+  type ScheduleMember,
+} from "@/lib/types/schedule";
+import { compareMembers } from "@/lib/utils/schedule";
+import { formatFullDate, isValidDateKey } from "@/lib/utils/schedule-date";
+
+/** 紙スキャン OCR から渡す新規予定の初期値（編集時は使わない） */
+export type ScheduleOcrFormDraft = {
+  schedule_date: string;
+  customer_name: string;
+  site_name: string;
+  equipment_name: string;
+  inspection_type: string;
+  member_ids: string[];
+  /** HH:MM。未読み取りは空文字 */
+  start_time?: string;
+  /** HH:MM。未読み取りは空文字 */
+  end_time?: string;
+  notes?: string;
+  /** 年を月間予定から補完した */
+  dateYearAssumed?: boolean;
+  /** 日付が未確定（利用者が日付を選ぶまで保存不可） */
+  dateMissing?: boolean;
+};
+export type ScheduleDialogTarget = {
+  /** 編集する予定（新規のときは undefined） */
+  schedule?: Schedule;
+  /** 新規のときの初期日付 */
+  date: string;
+  /** 新規のときの初期の種類 */
+  entryType?: ScheduleEntryType;
+  /** OCR からの初期値（優先度: 編集データ > OCR > 通常の新規） */
+  ocrDraft?: ScheduleOcrFormDraft;
+};
+
+type ScheduleFormDialogProps = {
+  target: ScheduleDialogTarget;
+  members: ScheduleMember[];
+  /** 画面で読み込み済みの予定（同じ日にすでに配置されている人の表示に使う） */
+  loadedSchedules: Schedule[];
+  onClose: () => void;
+  onSaved: () => void;
+};
+
+const ENTRY_TYPE_BUTTON_CLASSES: Record<ScheduleEntryType, { on: string; off: string }> = {
+  visit: {
+    on: "border-blue-700 bg-blue-700 text-white",
+    off: "border-blue-300 bg-white text-blue-800",
+  },
+  office: {
+    on: "border-emerald-700 bg-emerald-700 text-white",
+    off: "border-emerald-300 bg-white text-emerald-800",
+  },
+  off: {
+    on: "border-slate-600 bg-slate-600 text-white",
+    off: "border-slate-300 bg-white text-slate-700",
+  },
+};
+
+const INPUT_CLASS =
+  "w-full max-w-full rounded-xl border-2 border-slate-300 bg-white px-4 py-3 text-xl focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-200";
+const LABEL_CLASS = "mb-2 block text-xl font-bold text-slate-800";
+const SECTION_CLASS = "rounded-2xl border-2 border-slate-200 bg-slate-50/80 p-4 space-y-4";
+
+/** 予定の追加・編集（今日の配置・月間予定で共用） */
+export function ScheduleFormDialog({
+  target,
+  members,
+  loadedSchedules,
+  onClose,
+  onSaved,
+}: ScheduleFormDialogProps) {
+  const editing = target.schedule;
+  const ocr = !editing ? target.ocrDraft : undefined;
+
+  const [entryType, setEntryType] = useState<ScheduleEntryType>(
+    editing?.entry_type ?? target.entryType ?? "visit"
+  );
+  const [date, setDate] = useState(
+    editing?.schedule_date ?? (ocr?.schedule_date || (ocr?.dateMissing ? "" : target.date))
+  );
+  const [siteName, setSiteName] = useState(editing?.site_name ?? ocr?.site_name ?? "");
+  const [customerName, setCustomerName] = useState(
+    editing?.customer_name ?? ocr?.customer_name ?? ""
+  );
+  const [equipmentName, setEquipmentName] = useState(
+    editing?.equipment_name ?? ocr?.equipment_name ?? ""
+  );
+  const [inspectionType, setInspectionType] = useState(
+    editing?.inspection_type ?? ocr?.inspection_type ?? ""
+  );
+  const [startTime, setStartTime] = useState(
+    editing?.start_time ?? ocr?.start_time ?? ""
+  );
+  const [endTime, setEndTime] = useState(editing?.end_time ?? ocr?.end_time ?? "");
+  const [notes, setNotes] = useState(editing?.notes ?? ocr?.notes ?? "");
+  const [memberIds, setMemberIds] = useState<string[]>(
+    editing?.member_ids ?? ocr?.member_ids ?? []
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fromOcr = Boolean(ocr);
+
+  // 入力を直したら、前回の入力エラー表示は消す
+  useEffect(() => {
+    setError(null);
+  }, [entryType, date, siteName, customerName, memberIds, startTime, endTime]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [busy, onClose]);
+
+  // 非表示にした人でも、この予定にすでに入っている人は選択肢に残す
+  const selectableMembers = useMemo(
+    () =>
+      members
+        .filter((member) => member.is_active || memberIds.includes(member.id))
+        .sort(compareMembers),
+    [members, memberIds]
+  );
+
+  // 同じ日に他の予定へ配置済みの人 → その予定名
+  const placedElsewhere = useMemo(() => {
+    const placed = new Map<string, string[]>();
+    for (const schedule of loadedSchedules) {
+      if (schedule.schedule_date !== date || schedule.id === editing?.id) {
+        continue;
+      }
+      for (const memberId of schedule.member_ids) {
+        placed.set(memberId, [...(placed.get(memberId) ?? []), scheduleTitle(schedule)]);
+      }
+    }
+    return placed;
+  }, [loadedSchedules, date, editing?.id]);
+
+  const toggleMember = (memberId: string) => {
+    setMemberIds((current) =>
+      current.includes(memberId)
+        ? current.filter((id) => id !== memberId)
+        : [...current, memberId]
+    );
+  };
+
+  const validate = (): string | null => {
+    if (!isValidDateKey(date)) {
+      return "日付を選んでください。";
+    }
+    if (entryType === "visit" && !siteName.trim() && !customerName.trim()) {
+      return "出頭先または依頼者を入力してください。";
+    }
+    if (entryType !== "visit" && memberIds.length === 0) {
+      return `${SCHEDULE_ENTRY_TYPE_LABELS[entryType]}の人を選んでください。`;
+    }
+    if (startTime && endTime && endTime < startTime) {
+      return "終わりの時刻は、始まりの時刻より後にしてください。";
+    }
+    return null;
+  };
+
+  const handleSave = async () => {
+    const message = validate();
+    if (message) {
+      setError(message);
+      return;
+    }
+
+    const isVisit = entryType === "visit";
+    setBusy(true);
+    setError(null);
+    try {
+      await saveSchedule(
+        {
+          schedule_date: date,
+          entry_type: entryType,
+          customer_name: isVisit ? customerName.trim() : "",
+          site_name: isVisit ? siteName.trim() : "",
+          equipment_name: isVisit ? equipmentName.trim() : "",
+          inspection_type: isVisit ? inspectionType.trim() : "",
+          start_time: startTime || null,
+          end_time: endTime || null,
+          notes: notes.trim(),
+          member_ids: memberIds,
+        },
+        editing?.id
+      );
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存できませんでした。");
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!editing) {
+      return;
+    }
+    if (!window.confirm(`「${scheduleTitle(editing)}」の予定を消します。よろしいですか？`)) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteSchedule(editing.id);
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "消せませんでした。");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="schedule-dialog-title"
+    >
+      <div className="flex max-h-[100dvh] w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+          <h2 id="schedule-dialog-title" className="text-2xl font-bold sm:text-3xl">
+            {editing ? "予定を見る・直す" : "予定を追加"}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="min-h-14 rounded-xl border-2 border-slate-300 px-5 text-xl font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            閉じる
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 sm:py-5">
+          {editing?.source_type === "maintenance" && (
+            <p className="rounded-xl bg-amber-100 px-4 py-3 text-lg text-amber-900">
+              この予定は保守管理システムから作られた予定です。
+            </p>
+          )}
+
+          {fromOcr && (
+            <p className="rounded-xl border-2 border-emerald-200 bg-emerald-50 px-4 py-3 text-lg text-emerald-950">
+              紙の読み取り結果を反映しています。内容を確認してから「保存する」を押してください。
+              {ocr?.dateYearAssumed && (
+                <span className="mt-1 block font-bold">
+                  ※ 日付の年は表示中の月間予定から補完しています。正しい年か確認してください。
+                </span>
+              )}
+              {(ocr?.dateMissing || !isValidDateKey(date)) && (
+                <span className="mt-1 block font-bold text-red-700">
+                  ※ 日付が未確認です。日付を選ぶまで保存できません。
+                </span>
+              )}
+            </p>
+          )}
+
+          <div className={SECTION_CLASS}>
+            <section>
+              <span className={LABEL_CLASS}>予定区分</span>
+              <div className="grid grid-cols-3 gap-2">
+                {(Object.keys(SCHEDULE_ENTRY_TYPE_LABELS) as ScheduleEntryType[]).map((type) => {
+                  const selected = entryType === type;
+                  const colors = ENTRY_TYPE_BUTTON_CLASSES[type];
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => setEntryType(type)}
+                      aria-pressed={selected}
+                      className={`min-h-14 rounded-xl border-2 text-xl font-bold sm:min-h-16 sm:text-2xl ${selected ? colors.on : colors.off}`}
+                    >
+                      {SCHEDULE_ENTRY_TYPE_LABELS[type]}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section>
+              <label htmlFor="schedule-date" className={LABEL_CLASS}>
+                日付
+                {isValidDateKey(date) && (
+                  <span className="ml-3 font-normal text-slate-600">{formatFullDate(date)}</span>
+                )}
+              </label>
+              <input
+                id="schedule-date"
+                type="date"
+                value={date}
+                onChange={(event) => setDate(event.target.value)}
+                className={`${INPUT_CLASS} sm:max-w-xs`}
+              />
+            </section>
+          </div>
+
+          {entryType === "visit" && (
+            <div className={SECTION_CLASS}>
+              <p className="text-lg text-slate-600">
+                出頭先と依頼者は、<span className="font-bold text-red-600">どちらか一方は必ず</span>
+                入力してください。
+              </p>
+              <section>
+                <label htmlFor="schedule-site" className={LABEL_CLASS}>
+                  出頭先
+                  <span className="ml-2 text-lg font-normal text-slate-600">（実際に行く工場・現場）</span>
+                </label>
+                <input
+                  id="schedule-site"
+                  type="text"
+                  value={siteName}
+                  onChange={(event) => setSiteName(event.target.value)}
+                  placeholder="例：△△製薬 ○○工場"
+                  className={INPUT_CLASS}
+                />
+              </section>
+
+              <section>
+                <label htmlFor="schedule-customer" className={LABEL_CLASS}>
+                  依頼者
+                </label>
+                <input
+                  id="schedule-customer"
+                  type="text"
+                  value={customerName}
+                  onChange={(event) => setCustomerName(event.target.value)}
+                  placeholder="例：○○産業株式会社"
+                  className={INPUT_CLASS}
+                />
+              </section>
+            </div>
+          )}
+
+          {entryType === "visit" && (
+            <div className={SECTION_CLASS}>
+              <section>
+                <label htmlFor="schedule-equipment" className={LABEL_CLASS}>
+                  作業・機器
+                  <span className="ml-2 text-lg font-normal text-slate-600">（型番など）</span>
+                </label>
+                <input
+                  id="schedule-equipment"
+                  type="text"
+                  value={equipmentName}
+                  onChange={(event) => setEquipmentName(event.target.value)}
+                  placeholder="例：VS1060ADIII-55"
+                  className={INPUT_CLASS}
+                />
+              </section>
+
+              <section>
+                <label htmlFor="schedule-inspection" className={LABEL_CLASS}>
+                  点検区分
+                </label>
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {INSPECTION_TYPE_PRESETS.map((preset) => {
+                    const selected = inspectionType === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setInspectionType(selected ? "" : preset)}
+                        aria-pressed={selected}
+                        className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
+                          selected
+                            ? "border-orange-700 bg-orange-600 text-white"
+                            : "border-orange-300 bg-white text-orange-800"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  id="schedule-inspection"
+                  type="text"
+                  value={inspectionType}
+                  onChange={(event) => setInspectionType(event.target.value)}
+                  placeholder="その他はここに入力（例：5年点検）"
+                  className={INPUT_CLASS}
+                />
+              </section>
+            </div>
+          )}
+
+          <div className={SECTION_CLASS}>
+            <section>
+              <span className={LABEL_CLASS}>
+                {entryType === "visit" ? "担当者" : `${SCHEDULE_ENTRY_TYPE_LABELS[entryType]}の人`}
+                <span className="ml-2 text-lg font-normal text-slate-600">（何人でも選べます）</span>
+              </span>
+              {selectableMembers.length === 0 ? (
+                <p className="rounded-xl bg-white px-4 py-3 text-lg text-slate-700">
+                  社員が登録されていません。「社員マスタ」から追加してください。
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                  {selectableMembers.map((member) => {
+                    const selected = memberIds.includes(member.id);
+                    const placedAt = placedElsewhere.get(member.id);
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        onClick={() => toggleMember(member.id)}
+                        aria-pressed={selected}
+                        className={`flex min-h-16 flex-col items-center justify-center rounded-xl border-2 px-2 py-2 ${
+                          selected
+                            ? "border-emerald-800 bg-emerald-700 text-white"
+                            : "border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span className="text-2xl font-bold">
+                          {selected ? "✓ " : ""}
+                          {member.name}
+                        </span>
+                        {placedAt && (
+                          <span
+                            className={`mt-1 text-base leading-tight ${selected ? "text-emerald-100" : "text-orange-700"}`}
+                          >
+                            配置済：{placedAt.join("・")}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <div className={SECTION_CLASS}>
+            <section>
+              <span className={LABEL_CLASS}>
+                開始・終了時刻
+                <span className="ml-2 text-lg font-normal text-slate-600">（なくてもOK）</span>
+              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="time"
+                  aria-label="開始時刻"
+                  value={startTime}
+                  onChange={(event) => setStartTime(event.target.value)}
+                  className={`${INPUT_CLASS} w-auto min-w-[9rem]`}
+                />
+                <span className="text-2xl text-slate-500">〜</span>
+                <input
+                  type="time"
+                  aria-label="終了時刻"
+                  value={endTime}
+                  onChange={(event) => setEndTime(event.target.value)}
+                  className={`${INPUT_CLASS} w-auto min-w-[9rem]`}
+                />
+                {(startTime || endTime) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStartTime("");
+                      setEndTime("");
+                    }}
+                    className="min-h-14 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg text-slate-700"
+                  >
+                    時間を消す
+                  </button>
+                )}
+              </div>
+            </section>
+
+            <section>
+              <label htmlFor="schedule-notes" className={LABEL_CLASS}>
+                備考
+              </label>
+              <textarea
+                id="schedule-notes"
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                rows={3}
+                className={INPUT_CLASS}
+              />
+            </section>
+          </div>
+        </div>
+
+        <div className="border-t-2 border-slate-200 bg-white px-4 py-4 sm:px-5">
+          {error && (
+            <p className="mb-3 rounded-xl border-2 border-red-200 bg-red-50 px-4 py-3 text-lg font-bold text-red-800" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={busy}
+              className="min-h-16 flex-1 rounded-xl bg-emerald-700 px-8 text-2xl font-bold text-white shadow hover:bg-emerald-800 disabled:opacity-60 sm:flex-none"
+            >
+              {busy ? "保存中…" : "保存する"}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              className="min-h-16 rounded-xl border-2 border-slate-400 bg-white px-6 text-xl font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              キャンセル
+            </button>
+            {editing && (
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={busy}
+                className="ml-auto min-h-16 rounded-xl border-2 border-red-500 bg-red-50 px-5 text-xl font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
+              >
+                削除
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
