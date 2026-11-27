@@ -1,0 +1,8 @@
+紙スキャン（文字認識）で使用しているモデルについて
+
+- ppocrv5_mobile_rec.onnx : PP-OCRv5 mobile 文字認識モデル（ONNX 形式）
+  配布元: PaddlePaddle 公式（Hugging Face: PaddlePaddle/PP-OCRv5_mobile_rec_onnx）
+  ライセンス: Apache License 2.0
+- ppocrv5_dict.txt : 上記モデルの文字辞書（inference.yml の character_dict を JSON 配列にしたもの）
+
+ブラウザ内（onnxruntime-web, MIT License）で実行します。写真は外部へ送信しません。
