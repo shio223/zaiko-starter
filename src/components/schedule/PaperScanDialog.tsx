@@ -1,65 +1,166 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import type { LoggerMessage, Worker as OcrWorker } from "tesseract.js";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { PaperScanLegacyDialog } from "@/components/schedule/PaperScanLegacyDialog";
 import type { ScheduleOcrFormDraft } from "@/components/schedule/ScheduleFormDialog";
-import type { ScheduleMember } from "@/lib/types/schedule";
-import { compareMembers } from "@/lib/utils/schedule";
+import { buildDictionary, EMPTY_DICTIONARY, type ScanDictionary } from "@/lib/ocr/candidates";
 import {
-  parseScheduleOcrText,
-  type ScheduleOcrDraft,
-} from "@/lib/utils/schedule-ocr";
+  decodeImageFile,
+  fileToJpegBlob,
+  rgbaToDataUrl,
+  rgbaToJpegBlob,
+} from "@/lib/ocr/browser-image";
+import type { Rgba } from "@/lib/ocr/image-ops";
+import { loadRecognizer } from "@/lib/ocr/ppocr-browser";
+import { scanPhoto, type ScannedSlip } from "@/lib/ocr/scan-engine";
+import { LOW_CONFIDENCE, type TextField } from "@/lib/ocr/slip-parse";
+import { savePaperScan } from "@/lib/supabase/paper-scans";
+import { scheduleDictionarySource } from "@/lib/supabase/schedule-dictionary";
+import { saveSchedule } from "@/lib/supabase/schedules";
+import type { ScheduleMember } from "@/lib/types/schedule";
+import { isValidDateKey, todayDateKey } from "@/lib/utils/schedule-date";
+import { compareMembers } from "@/lib/utils/schedule";
 
 type PaperScanDialogProps = {
   onClose: () => void;
-  /** 担当者の自動判定・選択用（有効な社員マスタ） */
+  /** 担当者の選択用（有効な社員マスタ） */
   members: ScheduleMember[];
-  /** 年なし日付の補完に使う年（月間予定の表示年） */
+  /** 従来方式（簡易）で使う、年なし日付の補完に使う年 */
   defaultYear: number;
-  /** 「予定登録へ」で確認済みの下書きを渡す */
+  /** 「詳細フォームで開く」で、確認済みの下書きを予定登録フォームへ渡す */
   onRegister: (draft: ScheduleOcrFormDraft) => void;
+  /** 予定を登録したあとに呼ぶ（画面の予定一覧を読み直す） */
+  onSaved?: () => void;
 };
 
-/**
- * select      = 撮影 / 写真選択を待っている
- * preview     = 画像を選んで確認中
- * recognizing = ブラウザ内で文字を読み取り中
- * result      = 項目別の読み取り結果を確認・修正
- * error       = 読み取りに失敗した
- */
-type ScanStep = "select" | "preview" | "recognizing" | "result" | "error";
-
-type SelectedImage = {
-  file: File;
-  /** ブラウザ内だけで使うプレビュー用 URL（サーバーへは送らない） */
-  url: string;
+type CardForm = {
+  date: string;
+  customer: string;
+  site: string;
+  equipment: string;
+  inspection: string;
+  notes: string;
+  memberIds: string[];
 };
 
-type OcrProgress = {
-  /** 文字の読み取り本体に入ったか（それまではエンジン・言語データの準備中） */
-  recognizing: boolean;
-  percent: number;
-  /** このポップアップで初めての読み取り（エンジン・言語データの準備がある） */
-  firstRun: boolean;
+type CardStatus = "editing" | "saving" | "registered";
+
+type SlipCard = {
+  key: string;
+  batchId: string;
+  photoName: string;
+  scan: ScannedSlip;
+  /** 補正後の用紙の画像（表示用） */
+  slipUrl: string;
+  /** 項目ごとの該当部分の画像（表示用） */
+  cellUrls: { date: string; requester: string; site: string; work: string };
+  /** 読み取り直後の値（修正されたかの判定用） */
+  initial: CardForm;
+  form: CardForm;
+  status: CardStatus;
+  error: string | null;
+  notice: string | null;
 };
 
-type OcrResult = {
-  text: string;
-  confidence: number;
-};
-
-/** 英数字（型番など）＋日本語。罫線入りの書式では "jpn+eng" より項目名の取りこぼしが少ない */
-const OCR_LANGUAGES = "eng+jpn";
-/** LSTM のみ（言語データが小さく、精度も高い方式） */
-const OCR_ENGINE_LSTM_ONLY = 1;
+type Phase =
+  | { kind: "select" }
+  | { kind: "busy"; message: string; ratio?: number }
+  | { kind: "result" }
+  | { kind: "fatal"; message: string };
 
 const SECONDARY_BUTTON_CLASS =
   "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-5 text-xl font-bold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50";
 const PRIMARY_BUTTON_CLASS =
-  "min-h-16 flex-1 rounded-xl bg-emerald-700 px-8 text-2xl font-bold text-white shadow hover:bg-emerald-800 disabled:opacity-60 sm:flex-none";
+  "min-h-14 rounded-xl bg-emerald-700 px-6 text-xl font-bold text-white shadow hover:bg-emerald-800 disabled:opacity-60";
 const INPUT_CLASS =
-  "w-full max-w-full rounded-xl border-2 border-slate-300 bg-white px-4 py-3 text-xl focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-200";
+  "w-full max-w-full rounded-xl border-2 bg-white px-4 py-3 text-xl focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-200";
 const LABEL_CLASS = "mb-1 block text-lg font-bold text-slate-800";
+
+function newId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+/** 読み取り結果のうち、文字欄の「要確認」の状態 */
+function fieldFlag(
+  field: TextField,
+  current: string,
+  initial: string
+): "blank" | "low" | null {
+  if (current !== initial) {
+    return null; // 人が直した項目は確認済み
+  }
+  if (field.blank) {
+    return "blank";
+  }
+  return field.confidence < LOW_CONFIDENCE ? "low" : null;
+}
+
+function borderClass(flag: "blank" | "low" | null, missingRequired = false): string {
+  if (flag === "low" || missingRequired) {
+    return "border-amber-400 bg-amber-50/50";
+  }
+  if (flag === "blank") {
+    return "border-slate-300 bg-slate-50";
+  }
+  return "border-slate-300";
+}
+
+function FlagNote({ flag }: { flag: "blank" | "low" | null }) {
+  if (flag === "low") {
+    return (
+      <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
+        読み取りに自信がありません。画像と見比べて確認してください。
+      </p>
+    );
+  }
+  if (flag === "blank") {
+    return <p className="mt-1 text-base text-slate-500">用紙は空欄です（記入なし）。</p>;
+  }
+  return null;
+}
+
+function CellThumb({ src, label }: { src: string; label: string }) {
+  return (
+    <div className="mb-1.5 overflow-hidden rounded-lg border border-slate-300 bg-white p-1">
+      {/* eslint-disable-next-line @next/next/no-img-element -- ブラウザ内で作った画像（data URL）を表示するため next/image は使えない */}
+      <img src={src} alt={`${label}の用紙の画像`} className="h-14 w-auto max-w-full object-contain object-left" />
+    </div>
+  );
+}
+
+function CandidateChips({
+  values,
+  current,
+  onPick,
+  label,
+}: {
+  values: string[];
+  current: string;
+  onPick: (value: string) => void;
+  label: string;
+}) {
+  const shown = values.filter((v) => v !== current);
+  if (shown.length === 0) {
+    return null;
+  }
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+      <span className="text-base font-bold text-slate-600">{label}</span>
+      {shown.map((value) => (
+        <button
+          key={value}
+          type="button"
+          onClick={() => onPick(value)}
+          className="min-h-11 rounded-full border-2 border-blue-300 bg-blue-50 px-4 text-lg font-bold text-blue-900 hover:bg-blue-100 active:bg-blue-200"
+        >
+          {value}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function CameraIcon() {
   return (
@@ -86,236 +187,364 @@ function PhotoIcon() {
   );
 }
 
-function FieldNote({ note }: { note?: string }) {
-  if (!note) {
-    return null;
-  }
-  return (
-    <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-base font-bold text-amber-900">
-      {note}
-    </p>
-  );
+function formFromScan(scan: ScannedSlip): CardForm {
+  return {
+    date: scan.date.value,
+    customer: scan.requester.value,
+    site: scan.site.value,
+    equipment: scan.work.model.value,
+    inspection: scan.work.inspection.value,
+    notes: scan.notes,
+    memberIds: [],
+  };
 }
 
-function inputClassForValue(value: string, note?: string): string {
-  const needsAttention = Boolean(note) && !value.trim();
-  return needsAttention
-    ? `${INPUT_CLASS} border-amber-400 bg-amber-50/40`
-    : INPUT_CLASS;
+/** 保存する「読み取り直後の結果」（修正前） */
+function recognizedSnapshot(scan: ScannedSlip): Record<string, unknown> {
+  return {
+    date: {
+      value: scan.date.value,
+      raw: scan.date.raw,
+      yearAssumed: scan.date.yearAssumed,
+      confidence: Number(scan.date.confidence.toFixed(3)),
+    },
+    requester: { value: scan.requester.value, confidence: Number(scan.requester.confidence.toFixed(3)) },
+    site: { value: scan.site.value, confidence: Number(scan.site.confidence.toFixed(3)) },
+    model: { value: scan.work.model.value, confidence: Number(scan.work.model.confidence.toFixed(3)) },
+    inspection: { value: scan.work.inspection.value, raw: scan.work.inspection.rawText },
+    cycle: scan.work.cycle,
+    supplement: scan.work.supplement,
+    red: scan.red ? { text: scan.red.text, confidence: Number(scan.red.confidence.toFixed(3)) } : null,
+    notes: scan.notes,
+    fromLines: scan.fromLines,
+    elapsedMs: scan.elapsedMs,
+  };
 }
 
-/** 紙の予定を撮影 / 画像選択し、ブラウザ内 OCR → 項目分類 → 予定登録フォームへ渡す */
+/**
+ * 紙の予定を撮影 / 画像選択し、ブラウザ内で（PaddleOCR で）用紙ごとに読み取る。
+ * 結果は一覧で確認・修正してから、1枚ずつ予定として登録する（自動では確定しない）。
+ * 登録時に、元の写真・用紙の画像と読み取り履歴も保存する（021 適用後）。
+ */
 export function PaperScanDialog({
   onClose,
   members,
   defaultYear,
   onRegister,
+  onSaved,
 }: PaperScanDialogProps) {
-  const [step, setStep] = useState<ScanStep>("select");
-  const [image, setImage] = useState<SelectedImage | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<OcrProgress>({
-    recognizing: false,
-    percent: 0,
-    firstRun: true,
-  });
-  const [result, setResult] = useState<OcrResult | null>(null);
-  const [draft, setDraft] = useState<ScheduleOcrDraft | null>(null);
-  const [showRawText, setShowRawText] = useState(false);
+  const [phase, setPhase] = useState<Phase>({ kind: "select" });
+  const [cards, setCards] = useState<SlipCard[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [useLegacy, setUseLegacy] = useState(false);
+  const [dictionary, setDictionary] = useState<ScanDictionary>(EMPTY_DICTIONARY);
+  const [totalMs, setTotalMs] = useState(0);
+
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const libraryInputRef = useRef<HTMLInputElement | null>(null);
-  const workerRef = useRef<OcrWorker | null>(null);
-  /** 閉じた・画像を変えたあとに届いた古い読み取り結果を無視するための番号 */
-  const runIdRef = useRef(0);
+  const dictionaryRef = useRef<Promise<ScanDictionary> | null>(null);
+  /** 保存時に使う、元の写真ファイル（batchId ごと）と、補正後の用紙画像（card key ごと） */
+  const originalFiles = useRef(new Map<string, File>());
+  const slipImages = useRef(new Map<string, Rgba>());
 
-  const selectableMembers = members
-    .filter((m) => m.is_active)
-    .sort(compareMembers);
+  const selectableMembers = useMemo(
+    () => members.filter((m) => m.is_active).sort(compareMembers),
+    [members]
+  );
+  const inspectionChoices = useMemo(() => dictionary.inspections.slice(0, 8), [dictionary]);
 
-  // 画像を差し替えたとき・閉じたときに、前のプレビュー URL を解放する
+  // Esc で閉じられるようにする
   useEffect(() => {
-    if (!image) {
-      return;
-    }
-    return () => URL.revokeObjectURL(image.url);
-  }, [image]);
-
-  // 閉じたら OCR の worker も止める
-  useEffect(() => {
-    return () => {
-      runIdRef.current += 1;
-      void workerRef.current?.terminate();
-      workerRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+    const onKey = (event: KeyboardEvent) => {
+      // 読み取り結果があるときは、誤って Esc で消さない
+      if (event.key === "Escape" && phase.kind !== "busy" && cards.length === 0) {
         onClose();
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, phase.kind, cards.length]);
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    // 同じ写真をもう一度選んでも change が起きるよう、毎回空に戻す
-    event.target.value = "";
-    if (!file) {
-      return;
+  const getDictionary = useCallback((): Promise<ScanDictionary> => {
+    if (!dictionaryRef.current) {
+      dictionaryRef.current = buildDictionary([scheduleDictionarySource]).then((d) => {
+        setDictionary(d);
+        return d;
+      });
     }
-    if (!file.type.startsWith("image/")) {
-      setError("画像ファイルを選んでください。");
-      return;
-    }
-    setError(null);
-    setResult(null);
-    setDraft(null);
-    setShowRawText(false);
-    setImage({ file, url: URL.createObjectURL(file) });
-    setStep("preview");
-  };
-
-  const chooseAgain = () => {
-    runIdRef.current += 1;
-    setImage(null);
-    setResult(null);
-    setDraft(null);
-    setShowRawText(false);
-    setError(null);
-    setStep("select");
-  };
-
-  const getWorker = useCallback(async (): Promise<OcrWorker> => {
-    if (workerRef.current) {
-      return workerRef.current;
-    }
-    // SSR では読み込まず、押したときにだけブラウザで読み込む
-    const { createWorker, PSM } = await import("tesseract.js");
-    const worker = await createWorker(OCR_LANGUAGES, OCR_ENGINE_LSTM_ONLY, {
-      logger: (message: LoggerMessage) => {
-        setProgress((current) => ({
-          ...current,
-          recognizing: message.status === "recognizing text",
-          percent: Math.round((message.progress ?? 0) * 100),
-        }));
-      },
-      // 失敗は recognize の reject で扱う。未指定だと別途 Uncaught Error を投げられる
-      errorHandler: () => {},
-    });
-    // 罫線入りの書式は自動のページ判定だと崩れやすいため、上から1列の文章として読む
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_COLUMN });
-    workerRef.current = worker;
-    return worker;
+    return dictionaryRef.current;
   }, []);
 
-  const recognize = async () => {
-    if (!image || step === "recognizing") {
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) {
+        return;
+      }
+      setNotice(null);
+      setPhase({ kind: "busy", message: "文字認識エンジンを準備しています…" });
+      let recognizer;
+      try {
+        recognizer = await loadRecognizer((status) =>
+          setPhase({ kind: "busy", message: status.message, ratio: status.progress })
+        );
+      } catch (error) {
+        console.error("[PaperScanDialog] engine load failed", error);
+        setPhase({
+          kind: "fatal",
+          message:
+            "文字認識エンジンを読み込めませんでした。通信状況を確認して、もう一度お試しください。" +
+            "（ブラウザが WebAssembly に対応していない場合は、従来方式で読み取れます）",
+        });
+        return;
+      }
+      const dict = await getDictionary().catch(() => EMPTY_DICTIONARY);
+      const todayKey = todayDateKey();
+      const added: SlipCard[] = [];
+      let elapsed = 0;
+      try {
+        for (let f = 0; f < files.length; f += 1) {
+          const file = files[f];
+          const prefix = files.length > 1 ? `写真 ${f + 1}/${files.length}：` : "";
+          setPhase({ kind: "busy", message: `${prefix}写真を解析しています…` });
+          const started = performance.now();
+          const photo = await decodeImageFile(file);
+          const batchId = newId();
+          originalFiles.current.set(batchId, file);
+          const result = await scanPhoto(photo, {
+            recognizer,
+            dictionary: dict,
+            todayKey,
+            onProgress: (p) => {
+              if (p.phase === "slip") {
+                setPhase({
+                  kind: "busy",
+                  message: `${prefix}用紙 ${(p.slipIndex ?? 0) + 1}/${p.slipTotal ?? 1} を読み取っています…`,
+                });
+              }
+            },
+          });
+          elapsed += performance.now() - started;
+          for (const scan of result.slips) {
+            const key = `${batchId}-${scan.index}`;
+            slipImages.current.set(key, scan.image);
+            const form = formFromScan(scan);
+            added.push({
+              key,
+              batchId,
+              photoName: file.name,
+              scan,
+              slipUrl: rgbaToDataUrl(scan.image, undefined, 0.8),
+              cellUrls: {
+                date: rgbaToDataUrl(scan.image, scan.cells.date, 0.8),
+                requester: rgbaToDataUrl(scan.image, scan.cells.requester, 0.8),
+                site: rgbaToDataUrl(scan.image, scan.cells.site, 0.8),
+                work: rgbaToDataUrl(scan.image, scan.cells.work, 0.8),
+              },
+              initial: form,
+              form,
+              status: "editing",
+              error: null,
+              notice: null,
+            });
+          }
+        }
+      } catch (error) {
+        console.error("[PaperScanDialog] scan failed", error);
+        if (added.length === 0) {
+          setPhase({
+            kind: "fatal",
+            message:
+              error instanceof Error
+                ? `読み取りに失敗しました：${error.message}`
+                : "読み取りに失敗しました。別の写真でお試しください。",
+          });
+          return;
+        }
+        setNotice("一部の写真は読み取れませんでした。読み取れた用紙だけ表示しています。");
+      }
+      setCards((current) => [...current, ...added]);
+      setTotalMs((ms) => ms + elapsed);
+      setPhase({ kind: "result" });
+    },
+    [getDictionary]
+  );
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    void handleFiles(files);
+  };
+
+  const updateForm = useCallback((key: string, patch: Partial<CardForm>) => {
+    setCards((current) =>
+      current.map((c) => (c.key === key ? { ...c, form: { ...c.form, ...patch }, error: null } : c))
+    );
+  }, []);
+
+  const toggleMember = (key: string, memberId: string) => {
+    setCards((current) =>
+      current.map((c) => {
+        if (c.key !== key) {
+          return c;
+        }
+        const has = c.form.memberIds.includes(memberId);
+        return {
+          ...c,
+          error: null,
+          form: {
+            ...c.form,
+            memberIds: has
+              ? c.form.memberIds.filter((id) => id !== memberId)
+              : [...c.form.memberIds, memberId],
+          },
+        };
+      })
+    );
+  };
+
+  const removeCard = (key: string) => {
+    setCards((current) => current.filter((c) => c.key !== key));
+    slipImages.current.delete(key);
+  };
+
+  const validateCard = (card: SlipCard): string | null => {
+    if (!isValidDateKey(card.form.date)) {
+      return "日付を選んでください。";
+    }
+    if (!card.form.site.trim() && !card.form.customer.trim()) {
+      return "出頭先または依頼者を入力してください。";
+    }
+    if (card.form.memberIds.length === 0) {
+      return "お客様先の人を選んでください。";
+    }
+    return null;
+  };
+
+  const registerCard = async (key: string) => {
+    const card = cards.find((c) => c.key === key);
+    if (!card || card.status !== "editing") {
       return;
     }
-    const runId = runIdRef.current + 1;
-    runIdRef.current = runId;
-    setStep("recognizing");
-    setProgress({ recognizing: false, percent: 0, firstRun: workerRef.current === null });
-    setResult(null);
-    setDraft(null);
-    setError(null);
-
+    const problem = validateCard(card);
+    if (problem) {
+      setCards((current) => current.map((c) => (c.key === key ? { ...c, error: problem } : c)));
+      return;
+    }
+    setCards((current) =>
+      current.map((c) => (c.key === key ? { ...c, status: "saving", error: null } : c))
+    );
+    const form = card.form;
+    let scheduleId: string;
     try {
-      const worker = await getWorker();
-      // 画像はブラウザ内の worker に渡すだけで、外部へは送らない
-      const { data } = await worker.recognize(image.file);
-      if (runId !== runIdRef.current) {
-        return;
-      }
-      const text = data.text.trim();
-      setResult({ text, confidence: Math.round(data.confidence) });
-      setDraft(
-        parseScheduleOcrText(text, {
-          defaultYear,
-          members,
-        })
+      scheduleId = await saveSchedule({
+        schedule_date: form.date,
+        entry_type: "visit",
+        customer_name: form.customer.trim(),
+        site_name: form.site.trim(),
+        equipment_name: form.equipment.trim(),
+        inspection_type: form.inspection.trim(),
+        start_time: null,
+        end_time: null,
+        notes: form.notes.trim(),
+        member_ids: form.memberIds,
+      });
+    } catch (error) {
+      setCards((current) =>
+        current.map((c) =>
+          c.key === key
+            ? {
+                ...c,
+                status: "editing",
+                error: error instanceof Error ? error.message : "予定を登録できませんでした。",
+              }
+            : c
+        )
       );
-      setStep("result");
-    } catch (err) {
-      if (runId !== runIdRef.current) {
-        return;
-      }
-      console.error("[PaperScanDialog] OCR failed", err);
-      // 失敗した worker は作り直す
-      void workerRef.current?.terminate();
-      workerRef.current = null;
-      setError("画像を読み取れませんでした。もう一度お試しください。");
-      setStep("error");
-    }
-  };
-
-  const updateDraft = <K extends keyof ScheduleOcrDraft>(
-    key: K,
-    value: ScheduleOcrDraft[K]
-  ) => {
-    setDraft((current) => {
-      if (!current) {
-        return current;
-      }
-      const noteKey = key as keyof ScheduleOcrDraft["fieldNotes"];
-      const clearNote = noteKey in (current.fieldNotes ?? {});
-      return {
-        ...current,
-        [key]: value,
-        fieldNotes: clearNote
-          ? { ...current.fieldNotes, [noteKey]: undefined }
-          : current.fieldNotes,
-      };
-    });
-  };
-  const toggleMember = (memberId: string) => {
-    setDraft((current) => {
-      if (!current) {
-        return current;
-      }
-      const selected = current.member_ids.includes(memberId)
-        ? current.member_ids.filter((id) => id !== memberId)
-        : [...current.member_ids, memberId];
-      return {
-        ...current,
-        member_ids: selected,
-        fieldNotes: {
-          ...current.fieldNotes,
-          member_ids: selected.length === 0 ? "未選択" : undefined,
-        },
-      };
-    });
-  };
-
-  const handleRegister = () => {
-    if (!draft) {
       return;
     }
-    onRegister({
-      schedule_date: draft.schedule_date,
-      customer_name: draft.customer_name,
-      site_name: draft.site_name,
-      equipment_name: draft.equipment_name,
-      inspection_type: draft.inspection_type,
-      member_ids: draft.member_ids,
-      start_time: draft.start_time,
-      end_time: draft.end_time,
-      notes: draft.notes,
-      dateYearAssumed: draft.dateYearAssumed,
-      dateMissing: draft.dateMissing || !draft.schedule_date,
+    onSaved?.();
+
+    // 予定の登録に成功したあと、画像と読み取り履歴を保存する（失敗しても予定は登録済み）
+    const file = originalFiles.current.get(card.batchId);
+    const slipImage = slipImages.current.get(key);
+    const [original, slip] = await Promise.all([
+      file ? fileToJpegBlob(file, 2000).catch(() => null) : Promise.resolve(null),
+      slipImage ? rgbaToJpegBlob(slipImage, 1600).catch(() => null) : Promise.resolve(null),
+    ]);
+    const saved = await savePaperScan({
+      batchId: card.batchId,
+      slipIndex: card.scan.index,
+      original,
+      slip,
+      recognized: recognizedSnapshot(card.scan),
+      confirmed: { ...form },
+      scheduleId,
     });
-  };
-  const handleBackdropClick = () => {
-    // 画像を選んだあとは、誤って背景に触れても閉じない
-    if (!image) {
-      onClose();
-    }
+    setCards((current) =>
+      current.map((c) =>
+        c.key === key
+          ? {
+              ...c,
+              status: "registered",
+              notice: saved.ok ? (saved.warning ?? null) : saved.message,
+            }
+          : c
+      )
+    );
   };
 
-  const isRecognizing = step === "recognizing";
+  const openInDetailForm = (card: SlipCard) => {
+    onRegister({
+      schedule_date: card.form.date,
+      customer_name: card.form.customer,
+      site_name: card.form.site,
+      equipment_name: card.form.equipment,
+      inspection_type: card.form.inspection,
+      member_ids: card.form.memberIds,
+      notes: card.form.notes,
+      dateYearAssumed: card.scan.date.yearAssumed,
+      dateMissing: !card.form.date,
+    });
+  };
+
+  const resetToSelect = () => {
+    setPhase({ kind: cards.length > 0 ? "result" : "select" });
+  };
+
+  if (useLegacy) {
+    return (
+      <PaperScanLegacyDialog
+        onClose={onClose}
+        members={members}
+        defaultYear={defaultYear}
+        onRegister={onRegister}
+      />
+    );
+  }
+
+  const registeredCount = cards.filter((c) => c.status === "registered").length;
+  const busy = phase.kind === "busy";
+
+  const fileInputs = (
+    <>
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleFileChange}
+        className="hidden"
+      />
+      <input
+        ref={libraryInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={handleFileChange}
+        className="hidden"
+      />
+    </>
+  );
 
   return (
     <div
@@ -323,10 +552,14 @@ export function PaperScanDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="paper-scan-title"
-      onClick={handleBackdropClick}
+      onClick={() => {
+        if (cards.length === 0 && !busy) {
+          onClose();
+        }
+      }}
     >
       <div
-        className="flex max-h-[100dvh] w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-5xl sm:rounded-2xl"
+        className="flex max-h-[100dvh] w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-6xl sm:rounded-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
@@ -336,34 +569,22 @@ export function PaperScanDialog({
           <button
             type="button"
             onClick={onClose}
+            disabled={busy}
             aria-label="閉じる"
-            className="min-h-14 rounded-xl border-2 border-slate-300 px-5 text-xl font-bold text-slate-700 hover:bg-slate-50"
+            className="min-h-14 rounded-xl border-2 border-slate-300 px-5 text-xl font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             ✕ 閉じる
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-5">
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-          <input
-            ref={libraryInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleFileChange}
-            className="hidden"
-          />
+          {fileInputs}
 
-          {step === "select" && (
+          {phase.kind === "select" && (
             <div className="space-y-5">
               <p className="text-xl text-slate-700">
                 点検予定の紙を撮影するか、保存してある写真を選んでください。
+                <span className="font-bold">1枚の写真に何枚か写っていても、用紙ごとに読み取ります。</span>
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <button
@@ -380,340 +601,381 @@ export function PaperScanDialog({
                   className="flex min-h-32 items-center justify-center gap-3 rounded-2xl border-2 border-emerald-700 bg-white px-6 text-2xl font-bold text-emerald-900 hover:bg-emerald-50 active:bg-emerald-100"
                 >
                   <PhotoIcon />
-                  写真を選択
+                  写真を選択（複数可）
                 </button>
               </div>
-              <p className="text-lg text-slate-500">
-                紙全体が入るように、明るい場所でまっすぐ撮影してください。
-                スマートフォン・iPad では背面カメラを使えます。
+              <ul className="list-disc space-y-1 pl-6 text-lg text-slate-600">
+                <li>用紙全体が入るように、明るい場所でまっすぐ撮影してください。</li>
+                <li>印字も手書きも読み取れます。赤い文字（3日目/3日など）は備考に入れます。検収印は読み取りません。</li>
+                <li>写真は端末の中で処理し、外部のサービスには送りません。</li>
+                <li>読み取り結果は必ず確認・修正してから登録してください（自動では登録されません）。</li>
+              </ul>
+            </div>
+          )}
+
+          {phase.kind === "busy" && (
+            <div
+              className="rounded-xl border-2 border-emerald-200 bg-emerald-50 px-4 py-5"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="flex items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className="h-7 w-7 shrink-0 animate-spin rounded-full border-4 border-emerald-200 border-t-emerald-700"
+                />
+                <span className="text-xl font-bold text-emerald-950">{phase.message}</span>
+              </div>
+              {phase.ratio !== undefined && (
+                <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-emerald-100">
+                  <div
+                    className="h-full rounded-full bg-emerald-700 transition-[width] duration-200"
+                    style={{ width: `${Math.round(phase.ratio * 100)}%` }}
+                  />
+                </div>
+              )}
+              <p className="mt-2 text-base text-emerald-900">
+                初めて使うときは、読み取り用のデータ（約30MB）の読み込みに少し時間がかかります。
               </p>
             </div>
           )}
 
-          {step !== "select" && image && (
-            /* PC・iPad横向き(lg+)は左右、縦向き・スマホは上下 */
-            <div className={step === "result" ? "grid gap-5 lg:grid-cols-2" : "space-y-4"}>
-              <div>
-                <p className="mb-2 text-lg font-bold text-slate-700">撮影した紙の画像</p>
-                <div className="flex justify-center overflow-auto rounded-xl border-2 border-slate-200 bg-slate-100 p-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- ブラウザ内の blob URL を表示するため next/image は使えない */}
-                  <img
-                    src={image.url}
-                    alt="選んだ紙の写真"
-                    className={`h-auto w-full object-contain ${step === "result" ? "max-h-[50dvh] lg:max-h-[70dvh]" : "max-h-[55dvh]"}`}
-                    onError={() =>
-                      setError("この画像は表示できませんでした。別の写真を選んでください。")
-                    }
-                  />
-                </div>
-                <p className="mt-2 break-all text-base text-slate-500">{image.file.name}</p>
+          {phase.kind === "fatal" && (
+            <div className="space-y-4">
+              <p className="rounded-xl bg-red-100 px-4 py-3 text-lg font-bold text-red-800" role="alert">
+                {phase.message}
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <button type="button" onClick={resetToSelect} className={PRIMARY_BUTTON_CLASS}>
+                  やり直す
+                </button>
+                <button type="button" onClick={() => setUseLegacy(true)} className={SECONDARY_BUTTON_CLASS}>
+                  従来方式（印字向け）で読み取る
+                </button>
               </div>
-
-              {isRecognizing && (
-                <div
-                  className="rounded-xl border-2 border-emerald-200 bg-emerald-50 px-4 py-4"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <div className="flex items-center gap-3">
-                    <span
-                      aria-hidden="true"
-                      className="h-7 w-7 shrink-0 animate-spin rounded-full border-4 border-emerald-200 border-t-emerald-700"
-                    />
-                    <span className="text-xl font-bold text-emerald-950">
-                      紙を読み取っています…
-                      {progress.recognizing
-                        ? `　読み取り中 ${progress.percent}%`
-                        : "　準備中"}
-                    </span>
-                  </div>
-                  <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-emerald-100">
-                    <div
-                      className="h-full rounded-full bg-emerald-700 transition-[width] duration-300"
-                      style={{ width: `${progress.recognizing ? progress.percent : 5}%` }}
-                    />
-                  </div>
-                  {!progress.recognizing && progress.firstRun && (
-                    <p className="mt-2 text-base text-emerald-900">
-                      初めて使うときは、読み取りに必要なデータの準備に少し時間がかかります。
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {step === "result" && draft && result && (
-                <section aria-labelledby="ocr-result-title" className="space-y-4">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h3 id="ocr-result-title" className="text-2xl font-bold">
-                      紙の読み取り結果
-                    </h3>
-                    <span className="text-base text-slate-500">
-                      OCR自信度 {result.confidence}%（参考）
-                    </span>
-                  </div>
-                  <p className="rounded-xl border-2 border-amber-200 bg-amber-50 px-3 py-2 text-base text-amber-950">
-                    自動分類の結果です。紙画像と見比べて直してから「予定登録へ」を押してください。
-                    この時点ではまだ保存されません。
-                    <span className="mt-1 block font-bold">
-                      黄色い枠の項目は読み取れなかったか要確認です。
-                    </span>
-                  </p>
-
-                  <div>
-                    <label htmlFor="ocr-date" className={LABEL_CLASS}>
-                      日付（YYYY-MM-DD）
-                    </label>
-                    <input
-                      id="ocr-date"
-                      type="date"
-                      value={draft.schedule_date}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setDraft((current) =>
-                          current
-                            ? {
-                                ...current,
-                                schedule_date: value,
-                                dateMissing: !value,
-                                dateYearAssumed: false,
-                                fieldNotes: {
-                                  ...current.fieldNotes,
-                                  schedule_date: value
-                                    ? undefined
-                                    : "日付を選んでください",
-                                },
-                              }
-                            : current
-                        );
-                      }}
-                      className={`${inputClassForValue(draft.schedule_date, draft.fieldNotes.schedule_date)} sm:max-w-xs`}
-                    />
-                    <FieldNote note={draft.fieldNotes.schedule_date} />
-                  </div>
-
-                  <div>
-                    <label htmlFor="ocr-customer" className={LABEL_CLASS}>
-                      依頼者
-                    </label>
-                    <input
-                      id="ocr-customer"
-                      type="text"
-                      value={draft.customer_name}
-                      onChange={(event) => updateDraft("customer_name", event.target.value)}
-                      className={inputClassForValue(
-                        draft.customer_name,
-                        draft.fieldNotes.customer_name
-                      )}
-                    />
-                    <FieldNote note={draft.fieldNotes.customer_name} />
-                  </div>
-
-                  <div>
-                    <label htmlFor="ocr-site" className={LABEL_CLASS}>
-                      出頭先
-                    </label>
-                    <input
-                      id="ocr-site"
-                      type="text"
-                      value={draft.site_name}
-                      onChange={(event) => updateDraft("site_name", event.target.value)}
-                      className={inputClassForValue(draft.site_name, draft.fieldNotes.site_name)}
-                    />
-                    <FieldNote note={draft.fieldNotes.site_name} />
-                  </div>
-
-                  <div>
-                    <label htmlFor="ocr-equipment" className={LABEL_CLASS}>
-                      作業内容・機器名・型番
-                    </label>
-                    <input
-                      id="ocr-equipment"
-                      type="text"
-                      value={draft.equipment_name}
-                      onChange={(event) => updateDraft("equipment_name", event.target.value)}
-                      placeholder="作業内容や機器名・型番を入力"
-                      className={inputClassForValue(
-                        draft.equipment_name,
-                        draft.fieldNotes.equipment_name
-                      )}
-                    />
-                    <p className="mt-1 text-sm text-slate-500">
-                      既存の「作業・機器」欄へ引き継ぎます
-                    </p>
-                    <FieldNote note={draft.fieldNotes.equipment_name} />
-                  </div>
-
-                  <div>
-                    <label htmlFor="ocr-inspection" className={LABEL_CLASS}>
-                      点検区分
-                    </label>
-                    <input
-                      id="ocr-inspection"
-                      type="text"
-                      value={draft.inspection_type}
-                      onChange={(event) => updateDraft("inspection_type", event.target.value)}
-                      placeholder="例：3年点検"
-                      className={inputClassForValue(
-                        draft.inspection_type,
-                        draft.fieldNotes.inspection_type
-                      )}
-                    />
-                    <FieldNote note={draft.fieldNotes.inspection_type} />
-                  </div>
-
-                  <div>
-                    <span className={LABEL_CLASS}>担当者</span>
-                    {draft.memberAmbiguities.length > 0 && (
-                      <p className="mb-2 rounded-lg bg-amber-100 px-3 py-2 text-base text-amber-900">
-                        略記の候補が複数あります：
-                        {draft.memberAmbiguities.map((item) => (
-                          <span key={item.token} className="ml-2">
-                            「{item.token}」→{" "}
-                            {item.candidates.map((c) => c.name).join(" / ")}
-                          </span>
-                        ))}
-                      </p>
-                    )}
-                    {selectableMembers.length === 0 ? (
-                      <p className="text-base text-slate-600">社員マスタがありません。</p>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {selectableMembers.map((member) => {
-                          const selected = draft.member_ids.includes(member.id);
-                          return (
-                            <button
-                              key={member.id}
-                              type="button"
-                              onClick={() => toggleMember(member.id)}
-                              aria-pressed={selected}
-                              className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
-                                selected
-                                  ? "border-emerald-800 bg-emerald-700 text-white"
-                                  : "border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
-                              }`}
-                            >
-                              {selected ? "✓ " : ""}
-                              {member.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    <FieldNote note={draft.fieldNotes.member_ids} />
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="ocr-start-time" className={LABEL_CLASS}>
-                        開始時刻
-                      </label>
-                      <input
-                        id="ocr-start-time"
-                        type="time"
-                        value={draft.start_time}
-                        onChange={(event) => updateDraft("start_time", event.target.value)}
-                        className={inputClassForValue(
-                          draft.start_time,
-                          draft.fieldNotes.start_time
-                        )}
-                      />
-                      <FieldNote note={draft.fieldNotes.start_time} />
-                    </div>
-                    <div>
-                      <label htmlFor="ocr-end-time" className={LABEL_CLASS}>
-                        終了時刻
-                      </label>
-                      <input
-                        id="ocr-end-time"
-                        type="time"
-                        value={draft.end_time}
-                        onChange={(event) => updateDraft("end_time", event.target.value)}
-                        className={inputClassForValue(draft.end_time, draft.fieldNotes.end_time)}
-                      />
-                      <FieldNote note={draft.fieldNotes.end_time} />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="ocr-notes" className={LABEL_CLASS}>
-                      備考
-                    </label>
-                    <textarea
-                      id="ocr-notes"
-                      value={draft.notes}
-                      onChange={(event) => updateDraft("notes", event.target.value)}
-                      rows={3}
-                      className={inputClassForValue(draft.notes, draft.fieldNotes.notes)}
-                    />
-                    <FieldNote note={draft.fieldNotes.notes} />
-                  </div>
-
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => setShowRawText((v) => !v)}
-                      className="text-lg font-bold text-blue-800 underline"
-                    >
-                      {showRawText ? "読み取った全文を隠す" : "読み取った全文を表示"}
-                    </button>
-                    {showRawText && (
-                      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-xl border-2 border-slate-300 bg-slate-50 p-3 font-sans text-base leading-relaxed text-slate-800">
-                        {result.text || "（文字なし）"}
-                      </pre>
-                    )}
-                  </div>
-                </section>
-              )}
             </div>
           )}
 
-          {error && (
-            <p className="mt-4 rounded-xl bg-red-100 px-4 py-3 text-lg font-bold text-red-800" role="alert">
-              {error}
-            </p>
+          {phase.kind === "result" && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-2xl font-bold">
+                  読み取り結果（{cards.length}枚）
+                </h3>
+                <span className="text-base text-slate-500">
+                  登録済み {registeredCount}枚 ／ 処理時間 {(totalMs / 1000).toFixed(1)}秒
+                </span>
+              </div>
+              <p className="rounded-xl border-2 border-amber-200 bg-amber-50 px-3 py-2 text-base text-amber-950">
+                用紙の画像と見比べて、内容を直してから「この予定を登録」を押してください。
+                <span className="mt-1 block font-bold">黄色い枠の項目は、読み取りに自信がないか未入力です。</span>
+              </p>
+              {notice && (
+                <p className="rounded-xl bg-amber-100 px-4 py-3 text-lg font-bold text-amber-900" role="status">
+                  {notice}
+                </p>
+              )}
+
+              {cards.length === 0 && (
+                <p className="rounded-xl border-2 border-slate-200 bg-slate-50 px-4 py-4 text-lg text-slate-700">
+                  すべての用紙を除外しました。写真を追加してください。
+                </p>
+              )}
+
+              {cards.map((card, i) => {
+                const { form, initial, scan } = card;
+                const registered = card.status === "registered";
+                const locked = card.status !== "editing";
+                const customerFlag = fieldFlag(scan.requester, form.customer, initial.customer);
+                const siteFlag = fieldFlag(scan.site, form.site, initial.site);
+                const modelFlag = fieldFlag(scan.work.model, form.equipment, initial.equipment);
+                const inspectionBlank = scan.work.inspection.blank && form.inspection === initial.inspection;
+                const unmatchedInspection =
+                  !form.inspection && scan.work.inspection.rawText && form.inspection === initial.inspection;
+                const dateMissing = !isValidDateKey(form.date);
+                return (
+                  <section
+                    key={card.key}
+                    aria-label={`用紙 ${i + 1}`}
+                    className={`rounded-2xl border-2 p-4 ${
+                      registered ? "border-emerald-300 bg-emerald-50/40" : "border-slate-300 bg-white"
+                    }`}
+                  >
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xl font-bold">
+                        用紙 {i + 1}
+                        <span className="ml-2 text-base font-normal text-slate-500 break-all">{card.photoName}</span>
+                      </h4>
+                      {registered && (
+                        <span className="rounded-full bg-emerald-700 px-4 py-1 text-lg font-bold text-white">
+                          ✓ 登録済み
+                        </span>
+                      )}
+                    </div>
+
+                    {scan.warnings.map((w) => (
+                      <p key={w} className="mb-2 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-base font-bold text-blue-900">
+                        {w}
+                      </p>
+                    ))}
+
+                    <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                      <div className="lg:sticky lg:top-0 lg:self-start">
+                        <p className="mb-1 text-base font-bold text-slate-600">用紙の画像（傾きを補正）</p>
+                        <div className="overflow-hidden rounded-xl border-2 border-slate-200 bg-slate-100 p-1.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element -- ブラウザ内で作った画像（data URL）を表示するため next/image は使えない */}
+                          <img src={card.slipUrl} alt={`用紙 ${i + 1} の画像`} className="h-auto w-full object-contain" />
+                        </div>
+                      </div>
+
+                      <fieldset disabled={locked} className="min-w-0 space-y-4 disabled:opacity-70">
+                        <div>
+                          <label htmlFor={`${card.key}-date`} className={LABEL_CLASS}>
+                            日付
+                          </label>
+                          <CellThumb src={card.cellUrls.date} label="日付" />
+                          <input
+                            id={`${card.key}-date`}
+                            type="date"
+                            value={form.date}
+                            onChange={(e) => updateForm(card.key, { date: e.target.value })}
+                            className={`${INPUT_CLASS} sm:max-w-xs ${borderClass(null, dateMissing)}`}
+                          />
+                          {dateMissing && (
+                            <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
+                              日付を選んでください（読み取り：{scan.date.raw || "なし"}）。
+                            </p>
+                          )}
+                          {!dateMissing && form.date === initial.date && scan.date.yearAssumed && (
+                            <p className="mt-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-base font-bold text-blue-900">
+                              年は用紙に書かれていないため補いました：{form.date.slice(0, 4)}年（今日以降で最も近い日付）
+                            </p>
+                          )}
+                          {!dateMissing && form.date === initial.date && scan.date.isPast && (
+                            <p className="mt-1 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-base font-bold text-red-800">
+                              用紙に書かれた日付が今日より前です。年を確認してください。
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <label htmlFor={`${card.key}-customer`} className={LABEL_CLASS}>
+                            依頼者
+                          </label>
+                          <CellThumb src={card.cellUrls.requester} label="依頼者" />
+                          <input
+                            id={`${card.key}-customer`}
+                            type="text"
+                            value={form.customer}
+                            onChange={(e) => updateForm(card.key, { customer: e.target.value })}
+                            className={`${INPUT_CLASS} ${borderClass(customerFlag)}`}
+                          />
+                          <FlagNote flag={customerFlag} />
+                          <CandidateChips
+                            label="候補："
+                            values={scan.requester.candidates.map((c) => c.value)}
+                            current={form.customer}
+                            onPick={(v) => updateForm(card.key, { customer: v })}
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor={`${card.key}-site`} className={LABEL_CLASS}>
+                            出頭先
+                          </label>
+                          <CellThumb src={card.cellUrls.site} label="出頭先" />
+                          <input
+                            id={`${card.key}-site`}
+                            type="text"
+                            value={form.site}
+                            onChange={(e) => updateForm(card.key, { site: e.target.value })}
+                            className={`${INPUT_CLASS} ${borderClass(siteFlag)}`}
+                          />
+                          <FlagNote flag={siteFlag} />
+                          <CandidateChips
+                            label="候補："
+                            values={scan.site.candidates.map((c) => c.value)}
+                            current={form.site}
+                            onPick={(v) => updateForm(card.key, { site: v })}
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor={`${card.key}-equipment`} className={LABEL_CLASS}>
+                            機器名・型番
+                          </label>
+                          <CellThumb src={card.cellUrls.work} label="作業欄" />
+                          <input
+                            id={`${card.key}-equipment`}
+                            type="text"
+                            value={form.equipment}
+                            onChange={(e) => updateForm(card.key, { equipment: e.target.value })}
+                            className={`${INPUT_CLASS} ${borderClass(modelFlag)}`}
+                          />
+                          <FlagNote flag={modelFlag} />
+                          <CandidateChips
+                            label="候補："
+                            values={scan.work.model.candidates.map((c) => c.value)}
+                            current={form.equipment}
+                            onPick={(v) => updateForm(card.key, { equipment: v })}
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor={`${card.key}-inspection`} className={LABEL_CLASS}>
+                            点検区分（作業内容）
+                          </label>
+                          <input
+                            id={`${card.key}-inspection`}
+                            type="text"
+                            value={form.inspection}
+                            onChange={(e) => updateForm(card.key, { inspection: e.target.value })}
+                            placeholder="例：中間 / 整備 / 洗浄 / 3年点検"
+                            className={`${INPUT_CLASS} ${borderClass(unmatchedInspection ? "low" : inspectionBlank ? "blank" : null)}`}
+                          />
+                          {unmatchedInspection && (
+                            <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
+                              「{scan.work.inspection.rawText}」と読み取りました。作業内容を選ぶか入力してください。
+                            </p>
+                          )}
+                          {inspectionBlank && !unmatchedInspection && (
+                            <p className="mt-1 text-base text-slate-500">作業内容の記入はありません。</p>
+                          )}
+                          <CandidateChips
+                            label="選ぶ："
+                            values={[
+                              ...scan.work.inspection.candidates.map((c) => c.value),
+                              ...inspectionChoices,
+                            ].filter((v, idx, all) => all.indexOf(v) === idx)}
+                            current={form.inspection}
+                            onPick={(v) => updateForm(card.key, { inspection: v })}
+                          />
+                        </div>
+
+                        <div>
+                          <span className={LABEL_CLASS}>担当者（お客様先へ行く人）</span>
+                          {selectableMembers.length === 0 ? (
+                            <p className="text-base text-slate-600">社員マスタがありません。</p>
+                          ) : (
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                              {selectableMembers.map((member) => {
+                                const selected = form.memberIds.includes(member.id);
+                                return (
+                                  <button
+                                    key={member.id}
+                                    type="button"
+                                    onClick={() => toggleMember(card.key, member.id)}
+                                    aria-pressed={selected}
+                                    className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
+                                      selected
+                                        ? "border-emerald-800 bg-emerald-700 text-white"
+                                        : "border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
+                                    }`}
+                                  >
+                                    {selected ? "✓ " : ""}
+                                    {member.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <p className="mt-1 text-base text-slate-500">
+                            検収印は読み取っていません。担当者は用紙を見て選んでください。
+                          </p>
+                        </div>
+
+                        <div>
+                          <label htmlFor={`${card.key}-notes`} className={LABEL_CLASS}>
+                            備考
+                          </label>
+                          {scan.red && (
+                            <p className="mb-1.5 text-xl font-bold text-red-600">
+                              <span className="mr-2 rounded bg-red-100 px-2 py-0.5 text-base text-red-700">赤字</span>
+                              {scan.red.text}
+                              <span className="ml-2 text-base font-normal text-slate-500">
+                                （備考に入れています）
+                              </span>
+                            </p>
+                          )}
+                          <textarea
+                            id={`${card.key}-notes`}
+                            value={form.notes}
+                            onChange={(e) => updateForm(card.key, { notes: e.target.value })}
+                            rows={3}
+                            className={`${INPUT_CLASS} ${borderClass(null)}`}
+                          />
+                          <p className="mt-1 text-base text-slate-500">
+                            赤文字・点検周期・補足（括弧書き）をまとめています。
+                          </p>
+                        </div>
+                      </fieldset>
+                    </div>
+
+                    {card.error && (
+                      <p className="mt-3 rounded-xl bg-red-100 px-4 py-3 text-lg font-bold text-red-800" role="alert">
+                        {card.error}
+                      </p>
+                    )}
+                    {card.notice && (
+                      <p className="mt-3 rounded-xl bg-amber-100 px-4 py-3 text-base font-bold text-amber-900" role="status">
+                        {card.notice}
+                      </p>
+                    )}
+
+                    {!registered && (
+                      <div className="mt-4 flex flex-wrap gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void registerCard(card.key)}
+                          disabled={locked}
+                          className={PRIMARY_BUTTON_CLASS}
+                        >
+                          {card.status === "saving" ? "登録中…" : "この予定を登録"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openInDetailForm(card)}
+                          disabled={locked}
+                          className={SECONDARY_BUTTON_CLASS}
+                        >
+                          詳細フォームで開く
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeCard(card.key)}
+                          disabled={locked}
+                          className={SECONDARY_BUTTON_CLASS}
+                        >
+                          この用紙を除外
+                        </button>
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
           )}
         </div>
 
-        {step !== "select" && (
+        {phase.kind === "result" && (
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
-            {(step === "preview" || step === "recognizing") && (
-              <>
-                <button
-                  type="button"
-                  onClick={recognize}
-                  disabled={isRecognizing}
-                  className={PRIMARY_BUTTON_CLASS}
-                >
-                  {isRecognizing ? "読み取り中…" : "読み取り開始"}
-                </button>
-                <button
-                  type="button"
-                  onClick={chooseAgain}
-                  disabled={isRecognizing}
-                  className={SECONDARY_BUTTON_CLASS}
-                >
-                  撮り直す / 選び直す
-                </button>
-              </>
-            )}
-            {(step === "result" || step === "error") && (
-              <>
-                {step === "result" && draft && (
-                  <button type="button" onClick={handleRegister} className={PRIMARY_BUTTON_CLASS}>
-                    予定登録へ
-                  </button>
-                )}
-                <button type="button" onClick={recognize} className={SECONDARY_BUTTON_CLASS}>
-                  もう一度読み取る
-                </button>
-                <button type="button" onClick={chooseAgain} className={SECONDARY_BUTTON_CLASS}>
-                  別の画像を選ぶ
-                </button>
-                <button type="button" onClick={onClose} className={SECONDARY_BUTTON_CLASS}>
-                  閉じる
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              onClick={() => libraryInputRef.current?.click()}
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              写真を追加
+            </button>
+            <button
+              type="button"
+              onClick={() => cameraInputRef.current?.click()}
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              カメラで追加
+            </button>
+            <button type="button" onClick={onClose} className={`${SECONDARY_BUTTON_CLASS} sm:ml-auto`}>
+              閉じる
+            </button>
           </div>
         )}
       </div>

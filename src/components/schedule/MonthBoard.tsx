@@ -180,6 +180,7 @@ export function MonthBoard() {
           members={members}
           defaultYear={defaultYear}
           onRegister={handleOcrRegister}
+          onSaved={() => void reload()}
         />
       )}
     </div>

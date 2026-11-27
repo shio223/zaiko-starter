@@ -266,6 +266,7 @@ export function TodayBoard() {
           members={members}
           defaultYear={defaultYear}
           onRegister={handleOcrRegister}
+          onSaved={() => void reload()}
         />
       )}
     </div>

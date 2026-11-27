@@ -1,0 +1,46 @@
+/**
+ * 紙スキャンの候補表示に使う辞書の取得元。
+ *
+ * 現在は「既存のスケジュールデータ」から、依頼者・出頭先・機器型番・点検区分を集める。
+ * 将来、会社名一覧や型番一覧を追加するときは、同じ DictionarySource を作って
+ * PaperScanDialog の取得元リストに足す（このファイルは変更しない）。
+ */
+import type { DictionarySource } from "@/lib/ocr/candidates";
+import { addDays, todayDateKey } from "@/lib/utils/schedule-date";
+import { fetchSchedulesInRange } from "@/lib/supabase/schedules";
+
+/** 過去・未来どこまでの予定を辞書の元にするか（日数） */
+const LOOKBACK_DAYS = 730;
+const LOOKAHEAD_DAYS = 400;
+
+function countBy(values: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const raw of values) {
+    const v = raw.trim();
+    if (v) {
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+  }
+  // 登録回数の多い順
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([value]) => value);
+}
+
+export const scheduleDictionarySource: DictionarySource = {
+  id: "schedules",
+  load: async () => {
+    const today = todayDateKey();
+    const schedules = await fetchSchedulesInRange(
+      addDays(today, -LOOKBACK_DAYS),
+      addDays(today, LOOKAHEAD_DAYS)
+    );
+    const visits = schedules.filter((s) => s.entry_type === "visit");
+    return {
+      customers: countBy(visits.map((s) => s.customer_name)),
+      sites: countBy(visits.map((s) => s.site_name)),
+      models: countBy(visits.map((s) => s.equipment_name)),
+      inspections: countBy(visits.map((s) => s.inspection_type)),
+    };
+  },
+};
