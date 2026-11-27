@@ -1,24 +1,12 @@
 /**
  * Supabase shelves テーブル操作（棚番マスタ）
  */
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { SHELVES_SELECT, SHELVES_TABLE } from "@/lib/supabase/shelves-schema";
 import type { Shelf } from "@/lib/types/shelf";
 
-let supabaseInstance: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient {
-  if (!supabaseInstance) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!supabaseUrl || !supabaseAnonKey) {
-      throw new Error("Supabase is not configured");
-    }
-
-    supabaseInstance = createClient(supabaseUrl, supabaseAnonKey);
-  }
-  return supabaseInstance;
+function getSupabaseClient() {
+  return createBrowserSupabaseClient();
 }
 
 export async function fetchShelves(): Promise<Shelf[]> {

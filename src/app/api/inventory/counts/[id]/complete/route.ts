@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { mapInventoryCountError } from "@/lib/api/inventory-count-errors";
+import { requireAppApiUser } from "@/lib/auth/api-auth";
 import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
@@ -16,6 +17,11 @@ type CompleteBody = {
 };
 
 export async function POST(request: Request, context: RouteContext) {
+  const auth = await requireAppApiUser(request);
+  if (!auth.ok) {
+    return auth.response;
+  }
+
   if (!isSupabaseAdminConfigured()) {
     return NextResponse.json(
       { error: "サーバー設定が完了していません。" },

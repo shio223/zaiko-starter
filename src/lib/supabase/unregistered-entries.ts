@@ -1,7 +1,7 @@
 /**
  * unregistered_entries 読取（Supabase 側フィルタ＋ページング）
  */
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import {
   UNREGISTERED_ENTRIES_SELECT,
   UNREGISTERED_ENTRIES_TABLE,
@@ -14,20 +14,8 @@ import type {
 
 const DEFAULT_PAGE_SIZE = 50;
 
-let supabaseInstance: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient {
-  if (!supabaseInstance) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!supabaseUrl || !supabaseAnonKey) {
-      throw new Error("Supabase is not configured");
-    }
-
-    supabaseInstance = createClient(supabaseUrl, supabaseAnonKey);
-  }
-  return supabaseInstance;
+function getSupabaseClient() {
+  return createBrowserSupabaseClient();
 }
 
 function escapeIlikePattern(value: string): string {

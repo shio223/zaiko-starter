@@ -1,7 +1,7 @@
 /**
  * Supabase 棚卸テーブル操作
  */
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import {
   INVENTORY_COUNT_LINES_SELECT,
   INVENTORY_COUNT_LINES_TABLE,
@@ -16,20 +16,8 @@ import type {
   InventoryCountWithLines,
 } from "@/lib/types/inventory-count";
 
-let supabaseInstance: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient {
-  if (!supabaseInstance) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!supabaseUrl || !supabaseAnonKey) {
-      throw new Error("Supabase is not configured");
-    }
-
-    supabaseInstance = createClient(supabaseUrl, supabaseAnonKey);
-  }
-  return supabaseInstance;
+function getSupabaseClient() {
+  return createBrowserSupabaseClient();
 }
 
 export async function fetchInventoryCounts(): Promise<InventoryCount[]> {

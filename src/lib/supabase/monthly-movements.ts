@@ -5,7 +5,7 @@
  * adjust（automatic_adjustment）は入庫・出庫に含めない。
  * 将来「棚卸調整」列を追加する場合は SUM(automatic_adjustment) を別集計する。
  */
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import {
   INVENTORY_TRANSACTIONS_SELECT,
   INVENTORY_TRANSACTIONS_TABLE,
@@ -16,20 +16,8 @@ import type {
   MonthlyMovementRow,
 } from "@/lib/types/monthly-movement";
 
-let supabaseInstance: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient {
-  if (!supabaseInstance) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!supabaseUrl || !supabaseAnonKey) {
-      throw new Error("Supabase is not configured");
-    }
-
-    supabaseInstance = createClient(supabaseUrl, supabaseAnonKey);
-  }
-  return supabaseInstance;
+function getSupabaseClient() {
+  return createBrowserSupabaseClient();
 }
 
 type RpcMonthlyRow = {

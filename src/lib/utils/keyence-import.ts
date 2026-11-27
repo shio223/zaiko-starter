@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { fetchProducts } from "@/lib/supabase/client";
 import { HANDHELD_IMPORT_LOGS_TABLE } from "@/lib/supabase/handheld-import-schema";
 import {
@@ -11,18 +11,8 @@ import {
 } from "@/lib/types/keyence-import";
 import { sha256Hex } from "@/lib/utils/sha256";
 
-let supabaseInstance: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient {
-  if (!supabaseInstance) {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (!url || !anon) {
-      throw new Error("Supabase is not configured");
-    }
-    supabaseInstance = createClient(url, anon);
-  }
-  return supabaseInstance;
+function getSupabaseClient() {
+  return createBrowserSupabaseClient();
 }
 
 function rowContentKey(row: KeyenceImportRow): string {

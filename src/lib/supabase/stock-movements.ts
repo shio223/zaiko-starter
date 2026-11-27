@@ -3,7 +3,7 @@
  *
  * 入庫/出庫の書き込みは認証付き API Route 経由（service_role → RPC）
  */
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import {
   STOCK_MOVEMENTS_SELECT,
   STOCK_MOVEMENTS_TABLE,
@@ -13,20 +13,8 @@ import { updateProduct } from "@/lib/supabase/client";
 import type { InventoryTransaction } from "@/lib/types/inventory-transaction";
 import type { MovementType, StockMovement } from "@/lib/types/stock-movement";
 
-let supabaseInstance: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient {
-  if (!supabaseInstance) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!supabaseUrl || !supabaseAnonKey) {
-      throw new Error("Supabase is not configured");
-    }
-
-    supabaseInstance = createClient(supabaseUrl, supabaseAnonKey);
-  }
-  return supabaseInstance;
+function getSupabaseClient() {
+  return createBrowserSupabaseClient();
 }
 
 function toStockMovement(row: InventoryTransaction): StockMovement {

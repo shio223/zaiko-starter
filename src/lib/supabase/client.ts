@@ -1,36 +1,18 @@
 /**
- * Supabase クライアントと products テーブル操作
+ * products テーブル操作（ブラウザ・認証セッション付きクライアント）
  *
  * 接続先: 既存プロジェクト「Zaiko STARTER」
- * 環境変数: .env.local の NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY
+ * 認証: @supabase/ssr の Cookie セッションを共有
  */
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
+import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { PRODUCTS_SELECT, PRODUCTS_TABLE } from "@/lib/supabase/products-schema";
 import type { Product, ProductFormData } from "@/lib/types/product";
 
-// クライアントは1つだけ生成（遅延初期化）
-let supabaseInstance: SupabaseClient | null = null;
+export { isSupabaseConfigured };
 
-function getSupabaseClient(): SupabaseClient {
-  if (!supabaseInstance) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!supabaseUrl || !supabaseAnonKey) {
-      throw new Error("Supabase is not configured");
-    }
-
-    supabaseInstance = createClient(supabaseUrl, supabaseAnonKey);
-  }
-  return supabaseInstance;
-}
-
-/** .env.local に Supabase 接続情報が設定されているか */
-export function isSupabaseConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  );
+function getSupabaseClient() {
+  return createBrowserSupabaseClient();
 }
 
 /** 全製品を品番順で取得（Supabase 既定1000件上限を超える場合はページング） */
