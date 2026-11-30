@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { MemberAssignDialog } from "@/components/schedule/MemberAssignDialog";
 import { NameMagnet } from "@/components/schedule/NameMagnet";
 import { PaperScanDialog } from "@/components/schedule/PaperScanDialog";
 import {
@@ -82,6 +83,8 @@ export function TodayBoard() {
   const { members, memberById, schedules, loading, error, reload } = useScheduleData(date, date);
   const [dialog, setDialog] = useState<ScheduleDialogTarget | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
+  /** 担当者の割り当てを開いている予定の id */
+  const [assigningId, setAssigningId] = useState<string | null>(null);
   const [returningId, setReturningId] = useState<string | null>(null);
   const [returnError, setReturnError] = useState<string | null>(null);
   const defaultYear = Number(date.slice(0, 4));
@@ -125,6 +128,13 @@ export function TodayBoard() {
     const existing = daySchedules.find((s) => s.entry_type === entryType);
     setDialog(existing ? { schedule: existing, date } : { date, entryType });
   };
+
+  const assigning = daySchedules.find((s) => s.id === assigningId) ?? null;
+  const closeAssign = useCallback(() => setAssigningId(null), []);
+  const handleAssigned = useCallback(() => {
+    setAssigningId(null);
+    void reload();
+  }, [reload]);
 
   const closeDialog = useCallback(() => setDialog(null), []);
   const closeScan = useCallback(() => setScanOpen(false), []);
@@ -222,6 +232,7 @@ export function TodayBoard() {
                   schedule={schedule}
                   members={membersOfSchedule(schedule, memberById)}
                   onOpen={() => setDialog({ schedule, date })}
+                  onAssign={() => setAssigningId(schedule.id)}
                   returning={returningId === schedule.id}
                   returnDisabled={returningId !== null}
                   onToggleReturned={() => void toggleReturned(schedule)}
@@ -260,6 +271,16 @@ export function TodayBoard() {
         />
       )}
 
+      {assigning && (
+        <MemberAssignDialog
+          schedule={assigning}
+          members={members}
+          daySchedules={daySchedules}
+          onClose={closeAssign}
+          onSaved={handleAssigned}
+        />
+      )}
+
       {scanOpen && (
         <PaperScanDialog
           onClose={closeScan}
@@ -277,6 +298,8 @@ type PlaceRowProps = {
   schedule: Schedule;
   members: ScheduleMember[];
   onOpen: () => void;
+  /** 担当者の割り当て・変更・解除を開く */
+  onAssign: () => void;
   /** この行の帰社状態を保存中 */
   returning: boolean;
   /** どれかの行で帰社状態を保存中（連打防止） */
@@ -289,6 +312,7 @@ function PlaceRow({
   schedule,
   members,
   onOpen,
+  onAssign,
   returning,
   returnDisabled,
   onToggleReturned,
@@ -305,13 +329,11 @@ function PlaceRow({
         returned ? "bg-emerald-50 ring-inset ring-2 ring-emerald-400" : ""
       }`}
     >
-      <button
-        type="button"
-        onClick={onOpen}
-        className={`${PLACE_GRID_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
-      >
-        <div
-          className={`${LABEL_CELL_CLASS} ${
+      <div className={PLACE_GRID_CLASS}>
+        <button
+          type="button"
+          onClick={onOpen}
+          className={`${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
             returned
               ? "border-r-emerald-600 bg-emerald-100"
               : LABEL_CELL_COLORS[schedule.entry_type]
@@ -342,18 +364,31 @@ function PlaceRow({
               {details.join("　")}
             </span>
           )}
-        </div>
-        <div className={MAGNET_CELL_CLASS}>
+        </button>
+        <button
+          type="button"
+          onClick={onAssign}
+          className={`${MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
+        >
           {members.length > 0 ? (
             members.map((member) => <NameMagnet key={member.id} member={member} />)
           ) : (
             <span className="text-xl text-slate-500">担当者が決まっていません</span>
           )}
+          <span
+            className={`rounded-full border-2 border-dashed px-3 py-1 text-base font-bold ${
+              members.length > 0
+                ? "border-slate-300 text-slate-500"
+                : "border-emerald-600 bg-white text-emerald-800"
+            }`}
+          >
+            {members.length > 0 ? "変更" : "＋ 担当者を割り当てる"}
+          </span>
           {schedule.notes && (
             <span className="w-full break-words text-base text-slate-600">メモ：{schedule.notes}</span>
           )}
-        </div>
-      </button>
+        </button>
+      </div>
       <div className={RETURN_CELL_CLASS}>
         {isVisit && (
           <button
