@@ -14,10 +14,13 @@ import {
   type Rect,
   type Rgba,
 } from "./image-ops";
+import { adaptiveDarkMask } from "./line-detect";
 
 export type CellLayers = {
-  /** 黒・青の文字だけ（赤は白に置き換え済み）。白地に黒 */
+  /** 黒・青の文字だけ（赤は白に置き換え済み）。明るさむら補正・コントラスト強調済み。白地に黒 */
   black: Gray;
+  /** 黒・青の文字だけ（赤は紙の色に置き換え済み）。明るさ・コントラストは写真のまま */
+  natural: Gray;
   /** 赤い文字・印だけ。白地に黒 */
   red: Gray;
   /** 赤い画素の数 */
@@ -105,11 +108,12 @@ export function separateLayers(cell: Rgba): CellLayers {
   for (let i = 0; i < redOut.length; i += 1) {
     if (grownLight[i]) {
       // 赤さが強いほど黒く（文字の濃淡を残して、太りすぎを防ぐ）
-      redOut[i] = clamp(255 - (redness[i] - 8) * 9, 0, 255);
+      redOut[i] = clamp(255 - (redness[i] - 8) * 6, 0, 255);
     }
   }
   return {
     black,
+    natural: { width: w, height: h, data: blackSource },
     red: { width: w, height: h, data: redOut },
     redPixels,
   };
@@ -310,6 +314,20 @@ export function inkRatio(gray: Gray): number {
     count += ink[i];
   }
   return count / Math.max(1, ink.length);
+}
+
+/**
+ * 写真のままの明るさの画像で、周囲より 3 割以上暗い画素の割合。
+ * 強調処理をした画像だと空欄でも紙のむらが文字のように残るため、空欄の判定はこちらを使う。
+ */
+export function darkTextRatio(gray: Gray): number {
+  const radius = Math.max(8, Math.round(Math.min(gray.width, gray.height) / 2));
+  const mask = adaptiveDarkMask(gray, radius, 0.7);
+  let count = 0;
+  for (let i = 0; i < mask.length; i += 1) {
+    count += mask[i];
+  }
+  return count / Math.max(1, mask.length);
 }
 
 /**

@@ -1,17 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { PaperScanDebugPanel, type PhotoDebugInfo } from "@/components/schedule/PaperScanDebugPanel";
 import { PaperScanLegacyDialog } from "@/components/schedule/PaperScanLegacyDialog";
 import type { ScheduleOcrFormDraft } from "@/components/schedule/ScheduleFormDialog";
 import { buildDictionary, EMPTY_DICTIONARY, type ScanDictionary } from "@/lib/ocr/candidates";
 import {
-  decodeImageFile,
+  decodeImageFileWithInfo,
   fileToJpegBlob,
   rgbaToDataUrl,
   rgbaToJpegBlob,
 } from "@/lib/ocr/browser-image";
 import type { Rgba } from "@/lib/ocr/image-ops";
-import { loadRecognizer } from "@/lib/ocr/ppocr-browser";
+import { loadRecognizers, type Recognizers } from "@/lib/ocr/ppocr-browser";
 import { scanPhoto, type ScannedSlip } from "@/lib/ocr/scan-engine";
 import { LOW_CONFIDENCE, type TextField } from "@/lib/ocr/slip-parse";
 import { savePaperScan } from "@/lib/supabase/paper-scans";
@@ -45,6 +46,9 @@ type CardForm = {
 
 type CardStatus = "editing" | "saving" | "registered";
 
+/** 開発環境だけ、文字認識に渡した画像を確認できるようにする */
+const SHOW_OCR_DEBUG = process.env.NODE_ENV === "development";
+
 type SlipCard = {
   key: string;
   batchId: string;
@@ -57,6 +61,8 @@ type SlipCard = {
   /** 読み取り直後の値（修正されたかの判定用） */
   initial: CardForm;
   form: CardForm;
+  /** 開発用の確認パネルに出す写真の情報 */
+  photoDebug: PhotoDebugInfo | null;
   status: CardStatus;
   error: string | null;
   notice: string | null;
@@ -222,7 +228,7 @@ function recognizedSnapshot(scan: ScannedSlip): Record<string, unknown> {
 }
 
 /**
- * 紙の予定を撮影 / 画像選択し、ブラウザ内で（PaddleOCR で）用紙ごとに読み取る。
+ * 紙の予定を撮影 / 画像選択し、ブラウザ内で（PP-OCRv5・NDLOCR-Lite で）用紙ごとに読み取る。
  * 結果は一覧で確認・修正してから、1枚ずつ予定として登録する（自動では確定しない）。
  * 登録時に、元の写真・用紙の画像と読み取り履歴も保存する（021 適用後）。
  */
@@ -282,9 +288,9 @@ export function PaperScanDialog({
       }
       setNotice(null);
       setPhase({ kind: "busy", message: "文字認識エンジンを準備しています…" });
-      let recognizer;
+      let engines: Recognizers;
       try {
-        recognizer = await loadRecognizer((status) =>
+        engines = await loadRecognizers((status) =>
           setPhase({ kind: "busy", message: status.message, ratio: status.progress })
         );
       } catch (error) {
@@ -307,11 +313,14 @@ export function PaperScanDialog({
           const prefix = files.length > 1 ? `写真 ${f + 1}/${files.length}：` : "";
           setPhase({ kind: "busy", message: `${prefix}写真を解析しています…` });
           const started = performance.now();
-          const photo = await decodeImageFile(file);
+          const decoded = await decodeImageFileWithInfo(file);
+          const photo = decoded.image;
           const batchId = newId();
           originalFiles.current.set(batchId, file);
           const result = await scanPhoto(photo, {
-            recognizer,
+            recognizer: engines.recognizer,
+            textRecognizer: engines.textRecognizer,
+            debug: SHOW_OCR_DEBUG,
             dictionary: dict,
             todayKey,
             onProgress: (p) => {
@@ -324,6 +333,17 @@ export function PaperScanDialog({
             },
           });
           elapsed += performance.now() - started;
+          const photoDebug: PhotoDebugInfo | null = SHOW_OCR_DEBUG
+            ? {
+                sourceWidth: decoded.sourceWidth,
+                sourceHeight: decoded.sourceHeight,
+                decodedWidth: photo.width,
+                decodedHeight: photo.height,
+                fileType: file.type,
+                fileSize: file.size,
+                detectionMethod: result.detectionMethod,
+              }
+            : null;
           for (const scan of result.slips) {
             const key = `${batchId}-${scan.index}`;
             slipImages.current.set(key, scan.image);
@@ -342,6 +362,7 @@ export function PaperScanDialog({
               },
               initial: form,
               form,
+              photoDebug,
               status: "editing",
               error: null,
               notice: null,
@@ -632,7 +653,7 @@ export function PaperScanDialog({
                 </div>
               )}
               <p className="mt-2 text-base text-emerald-900">
-                初めて使うときは、読み取り用のデータ（約30MB）の読み込みに少し時間がかかります。
+                初めて使うときは、読み取り用のデータ（約36MB）の読み込みに少し時間がかかります。
               </p>
             </div>
           )}
@@ -921,6 +942,8 @@ export function PaperScanDialog({
                         {card.notice}
                       </p>
                     )}
+
+                    {card.photoDebug && <PaperScanDebugPanel scan={scan} photo={card.photoDebug} />}
 
                     {!registered && (
                       <div className="mt-4 flex flex-wrap gap-3">

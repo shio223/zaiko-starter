@@ -5,4 +5,12 @@
   ライセンス: Apache License 2.0
 - ppocrv5_dict.txt : 上記モデルの文字辞書（inference.yml の character_dict を JSON 配列にしたもの）
 
+- ndlocr_parseq30_int8.onnx : NDLOCR-Lite の文字列認識モデル（parseq-ndl-24x256-30）
+  出典: 国立国会図書館「NDLOCR-Lite」（https://github.com/ndl-lab/ndlocr-lite）
+  ライセンス: クリエイティブ・コモンズ 表示 4.0 国際（CC BY 4.0）
+    https://creativecommons.org/licenses/by/4.0/
+  変更点: 元の ONNX モデルの重みを onnxruntime の動的量子化（8 ビット整数）で軽量化しました。
+  モデルの構造は PARSeq（Apache License 2.0）に基づきます。
+- ndlocr_charset.json : 上記モデルの文字一覧（NDLmoji.yaml の charset_train を JSON 配列にしたもの。CC BY 4.0）
+
 ブラウザ内（onnxruntime-web, MIT License）で実行します。写真は外部へ送信しません。
