@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -8,6 +8,7 @@ import {
   type ScheduleDialogTarget,
 } from "@/components/schedule/ScheduleFormDialog";
 import { PaperScanDialog } from "@/components/schedule/PaperScanDialog";
+import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
 import { ScheduleTicket } from "@/components/schedule/ScheduleTicket";
 import { useScheduleData } from "@/components/schedule/useScheduleData";
 import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
@@ -55,36 +56,20 @@ export function MonthBoard() {
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
   const [dialog, setDialog] = useState<ScheduleDialogTarget | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
-  const [scrollToToday, setScrollToToday] = useState(monthKey === currentMonth);
-  const todayRowRef = useRef<HTMLDivElement | null>(null);
 
   const goToMonth = (nextMonth: string) => {
     const url = nextMonth === currentMonth ? "/schedule/month" : `/schedule/month?ym=${nextMonth}`;
     window.history.replaceState(null, "", url);
   };
 
-  const goToToday = () => {
-    goToMonth(currentMonth);
-    setScrollToToday(true);
-  };
-
-  // 今月を表示したら、今日の行が画面外のときだけスクロールして見せる
-  useEffect(() => {
-    if (!scrollToToday || loading || monthKey !== currentMonth) {
-      return;
-    }
-    const row = todayRowRef.current;
-    if (row) {
-      const rect = row.getBoundingClientRect();
-      if (rect.top < 0 || rect.bottom > window.innerHeight) {
-        row.scrollIntoView({ block: "center", behavior: "smooth" });
-      }
-    }
-    setScrollToToday(false);
-  }, [scrollToToday, loading, monthKey, currentMonth]);
+  // 月間予定は月の先頭から表示する（今日の欄への自動スクロールはしない）
+  const goToToday = () => goToMonth(currentMonth);
 
   const closeDialog = useCallback(() => setDialog(null), []);
   const closeScan = useCallback(() => setScanOpen(false), []);
+  /** 紙スキャンで全件登録して閉じたときの件数（完了表示用） */
+  const [scanDone, setScanDone] = useState<number | null>(null);
+  const dismissScanDone = useCallback(() => setScanDone(null), []);
   const handleSaved = useCallback(() => {
     setDialog(null);
     void reload();
@@ -117,7 +102,6 @@ export function MonthBoard() {
           key={date}
           date={date}
           isToday={date === today}
-          rowRef={date === today ? todayRowRef : undefined}
           schedules={schedulesByDate.get(date) ?? []}
           memberById={memberById}
           onOpen={(schedule) => setDialog({ schedule, date })}
@@ -181,8 +165,10 @@ export function MonthBoard() {
           defaultYear={defaultYear}
           onRegister={handleOcrRegister}
           onSaved={() => void reload()}
+          onCompleted={setScanDone}
         />
       )}
+      {scanDone !== null && <ScanCompletedToast count={scanDone} onDismiss={dismissScanDone} />}
     </div>
   );
 }
@@ -190,19 +176,17 @@ export function MonthBoard() {
 type DayRowProps = {
   date: string;
   isToday: boolean;
-  rowRef?: Ref<HTMLDivElement>;
   schedules: Schedule[];
   memberById: Map<string, ScheduleMember>;
   onOpen: (schedule: Schedule) => void;
   onAdd: () => void;
 };
 
-function DayRow({ date, isToday, rowRef, schedules, memberById, onOpen, onAdd }: DayRowProps) {
+function DayRow({ date, isToday, schedules, memberById, onOpen, onAdd }: DayRowProps) {
   const colors = dayRowColors(date);
 
   return (
     <div
-      ref={rowRef}
       className={`flex border-b border-slate-200 last:border-b-0 ${colors.row} ${
         isToday ? "relative z-10 outline outline-4 -outline-offset-4 outline-amber-400" : ""
       }`}

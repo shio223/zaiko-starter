@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { deleteSchedule, saveSchedule } from "@/lib/supabase/schedules";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { deleteSchedule, isRedNoteSupported, saveSchedule } from "@/lib/supabase/schedules";
 import {
   INSPECTION_TYPE_PRESETS,
   SCHEDULE_ENTRY_TYPE_LABELS,
@@ -26,6 +26,8 @@ export type ScheduleOcrFormDraft = {
   /** HH:MM。未読み取りは空文字 */
   end_time?: string;
   notes?: string;
+  /** 赤文字メモ（「3日目/3日」など） */
+  red_note?: string;
   /** 年を月間予定から補完した */
   dateYearAssumed?: boolean;
   /** 日付が未確定（利用者が日付を選ぶまで保存不可） */
@@ -103,12 +105,26 @@ export function ScheduleFormDialog({
   );
   const [endTime, setEndTime] = useState(editing?.end_time ?? ocr?.end_time ?? "");
   const [notes, setNotes] = useState(editing?.notes ?? ocr?.notes ?? "");
+  const [redNote, setRedNote] = useState(editing?.red_note ?? ocr?.red_note ?? "");
+  /** 赤文字メモの欄を使えるか（022 適用前は備考に含めて保存するため、欄を出さない） */
+  const [redSupported, setRedSupported] = useState<boolean | null>(null);
+  const savingRef = useRef(false);
   const [memberIds, setMemberIds] = useState<string[]>(
     editing?.member_ids ?? ocr?.member_ids ?? []
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fromOcr = Boolean(ocr);
+
+  useEffect(() => {
+    let active = true;
+    isRedNoteSupported()
+      .then((supported) => active && setRedSupported(supported))
+      .catch(() => active && setRedSupported(null));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // 入力を直したら、前回の入力エラー表示は消す
   useEffect(() => {
@@ -173,6 +189,9 @@ export function ScheduleFormDialog({
   };
 
   const handleSave = async () => {
+    if (savingRef.current) {
+      return; // 連打による二重保存を防ぐ
+    }
     const message = validate();
     if (message) {
       setError(message);
@@ -180,6 +199,7 @@ export function ScheduleFormDialog({
     }
 
     const isVisit = entryType === "visit";
+    savingRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -194,6 +214,8 @@ export function ScheduleFormDialog({
           start_time: startTime || null,
           end_time: endTime || null,
           notes: notes.trim(),
+          // 赤文字メモの欄が無い（022 適用前）ときは、紙スキャンの赤文字だけ備考に含めて保存する
+          red_note: redSupported ? (isVisit ? redNote.trim() : "") : !editing && redNote.trim() ? redNote.trim() : undefined,
           member_ids: memberIds,
         },
         editing?.id
@@ -202,6 +224,7 @@ export function ScheduleFormDialog({
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存できませんでした。");
       setBusy(false);
+      savingRef.current = false;
     }
   };
 
@@ -479,6 +502,29 @@ export function ScheduleFormDialog({
                 )}
               </div>
             </section>
+
+            {entryType === "visit" && redSupported && (
+              <section>
+                <label htmlFor="schedule-red-note" className={LABEL_CLASS}>
+                  <span className="text-red-600">赤文字メモ</span>
+                  <span className="ml-2 text-lg font-normal text-slate-600">（例：3日目/3日。月間予定に赤で表示）</span>
+                </label>
+                <input
+                  id="schedule-red-note"
+                  type="text"
+                  value={redNote}
+                  onChange={(event) => setRedNote(event.target.value)}
+                  placeholder="例：1日目 / 3日目/3日"
+                  className={`${INPUT_CLASS} font-bold text-red-600`}
+                />
+              </section>
+            )}
+            {entryType === "visit" && redSupported === false && !editing && redNote.trim() && (
+              <p className="rounded-xl bg-white px-4 py-3 text-base text-slate-700">
+                赤文字メモ「<span className="font-bold text-red-600">{redNote.trim()}</span>
+                」は、備考の先頭に入れて保存します（赤文字メモ用のDB更新が未適用のため）。
+              </p>
+            )}
 
             <section>
               <label htmlFor="schedule-notes" className={LABEL_CLASS}>

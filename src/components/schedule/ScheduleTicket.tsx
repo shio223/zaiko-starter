@@ -57,6 +57,9 @@ export function ScheduleTicket({ schedule, members, onOpen }: ScheduleTicketProp
           作業・機器：{schedule.equipment_name}
         </div>
       )}
+      {schedule.red_note && (
+        <div className="mt-1 break-words text-lg font-bold leading-snug text-red-600">{schedule.red_note}</div>
+      )}
       {(schedule.inspection_type || timeRange) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           {schedule.inspection_type && (
