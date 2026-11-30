@@ -12,6 +12,8 @@ export type ScanDictionary = {
   sites: string[];
   models: string[];
   inspections: string[];
+  /** 赤文字のメモ（「3日目/3日」など） */
+  redNotes: string[];
 };
 
 /** 辞書の取得元（既存のスケジュール、将来の会社名一覧など） */
@@ -25,6 +27,7 @@ export const EMPTY_DICTIONARY: ScanDictionary = {
   sites: [],
   models: [],
   inspections: [],
+  redNotes: [],
 };
 
 /** 点検区分・作業内容のよく使う語（辞書に無い初回でも候補に出す） */
@@ -71,6 +74,7 @@ export async function buildDictionary(sources: DictionarySource[]): Promise<Scan
     sites: unique(parts.flatMap((p) => p.sites ?? [])),
     models: unique(parts.flatMap((p) => p.models ?? [])),
     inspections: unique([...DEFAULT_INSPECTION_WORDS, ...parts.flatMap((p) => p.inspections ?? [])]),
+    redNotes: unique(parts.flatMap((p) => p.redNotes ?? [])),
   };
 }
 

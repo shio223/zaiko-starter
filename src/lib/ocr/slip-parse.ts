@@ -7,6 +7,8 @@ import {
   type Candidate,
   type ScanDictionary,
 } from "./candidates";
+import { isModelLike, resolveModel } from "./model-number";
+import { normalizeRedText } from "./red-note";
 import { toDisplayText } from "./text-normalize";
 
 /** 認識した1かたまり（横に並ぶ文字のまとまり） */
@@ -14,6 +16,8 @@ export type ReadPart = {
   text: string;
   /** 0〜1。ここより低いと「要確認」にする */
   confidence: number;
+  /** 同じ場所を別の読み方（英数字に限定した PP-OCRv5 など）で読んだ結果 */
+  alts?: ReadPart[];
 };
 
 /** この信頼度より低い読み取りは「要確認」として強調する */
@@ -158,6 +162,8 @@ export type TextField = {
   candidates: Candidate[];
   /** 読み取った直後の文字（修正前） */
   rawText: string;
+  /** 読み取りが割れていて値を確定しなかった（候補から選んでもらう） */
+  uncertain?: boolean;
 };
 
 function isBracketPart(text: string): boolean {
@@ -289,9 +295,13 @@ export function parseWork(
     if (!text) {
       continue;
     }
-    // 型番（Ⅱ・Ⅲ などのローマ数字を含む場合は NFKC で I に展開して判定する）
-    if (!model && looksLikeModel(text)) {
-      model = { text, confidence: part.confidence };
+    // 型番（Ⅱ・Ⅲ などのローマ数字を含む場合は NFKC で I に展開して判定する）。
+    // 英数字に限定した読み取り（alts）が型番らしい場合も型番として扱う
+    if (
+      !model &&
+      (looksLikeModel(text) || (isModelLike(text) && (part.alts ?? []).some((a) => looksLikeModel(a.text))))
+    ) {
+      model = { text, confidence: part.confidence, alts: part.alts };
       continue;
     }
     // 点検周期（3年・6ヶ月）と、その後ろの括弧書き
@@ -323,14 +333,19 @@ export function parseWork(
     unmatched.push(text);
   }
 
-  const modelText = model?.text ?? "";
-  const modelField: TextField = {
-    value: modelText,
-    confidence: model?.confidence ?? 0,
-    blank: blank || !modelText,
-    candidates: modelText ? rankCandidates(modelText, dictionary.models, { model: true }) : [],
-    rawText: modelText,
-  };
+  const resolved = model
+    ? resolveModel({ text: model.text, confidence: model.confidence }, model.alts ?? [], dictionary.models)
+    : null;
+  const modelField: TextField = resolved
+    ? {
+        value: resolved.value,
+        confidence: resolved.confidence,
+        blank: false,
+        candidates: resolved.candidates,
+        rawText: resolved.rawText,
+        uncertain: resolved.uncertain,
+      }
+    : { value: "", confidence: 0, blank: true, candidates: [], rawText: "" };
 
   let inspectionText = inspection?.text ?? "";
   let inspectionConfidence = inspection?.confidence ?? 0;
@@ -369,9 +384,7 @@ export function parseWork(
 
 /** 赤文字の行（上から順）を「3日目/3日」の形にまとめる */
 export function composeRedText(lines: ReadPart[]): ReadPart | null {
-  const texts = lines
-    .map((l) => l.text.normalize("NFKC").replace(/\s+/g, "").replace(/[／]/g, "/"))
-    .filter(Boolean);
+  const texts = lines.map((l) => normalizeRedText(l.text)).filter(Boolean);
   if (texts.length === 0) {
     return null;
   }
@@ -386,17 +399,9 @@ export function composeRedText(lines: ReadPart[]): ReadPart | null {
 // 備考
 // ------------------------------------------------------------
 
-/** 備考欄に入れる文字：赤文字 → 点検周期 → 補足 の順 */
-export function composeNotes(input: {
-  red: string;
-  cycle: string;
-  supplement: string[];
-  extra: string[];
-}): string {
+/** 備考欄に入れる文字：点検周期 → 補足 の順（赤文字のメモは別の欄） */
+export function composeNotes(input: { cycle: string; supplement: string[]; extra: string[] }): string {
   const lines: string[] = [];
-  if (input.red) {
-    lines.push(input.red);
-  }
   if (input.cycle) {
     lines.push(`点検周期：${input.cycle}`);
   }

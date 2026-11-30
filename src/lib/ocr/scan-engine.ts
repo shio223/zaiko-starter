@@ -20,6 +20,7 @@ import {
   separateLayers,
 } from "./cell-image";
 import { cropGray, cropRgba, type Gray, type Quad, type Rect, type Rgba } from "./image-ops";
+import { CHARS_MODEL, isModelLike } from "./model-number";
 import { CHARS_DATE, CHARS_RED, type RecResult } from "./ppocr-rec";
 import {
   defaultQuad,
@@ -107,7 +108,7 @@ export type ScannedSlip = {
   red: ReadPart | null;
   /** 依頼者欄の括弧書き（現地作業 など。備考に回す） */
   requesterNotes: string[];
-  /** 備考に入れる文字（赤文字 → 点検周期 → 補足） */
+  /** 備考に入れる文字（点検周期 → 補足）。赤文字は red（赤文字のメモ）に分ける */
   notes: string;
   /** 画面に出す注意書き */
   warnings: string[];
@@ -212,9 +213,9 @@ async function readCell(
   recognizeSource: Gray,
   allowed?: Set<number>,
   groupOptions?: { gapRatio?: number; minInk?: number }
-): Promise<ReadPart[]> {
+): Promise<GroupPart[]> {
   const groups = segmentGroups(segmentSource, groupOptions).sort((a, b) => a.rect.x - b.rect.x);
-  const parts: ReadPart[] = [];
+  const parts: GroupPart[] = [];
   for (const group of groups) {
     const crop = cropGroupImage(recognizeSource, group.rect);
     const result = await reader.recognizer.recognize(crop, allowed);
@@ -247,10 +248,60 @@ async function readCell(
       }
     }
     if (kept) {
-      parts.push({ text: result.text, confidence: result.confidence });
+      parts.push({ text: result.text, confidence: result.confidence, rect: group.rect });
     }
   }
   return parts;
+}
+
+/** 読み取った1かたまりと、その欄の中での位置 */
+type GroupPart = ReadPart & { rect: Rect };
+
+/**
+ * 型番らしいかたまりを、使う文字を英数字に限定した PP-OCRv5 でも読む（補正前・補正後の2通り）。
+ * NDLOCR-Lite の読み取りと比べて、型番を確定するか候補にとどめるかを決める（slip-parse.ts）。
+ */
+async function readModelAlternatives(
+  parts: GroupPart[],
+  layers: { black: Gray; natural: Gray },
+  recognizer: TextRecognizer,
+  crops: DebugCrop[] | null
+): Promise<ReadPart[]> {
+  const allowed = recognizer.classesFor(CHARS_MODEL);
+  const out: ReadPart[] = [];
+  let found = false;
+  for (const part of parts) {
+    if (found || !isModelLike(part.text)) {
+      out.push(part);
+      continue;
+    }
+    found = true; // 型番は作業欄の最初の1つだけ
+    const alts: ReadPart[] = [];
+    for (const [source, variant] of [
+      [layers.black, VARIANT_ENHANCED],
+      [layers.natural, VARIANT_NATURAL],
+    ] as const) {
+      const crop = cropGroupImage(source, part.rect);
+      const result = await recognizer.recognize(crop, allowed);
+      await yieldToUi();
+      const kept = !isNoise(result.text, result.confidence, true);
+      crops?.push({
+        field: "work",
+        engine: "PP-OCRv5（型番・英数字のみ）",
+        variant,
+        comparison: false,
+        image: crop,
+        text: result.text,
+        confidence: result.confidence,
+        kept,
+      });
+      if (kept) {
+        alts.push({ text: result.text, confidence: result.confidence });
+      }
+    }
+    out.push({ ...part, alts });
+  }
+  return out;
 }
 
 /** 赤い画素がこれより少ないセルは「赤文字なし」とみなす（写真のノイズ対策） */
@@ -416,7 +467,7 @@ async function readLayout(
   const readText = async (
     field: "requester" | "site" | "work",
     layers: ReturnType<typeof separateLayers>
-  ): Promise<{ parts: ReadPart[]; blank: boolean }> => {
+  ): Promise<{ parts: GroupPart[]; blank: boolean }> => {
     const ratio = darkTextRatio(layers.natural);
     darkRatio[field] = ratio;
     if (ratio < BLANK_DARK_RATIO) {
@@ -446,6 +497,9 @@ async function readLayout(
   const requesterRead = await readText("requester", requesterLayers);
   const siteRead = await readText("site", siteLayers);
   const workRead = await readText("work", workLayers);
+  const workParts = options.textRecognizer
+    ? await readModelAlternatives(workRead.parts, workLayers, recognizer, crops)
+    : workRead.parts;
 
   // 赤文字（3日目/3日 など）は、日付欄に限らずどの欄にあっても読む。黒文字の読み取りには赤を入れない
   const redLines: ReadPart[] = [];
@@ -471,10 +525,9 @@ async function readLayout(
     requesterRead.blank
   );
   const site = parseSite(siteRead.parts, dictionary, siteRead.blank);
-  const work = parseWork(workRead.parts, dictionary, workRead.blank);
+  const work = parseWork(workParts, dictionary, workRead.blank);
 
   const notes = composeNotes({
-    red: red?.text ?? "",
     cycle: work.cycle,
     supplement: work.supplement,
     extra: bracketTexts,

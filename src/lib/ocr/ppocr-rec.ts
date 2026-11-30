@@ -146,6 +146,3 @@ export class PpocrRecognizer {
 export const CHARS_DATE = "0123456789年月日/-.．／";
 /** 赤字（「3日目/3日」など）に使う文字 */
 export const CHARS_RED = "0123456789日目/／〜~-";
-/** 型番に使う文字（英数字・ハイフン・ローマ数字・括弧） */
-export const CHARS_MODEL =
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-ー−ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ()（）/.";
