@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { PaperScanDebugPanel, type PhotoDebugInfo } from "@/components/schedule/PaperScanDebugPanel";
 import { PaperScanLegacyDialog } from "@/components/schedule/PaperScanLegacyDialog";
+import { SlipLayoutEditor } from "@/components/schedule/SlipLayoutEditor";
+import { SlipRegionEditor } from "@/components/schedule/SlipRegionEditor";
 import type { ScheduleOcrFormDraft } from "@/components/schedule/ScheduleFormDialog";
 import { buildDictionary, EMPTY_DICTIONARY, type ScanDictionary } from "@/lib/ocr/candidates";
 import {
@@ -11,9 +13,17 @@ import {
   rgbaToDataUrl,
   rgbaToJpegBlob,
 } from "@/lib/ocr/browser-image";
-import type { Rgba } from "@/lib/ocr/image-ops";
+import { downscaleRgba, type Quad, type Rgba } from "@/lib/ocr/image-ops";
 import { loadRecognizers, type Recognizers } from "@/lib/ocr/ppocr-browser";
-import { scanPhoto, type ScannedSlip } from "@/lib/ocr/scan-engine";
+import {
+  scanPhoto,
+  scanRegion,
+  scanWithLines,
+  type ScanOptions,
+  type ScannedSlip,
+} from "@/lib/ocr/scan-engine";
+import { defaultQuad } from "@/lib/ocr/slip-detect";
+import { defaultLines } from "@/lib/ocr/slip-layout";
 import { LOW_CONFIDENCE, type TextField } from "@/lib/ocr/slip-parse";
 import { savePaperScan } from "@/lib/supabase/paper-scans";
 import { scheduleDictionarySource } from "@/lib/supabase/schedule-dictionary";
@@ -66,7 +76,29 @@ type SlipCard = {
   status: CardStatus;
   error: string | null;
   notice: string | null;
+  /** 開いている調整画面（読み取り範囲／項目の罫線） */
+  editor: "region" | "layout" | null;
+  /** 調整後の読み取り直しを実行中 */
+  rereading: boolean;
+  /** 自動検出した最初の位置（調整画面の「戻す」用） */
+  autoQuad: Quad;
+  autoLines: ScannedSlip["lines"];
 };
+
+/** 用紙の位置を自動では確定できなかった写真（読み取りは実行していない。手動で範囲を指定してもらう） */
+type FailedPhoto = {
+  key: string;
+  batchId: string;
+  photoName: string;
+  problems: string[];
+  suggestedQuad: Quad;
+  reading: boolean;
+  error: string | null;
+  photoDebug: PhotoDebugInfo | null;
+};
+
+/** 読み取りに使う写真（batchId ごと）。調整画面で撮影した元の写真を表示するために保持する */
+type PhotoEntry = { image: Rgba; url: string; wholeQuad: Quad };
 
 type Phase =
   | { kind: "select" }
@@ -88,23 +120,25 @@ function newId(): string {
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-/** 読み取り結果のうち、文字欄の「要確認」の状態 */
-function fieldFlag(
-  field: TextField,
-  current: string,
-  initial: string
-): "blank" | "low" | null {
+type Flag = "blank" | "low" | "unsure" | null;
+
+/**
+ * 読み取り結果のうち、文字欄の「要確認」の状態。
+ * 空欄は、用紙の枠の位置が確認できている（verified）ときだけ「記載なし」と言い切る。
+ * 確認できていないときは、別の場所を切り出した結果かもしれないので「確認できない」とする。
+ */
+function fieldFlag(field: TextField, current: string, initial: string, verified: boolean): Flag {
   if (current !== initial) {
     return null; // 人が直した項目は確認済み
   }
   if (field.blank) {
-    return "blank";
+    return verified ? "blank" : "unsure";
   }
   return field.confidence < LOW_CONFIDENCE ? "low" : null;
 }
 
-function borderClass(flag: "blank" | "low" | null, missingRequired = false): string {
-  if (flag === "low" || missingRequired) {
+function borderClass(flag: Flag, missingRequired = false): string {
+  if (flag === "low" || flag === "unsure" || missingRequired) {
     return "border-amber-400 bg-amber-50/50";
   }
   if (flag === "blank") {
@@ -113,7 +147,14 @@ function borderClass(flag: "blank" | "low" | null, missingRequired = false): str
   return "border-slate-300";
 }
 
-function FlagNote({ flag }: { flag: "blank" | "low" | null }) {
+function FlagNote({ flag, blankText }: { flag: Flag; blankText: string }) {
+  if (flag === "unsure") {
+    return (
+      <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
+        この欄に記入があるか確認できませんでした（枠の位置を確認できていません）。画像と見比べてください。
+      </p>
+    );
+  }
   if (flag === "low") {
     return (
       <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
@@ -122,7 +163,7 @@ function FlagNote({ flag }: { flag: "blank" | "low" | null }) {
     );
   }
   if (flag === "blank") {
-    return <p className="mt-1 text-base text-slate-500">用紙は空欄です（記入なし）。</p>;
+    return <p className="mt-1 text-base text-slate-500">{blankText}</p>;
   }
   return null;
 }
@@ -193,6 +234,49 @@ function PhotoIcon() {
   );
 }
 
+/** 作業欄に何か書かれているか（型番が空でも、作業内容や点検周期が読めたか） */
+function hasWorkContent(scan: ScannedSlip): boolean {
+  const w = scan.work;
+  return Boolean(
+    w.inspection.value || w.inspection.rawText || w.cycle || w.supplement.length > 0 || w.unmatched.length > 0
+  );
+}
+
+function buildCard(
+  scan: ScannedSlip,
+  key: string,
+  batchId: string,
+  photoName: string,
+  photoDebug: PhotoDebugInfo | null,
+  previous?: SlipCard
+): SlipCard {
+  const form = formFromScan(scan);
+  return {
+    key,
+    batchId,
+    photoName,
+    scan,
+    slipUrl: rgbaToDataUrl(scan.image, undefined, 0.8),
+    cellUrls: {
+      date: rgbaToDataUrl(scan.image, scan.cells.date, 0.8),
+      requester: rgbaToDataUrl(scan.image, scan.cells.requester, 0.8),
+      site: rgbaToDataUrl(scan.image, scan.cells.site, 0.8),
+      work: rgbaToDataUrl(scan.image, scan.cells.work, 0.8),
+    },
+    initial: form,
+    // 読み取り直したときも、選んだ担当者は引き継ぐ
+    form: { ...form, memberIds: previous?.form.memberIds ?? [] },
+    photoDebug,
+    status: "editing",
+    error: null,
+    notice: null,
+    editor: null,
+    rereading: false,
+    autoQuad: previous?.autoQuad ?? scan.quad,
+    autoLines: previous?.autoLines ?? scan.lines,
+  };
+}
+
 function formFromScan(scan: ScannedSlip): CardForm {
   return {
     date: scan.date.value,
@@ -223,6 +307,8 @@ function recognizedSnapshot(scan: ScannedSlip): Record<string, unknown> {
     red: scan.red ? { text: scan.red.text, confidence: Number(scan.red.confidence.toFixed(3)) } : null,
     notes: scan.notes,
     fromLines: scan.fromLines,
+    layoutVerified: scan.layoutVerified,
+    manual: scan.manual,
     elapsedMs: scan.elapsedMs,
   };
 }
@@ -241,6 +327,7 @@ export function PaperScanDialog({
 }: PaperScanDialogProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
   const [cards, setCards] = useState<SlipCard[]>([]);
+  const [failed, setFailed] = useState<FailedPhoto[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [useLegacy, setUseLegacy] = useState(false);
   const [dictionary, setDictionary] = useState<ScanDictionary>(EMPTY_DICTIONARY);
@@ -252,6 +339,7 @@ export function PaperScanDialog({
   /** 保存時に使う、元の写真ファイル（batchId ごと）と、補正後の用紙画像（card key ごと） */
   const originalFiles = useRef(new Map<string, File>());
   const slipImages = useRef(new Map<string, Rgba>());
+  const photos = useRef(new Map<string, PhotoEntry>());
 
   const selectableMembers = useMemo(
     () => members.filter((m) => m.is_active).sort(compareMembers),
@@ -263,13 +351,13 @@ export function PaperScanDialog({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // 読み取り結果があるときは、誤って Esc で消さない
-      if (event.key === "Escape" && phase.kind !== "busy" && cards.length === 0) {
+      if (event.key === "Escape" && phase.kind !== "busy" && cards.length === 0 && failed.length === 0) {
         onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, phase.kind, cards.length]);
+  }, [onClose, phase.kind, cards.length, failed.length]);
 
   const getDictionary = useCallback((): Promise<ScanDictionary> => {
     if (!dictionaryRef.current) {
@@ -306,6 +394,7 @@ export function PaperScanDialog({
       const dict = await getDictionary().catch(() => EMPTY_DICTIONARY);
       const todayKey = todayDateKey();
       const added: SlipCard[] = [];
+      const addedFailed: FailedPhoto[] = [];
       let elapsed = 0;
       try {
         for (let f = 0; f < files.length; f += 1) {
@@ -317,6 +406,16 @@ export function PaperScanDialog({
           const photo = decoded.image;
           const batchId = newId();
           originalFiles.current.set(batchId, file);
+          photos.current.set(batchId, {
+            image: photo,
+            url: rgbaToDataUrl(downscaleRgba(photo, 1600).img, undefined, 0.8),
+            wholeQuad: [
+              { x: 0, y: 0 },
+              { x: photo.width, y: 0 },
+              { x: photo.width, y: photo.height },
+              { x: 0, y: photo.height },
+            ],
+          });
           const result = await scanPhoto(photo, {
             recognizer: engines.recognizer,
             textRecognizer: engines.textRecognizer,
@@ -342,36 +441,35 @@ export function PaperScanDialog({
                 fileType: file.type,
                 fileSize: file.size,
                 detectionMethod: result.detectionMethod,
+                rejected: result.rejected.map((r) => ({
+                  source: r.source,
+                  areaRatio: r.areaRatio,
+                  problems: r.problems,
+                })),
               }
             : null;
+          if (result.needsManual) {
+            // 用紙の位置を確認できなかった：誤った場所を読まないよう、読み取りは行わず手動の指定へ
+            addedFailed.push({
+              key: `${batchId}-manual`,
+              batchId,
+              photoName: file.name,
+              problems: Array.from(new Set(result.rejected.flatMap((r) => r.problems))),
+              suggestedQuad: result.suggestedQuad,
+              reading: false,
+              error: null,
+              photoDebug,
+            });
+          }
           for (const scan of result.slips) {
             const key = `${batchId}-${scan.index}`;
             slipImages.current.set(key, scan.image);
-            const form = formFromScan(scan);
-            added.push({
-              key,
-              batchId,
-              photoName: file.name,
-              scan,
-              slipUrl: rgbaToDataUrl(scan.image, undefined, 0.8),
-              cellUrls: {
-                date: rgbaToDataUrl(scan.image, scan.cells.date, 0.8),
-                requester: rgbaToDataUrl(scan.image, scan.cells.requester, 0.8),
-                site: rgbaToDataUrl(scan.image, scan.cells.site, 0.8),
-                work: rgbaToDataUrl(scan.image, scan.cells.work, 0.8),
-              },
-              initial: form,
-              form,
-              photoDebug,
-              status: "editing",
-              error: null,
-              notice: null,
-            });
+            added.push(buildCard(scan, key, batchId, file.name, photoDebug));
           }
         }
       } catch (error) {
         console.error("[PaperScanDialog] scan failed", error);
-        if (added.length === 0) {
+        if (added.length === 0 && addedFailed.length === 0) {
           setPhase({
             kind: "fatal",
             message:
@@ -384,6 +482,7 @@ export function PaperScanDialog({
         setNotice("一部の写真は読み取れませんでした。読み取れた用紙だけ表示しています。");
       }
       setCards((current) => [...current, ...added]);
+      setFailed((current) => [...current, ...addedFailed]);
       setTotalMs((ms) => ms + elapsed);
       setPhase({ kind: "result" });
     },
@@ -394,6 +493,116 @@ export function PaperScanDialog({
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
     void handleFiles(files);
+  };
+
+  /** 手動調整後の読み取りに使う設定（文字認識エンジンは読み込み済みのものを使う） */
+  const buildScanOptions = useCallback(async (): Promise<ScanOptions> => {
+    const engines = await loadRecognizers();
+    const dict = await getDictionary().catch(() => EMPTY_DICTIONARY);
+    return {
+      recognizer: engines.recognizer,
+      textRecognizer: engines.textRecognizer,
+      dictionary: dict,
+      todayKey: todayDateKey(),
+      debug: SHOW_OCR_DEBUG,
+    };
+  }, [getDictionary]);
+
+  const patchCard = useCallback((key: string, patch: Partial<SlipCard>) => {
+    setCards((current) => current.map((c) => (c.key === key ? { ...c, ...patch } : c)));
+  }, []);
+
+  /** 四隅を直した範囲で、元の写真から読み取り直す */
+  const rereadRegion = async (card: SlipCard, quad: Quad) => {
+    const entry = photos.current.get(card.batchId);
+    if (!entry) {
+      patchCard(card.key, { error: "元の写真が残っていないため、読み取り直せません。写真を撮り直してください。" });
+      return;
+    }
+    patchCard(card.key, { rereading: true, error: null });
+    try {
+      const scan = await scanRegion(entry.image, quad, await buildScanOptions(), card.scan.index);
+      slipImages.current.set(card.key, scan.image);
+      setCards((current) =>
+        current.map((c) =>
+          c.key === card.key ? buildCard(scan, c.key, c.batchId, c.photoName, c.photoDebug, c) : c
+        )
+      );
+    } catch (error) {
+      console.error("[PaperScanDialog] reread failed", error);
+      patchCard(card.key, { rereading: false, error: "読み取り直しに失敗しました。範囲を変えてもう一度お試しください。" });
+    }
+  };
+
+  /** 罫線を直した位置で、補正済みの用紙画像から読み取り直す */
+  const rereadLayout = async (card: SlipCard, lines: ScannedSlip["lines"]) => {
+    patchCard(card.key, { rereading: true, error: null });
+    try {
+      const scan = await scanWithLines(card.scan.image, card.scan.quad, lines, await buildScanOptions(), card.scan.index);
+      slipImages.current.set(card.key, scan.image);
+      setCards((current) =>
+        current.map((c) =>
+          c.key === card.key ? buildCard(scan, c.key, c.batchId, c.photoName, c.photoDebug, c) : c
+        )
+      );
+    } catch (error) {
+      console.error("[PaperScanDialog] reread (lines) failed", error);
+      patchCard(card.key, { rereading: false, error: "読み取り直しに失敗しました。罫線の位置を変えてもう一度お試しください。" });
+    }
+  };
+
+  /** 自動では位置を確定できなかった写真を、利用者が指定した四隅で読み取る */
+  const readFailedPhoto = async (item: FailedPhoto, quad: Quad) => {
+    const entry = photos.current.get(item.batchId);
+    if (!entry) {
+      setFailed((current) =>
+        current.map((f) => (f.key === item.key ? { ...f, error: "元の写真が残っていません。撮り直してください。" } : f))
+      );
+      return;
+    }
+    setFailed((current) => current.map((f) => (f.key === item.key ? { ...f, reading: true, error: null } : f)));
+    try {
+      const index = cards.filter((c) => c.batchId === item.batchId).length;
+      const scan = await scanRegion(entry.image, quad, await buildScanOptions(), index);
+      const key = `${item.batchId}-m${newId().slice(0, 8)}`;
+      slipImages.current.set(key, scan.image);
+      setCards((current) => [...current, buildCard(scan, key, item.batchId, item.photoName, item.photoDebug)]);
+      setFailed((current) => current.filter((f) => f.key !== item.key));
+    } catch (error) {
+      console.error("[PaperScanDialog] manual read failed", error);
+      setFailed((current) =>
+        current.map((f) =>
+          f.key === item.key
+            ? { ...f, reading: false, error: "読み取りに失敗しました。範囲を変えてもう一度お試しください。" }
+            : f
+        )
+      );
+    }
+  };
+
+  /** 同じ写真に、見つけられなかった用紙がもう1枚あるときの範囲指定 */
+  const addManualRegion = (card: SlipCard) => {
+    const entry = photos.current.get(card.batchId);
+    if (!entry) {
+      return;
+    }
+    setFailed((current) => [
+      ...current,
+      {
+        key: `${card.batchId}-manual-${newId().slice(0, 8)}`,
+        batchId: card.batchId,
+        photoName: card.photoName,
+        problems: [],
+        suggestedQuad: defaultQuad(entry.image),
+        reading: false,
+        error: null,
+        photoDebug: card.photoDebug,
+      },
+    ]);
+  };
+
+  const removeFailed = (key: string) => {
+    setFailed((current) => current.filter((f) => f.key !== key));
   };
 
   const updateForm = useCallback((key: string, patch: Partial<CardForm>) => {
@@ -526,7 +735,7 @@ export function PaperScanDialog({
   };
 
   const resetToSelect = () => {
-    setPhase({ kind: cards.length > 0 ? "result" : "select" });
+    setPhase({ kind: cards.length > 0 || failed.length > 0 ? "result" : "select" });
   };
 
   if (useLegacy) {
@@ -571,7 +780,7 @@ export function PaperScanDialog({
       aria-modal="true"
       aria-labelledby="paper-scan-title"
       onClick={() => {
-        if (cards.length === 0 && !busy) {
+        if (cards.length === 0 && failed.length === 0 && !busy) {
           onClose();
         }
       }}
@@ -678,7 +887,7 @@ export function PaperScanDialog({
             <div className="space-y-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 className="text-2xl font-bold">
-                  読み取り結果（{cards.length}枚）
+                  読み取り結果（{cards.length}枚{failed.length > 0 ? `／位置の指定が必要 ${failed.length}件` : ""}）
                 </h3>
                 <span className="text-base text-slate-500">
                   登録済み {registeredCount}枚 ／ 処理時間 {(totalMs / 1000).toFixed(1)}秒
@@ -694,7 +903,59 @@ export function PaperScanDialog({
                 </p>
               )}
 
-              {cards.length === 0 && (
+              {failed.map((item) => {
+                const entry = photos.current.get(item.batchId);
+                return (
+                  <section
+                    key={item.key}
+                    aria-label="用紙の位置の指定"
+                    className="rounded-2xl border-2 border-amber-400 bg-amber-50/40 p-4"
+                  >
+                    <h4 className="mb-2 text-xl font-bold">
+                      用紙の位置を指定してください
+                      <span className="ml-2 text-base font-normal text-slate-500 break-all">{item.photoName}</span>
+                    </h4>
+                    <p className="mb-3 rounded-xl border border-amber-300 bg-amber-100 px-3 py-2 text-base font-bold text-amber-950">
+                      用紙の表（日付・依頼者・出頭先・作業の4行）の位置を、自動では確かめられませんでした。
+                      誤った場所を読み取らないよう、読み取りは行っていません。用紙の四隅を合わせてから読み取ってください。
+                      {item.problems.length > 0 && (
+                        <span className="mt-1 block font-normal">（確認できなかった点：{item.problems.join(" ")}）</span>
+                      )}
+                    </p>
+                    {entry ? (
+                      <SlipRegionEditor
+                        photoUrl={entry.url}
+                        width={entry.image.width}
+                        height={entry.image.height}
+                        quad={item.suggestedQuad}
+                        wholeQuad={entry.wholeQuad}
+                        busy={item.reading}
+                        applyLabel="この範囲で読み取る"
+                        onApply={(quad) => void readFailedPhoto(item, quad)}
+                      />
+                    ) : (
+                      <p className="text-lg text-slate-700">写真が残っていません。撮り直してください。</p>
+                    )}
+                    {item.error && (
+                      <p className="mt-3 rounded-xl bg-red-100 px-4 py-3 text-lg font-bold text-red-800" role="alert">
+                        {item.error}
+                      </p>
+                    )}
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        onClick={() => removeFailed(item.key)}
+                        disabled={item.reading}
+                        className={SECONDARY_BUTTON_CLASS}
+                      >
+                        この写真を除外
+                      </button>
+                    </div>
+                  </section>
+                );
+              })}
+
+              {cards.length === 0 && failed.length === 0 && (
                 <p className="rounded-xl border-2 border-slate-200 bg-slate-50 px-4 py-4 text-lg text-slate-700">
                   すべての用紙を除外しました。写真を追加してください。
                 </p>
@@ -704,10 +965,16 @@ export function PaperScanDialog({
                 const { form, initial, scan } = card;
                 const registered = card.status === "registered";
                 const locked = card.status !== "editing";
-                const customerFlag = fieldFlag(scan.requester, form.customer, initial.customer);
-                const siteFlag = fieldFlag(scan.site, form.site, initial.site);
-                const modelFlag = fieldFlag(scan.work.model, form.equipment, initial.equipment);
-                const inspectionBlank = scan.work.inspection.blank && form.inspection === initial.inspection;
+                const verified = scan.layoutVerified;
+                const customerFlag = fieldFlag(scan.requester, form.customer, initial.customer, verified);
+                const siteFlag = fieldFlag(scan.site, form.site, initial.site, verified);
+                const modelFlag = fieldFlag(scan.work.model, form.equipment, initial.equipment, verified);
+                // 型番が空でも、作業内容（月次点検など）や点検周期が書かれていることがある
+                const modelBlankText = hasWorkContent(scan)
+                  ? "型番の記載なし（作業内容などは下に読み取っています）。"
+                  : "作業欄は空欄です（型番・作業内容の記載なし）。";
+                const inspectionBlank =
+                  scan.work.inspection.blank && form.inspection === initial.inspection && verified;
                 const unmatchedInspection =
                   !form.inspection && scan.work.inspection.rawText && form.inspection === initial.inspection;
                 const dateMissing = !isValidDateKey(form.date);
@@ -737,7 +1004,39 @@ export function PaperScanDialog({
                       </p>
                     ))}
 
-                    <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                    {scan.manual && !card.editor && (
+                      <p className="mb-2 text-base font-bold text-slate-600">
+                        ※ 読み取る範囲・罫線を、手動で指定した結果です。
+                      </p>
+                    )}
+                    {card.editor === "region" && photos.current.get(card.batchId) && (
+                      <SlipRegionEditor
+                        photoUrl={photos.current.get(card.batchId)!.url}
+                        width={photos.current.get(card.batchId)!.image.width}
+                        height={photos.current.get(card.batchId)!.image.height}
+                        quad={scan.quad}
+                        autoQuad={card.autoQuad}
+                        wholeQuad={photos.current.get(card.batchId)!.wholeQuad}
+                        busy={card.rereading}
+                        applyLabel="この範囲で読み取り直す"
+                        onApply={(quad) => void rereadRegion(card, quad)}
+                        onCancel={() => patchCard(card.key, { editor: null })}
+                      />
+                    )}
+                    {card.editor === "layout" && (
+                      <SlipLayoutEditor
+                        imageUrl={card.slipUrl}
+                        width={scan.image.width}
+                        height={scan.image.height}
+                        lines={scan.lines}
+                        autoLines={card.autoLines}
+                        defaultLines={defaultLines(scan.image.width, scan.image.height)}
+                        busy={card.rereading}
+                        onApply={(lines) => void rereadLayout(card, lines)}
+                        onCancel={() => patchCard(card.key, { editor: null })}
+                      />
+                    )}
+                    <div className={`grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] ${card.editor ? "hidden" : ""}`}>
                       <div className="lg:sticky lg:top-0 lg:self-start">
                         <p className="mb-1 text-base font-bold text-slate-600">用紙の画像（傾きを補正）</p>
                         <div className="overflow-hidden rounded-xl border-2 border-slate-200 bg-slate-100 p-1.5">
@@ -788,7 +1087,7 @@ export function PaperScanDialog({
                             onChange={(e) => updateForm(card.key, { customer: e.target.value })}
                             className={`${INPUT_CLASS} ${borderClass(customerFlag)}`}
                           />
-                          <FlagNote flag={customerFlag} />
+                          <FlagNote flag={customerFlag} blankText="依頼者の記載なし。" />
                           <CandidateChips
                             label="候補："
                             values={scan.requester.candidates.map((c) => c.value)}
@@ -809,7 +1108,7 @@ export function PaperScanDialog({
                             onChange={(e) => updateForm(card.key, { site: e.target.value })}
                             className={`${INPUT_CLASS} ${borderClass(siteFlag)}`}
                           />
-                          <FlagNote flag={siteFlag} />
+                          <FlagNote flag={siteFlag} blankText="出頭先の記載なし。" />
                           <CandidateChips
                             label="候補："
                             values={scan.site.candidates.map((c) => c.value)}
@@ -830,7 +1129,7 @@ export function PaperScanDialog({
                             onChange={(e) => updateForm(card.key, { equipment: e.target.value })}
                             className={`${INPUT_CLASS} ${borderClass(modelFlag)}`}
                           />
-                          <FlagNote flag={modelFlag} />
+                          <FlagNote flag={modelFlag} blankText={modelBlankText} />
                           <CandidateChips
                             label="候補："
                             values={scan.work.model.candidates.map((c) => c.value)}
@@ -857,7 +1156,7 @@ export function PaperScanDialog({
                             </p>
                           )}
                           {inspectionBlank && !unmatchedInspection && (
-                            <p className="mt-1 text-base text-slate-500">作業内容の記入はありません。</p>
+                            <p className="mt-1 text-base text-slate-500">作業内容（月次点検など）の記載なし。</p>
                           )}
                           <CandidateChips
                             label="選ぶ："
@@ -963,6 +1262,32 @@ export function PaperScanDialog({
                         >
                           詳細フォームで開く
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => patchCard(card.key, { editor: card.editor === "region" ? null : "region" })}
+                          disabled={locked || card.rereading}
+                          className={SECONDARY_BUTTON_CLASS}
+                        >
+                          読み取り範囲を調整
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => patchCard(card.key, { editor: card.editor === "layout" ? null : "layout" })}
+                          disabled={locked || card.rereading}
+                          className={SECONDARY_BUTTON_CLASS}
+                        >
+                          項目の位置を調整
+                        </button>
+                        {scan.manual && (
+                          <button
+                            type="button"
+                            onClick={() => addManualRegion(card)}
+                            disabled={locked}
+                            className={SECONDARY_BUTTON_CLASS}
+                          >
+                            同じ写真の別の用紙を追加
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => removeCard(card.key)}

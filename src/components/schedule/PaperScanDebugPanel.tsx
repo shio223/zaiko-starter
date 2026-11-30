@@ -11,7 +11,9 @@ export type PhotoDebugInfo = {
   decodedHeight: number;
   fileType: string;
   fileSize: number;
-  detectionMethod: "grid" | "paper" | "whole";
+  detectionMethod: "grid" | "paper" | "whole" | "none";
+  /** 検証に通らず、読み取りを実行しなかった候補 */
+  rejected?: { source: "grid" | "paper" | "whole"; areaRatio: number; problems: string[] }[];
 };
 
 const FIELD_LABEL: Record<DebugField, string> = {
@@ -26,6 +28,7 @@ const METHOD_LABEL: Record<PhotoDebugInfo["detectionMethod"], string> = {
   grid: "罫線の格子",
   paper: "紙の色（罫線の格子が見つからなかった）",
   whole: "写真全体（用紙を検出できなかった）",
+  none: "自動では確定できなかった（手動で範囲を指定）",
 };
 
 /**
@@ -70,7 +73,15 @@ export function PaperScanDebugPanel({ scan, photo }: { scan: ScannedSlip; photo:
               {(photo.fileSize / 1024 / 1024).toFixed(2)}MB）→ 解析用：{photo.decodedWidth}×{photo.decodedHeight}
               （縮小率 {(scale * 100).toFixed(0)}%・再圧縮なし）
             </li>
-            <li>用紙の見つけ方：{METHOD_LABEL[photo.detectionMethod]}</li>
+            <li>用紙の見つけ方：{scan.manual ? "手動で指定" : METHOD_LABEL[photo.detectionMethod]}</li>
+            <li>
+              枠の位置の検証：{scan.layoutVerified ? "項目名で確認できた（または手動指定）" : "確認できていない"}
+            </li>
+            {photo.rejected?.map((r, i) => (
+              <li key={i} className="text-red-800">
+                不採用の候補（{r.source}・写真の{(r.areaRatio * 100).toFixed(0)}%）：{r.problems.join(" ")}
+              </li>
+            ))}
             <li>
               補正後の用紙：{w}×{h} ／ 罫線から枠を決定：{scan.fromLines ? "できた" : "できなかった（標準の位置）"}
             </li>
