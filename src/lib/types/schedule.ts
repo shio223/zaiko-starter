@@ -33,6 +33,8 @@ export type Schedule = {
   start_time: string | null;
   end_time: string | null;
   notes: string;
+  /** 赤文字メモ（「3日目/3日」など）。022 適用前は常に空（備考の先頭に入っている） */
+  red_note: string;
   source_type: ScheduleSourceType;
   source_id: string | null;
   /** 帰社日時（null = 未帰社）。お客様先の予定だけ。保存は set_schedule_returned で行う */
@@ -53,6 +55,8 @@ export type ScheduleInput = {
   start_time: string | null;
   end_time: string | null;
   notes: string;
+  /** 赤文字メモ。省略時は更新しない（022 適用前は備考の先頭に入れて保存する） */
+  red_note?: string;
   member_ids: string[];
 };
 
