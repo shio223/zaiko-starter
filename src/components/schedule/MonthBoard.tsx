@@ -78,8 +78,6 @@ export function MonthBoard() {
   // 共通ナビ「紙スキャン」から開く
   useEffect(() => subscribePaperScan(() => setScanOpen(true)), []);
 
-  const firstHalf = dates.slice(0, 15);
-  const secondHalf = dates.slice(15);
   const defaultNewDate = monthKey === currentMonth ? today : dates[0];
   const defaultYear = Number(monthKey.slice(0, 4));
 
@@ -95,22 +93,6 @@ export function MonthBoard() {
     },
     [defaultNewDate]
   );
-  const renderColumn = (columnDates: string[]) => (
-    <div className="overflow-hidden rounded-2xl border-2 border-slate-300 bg-white">
-      {columnDates.map((date) => (
-        <DayRow
-          key={date}
-          date={date}
-          isToday={date === today}
-          schedules={schedulesByDate.get(date) ?? []}
-          memberById={memberById}
-          onOpen={(schedule) => setDialog({ schedule, date })}
-          onAdd={() => setDialog({ date, entryType: "visit" })}
-        />
-      ))}
-    </div>
-  );
-
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -143,9 +125,25 @@ export function MonthBoard() {
         </p>
       )}
 
-      <div className="grid items-start gap-4 min-[1100px]:grid-cols-2">
-        {renderColumn(firstHalf)}
-        {renderColumn(secondHalf)}
+      <p className="mb-2 text-base text-slate-500">予定が多い日は、左右にスクロールして見られます（日付は左に固定）。</p>
+      {/*
+        1日分の予定は、件数にかかわらず横一列（縦には折り返さない）。
+        画面幅を超えるときは、この枠の中で横にスクロールする（日付は左に固定）。
+      */}
+      <div className="overflow-x-auto overscroll-x-contain rounded-2xl border-2 border-slate-300 bg-white">
+        <div className="w-max min-w-full">
+          {dates.map((date) => (
+            <DayRow
+              key={date}
+              date={date}
+              isToday={date === today}
+              schedules={schedulesByDate.get(date) ?? []}
+              memberById={memberById}
+              onOpen={(schedule) => setDialog({ schedule, date })}
+              onAdd={() => setDialog({ date, entryType: "visit" })}
+            />
+          ))}
+        </div>
       </div>
 
       {dialog && (
@@ -187,14 +185,15 @@ function DayRow({ date, isToday, schedules, memberById, onOpen, onAdd }: DayRowP
 
   return (
     <div
-      className={`flex border-b border-slate-200 last:border-b-0 ${colors.row} ${
-        isToday ? "relative z-10 outline outline-4 -outline-offset-4 outline-amber-400" : ""
+      className={`flex w-full border-b border-slate-200 last:border-b-0 ${colors.row} ${
+        isToday ? "relative outline outline-4 -outline-offset-4 outline-amber-400" : ""
       }`}
     >
+      {/* 日付は左に固定（横スクロールしても見える）。背景は不透明にして、下の予定が透けないようにする */}
       <Link
         href={`/schedule?date=${date}`}
         aria-label={`${dayOfMonth(date)}日の配置を見る`}
-        className={`flex w-[4.75rem] shrink-0 flex-col items-center justify-center py-2.5 sm:w-20 ${
+        className={`sticky left-0 z-10 flex w-[4.75rem] shrink-0 flex-col items-center justify-center border-r border-slate-200 py-2.5 sm:w-20 ${
           isToday ? "bg-amber-300 text-amber-950" : colors.dateCell
         }`}
       >
@@ -203,7 +202,8 @@ function DayRow({ date, isToday, schedules, memberById, onOpen, onAdd }: DayRowP
         {isToday && <span className="mt-1 rounded bg-amber-500 px-1.5 text-sm font-bold text-white">今日</span>}
       </Link>
 
-      <div className="flex min-h-[5.5rem] min-w-0 flex-1 flex-wrap items-start gap-2 p-2 sm:gap-2.5 sm:p-2.5">
+      {/* 予定カード → 追加の＋ の順に、折り返さず横一列 */}
+      <div className="flex min-h-[5.5rem] flex-1 flex-nowrap items-start gap-2 p-2 sm:gap-2.5 sm:p-2.5">
         {schedules.map((schedule) => (
           <ScheduleTicket
             key={schedule.id}

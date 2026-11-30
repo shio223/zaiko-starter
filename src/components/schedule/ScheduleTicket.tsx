@@ -24,7 +24,7 @@ export function ScheduleTicket({ schedule, members, onOpen }: ScheduleTicketProp
       <button
         type="button"
         onClick={onOpen}
-        className={`w-full max-w-full rounded-lg border-2 px-3 py-2.5 text-left text-lg font-bold shadow-sm sm:w-60 ${
+        className={`w-60 shrink-0 rounded-lg border-2 px-3 py-2.5 text-left text-lg font-bold shadow-sm ${
           isOffice
             ? "border-emerald-300 bg-emerald-50 text-emerald-900"
             : "border-slate-300 bg-slate-100 text-slate-700"
@@ -42,7 +42,7 @@ export function ScheduleTicket({ schedule, members, onOpen }: ScheduleTicketProp
     <button
       type="button"
       onClick={onOpen}
-      className="w-full max-w-full rounded-lg border-2 border-amber-300 border-l-8 border-l-orange-500 bg-amber-50 px-3 py-2.5 text-left shadow-sm transition hover:bg-amber-100 sm:w-60"
+      className="w-60 shrink-0 rounded-lg border-2 border-amber-300 border-l-8 border-l-orange-500 bg-amber-50 px-3 py-2.5 text-left shadow-sm transition hover:bg-amber-100"
     >
       <div className="break-words text-xl font-bold leading-snug text-slate-900">
         {scheduleTitle(schedule)}
