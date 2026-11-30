@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { EmergencyDialog } from "@/components/schedule/EmergencyDialog";
 import { MemberAssignDialog } from "@/components/schedule/MemberAssignDialog";
 import { NameMagnet } from "@/components/schedule/NameMagnet";
 import { PaperScanDialog } from "@/components/schedule/PaperScanDialog";
@@ -11,12 +12,19 @@ import {
   type ScheduleDialogTarget,
 } from "@/components/schedule/ScheduleFormDialog";
 import { useScheduleData } from "@/components/schedule/useScheduleData";
+import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergencies";
+import {
+  EMERGENCY_MISSING_MESSAGE,
+  setScheduleEmergencyReturned,
+  startScheduleEmergency,
+} from "@/lib/supabase/schedule-emergencies";
 import { setScheduleReturned } from "@/lib/supabase/schedules";
 import {
   SCHEDULE_ENTRY_TYPE_LABELS,
   scheduleRequesterNote,
   scheduleTitle,
   type Schedule,
+  type ScheduleEmergency,
   type ScheduleEntryType,
   type ScheduleMember,
 } from "@/lib/types/schedule";
@@ -36,8 +44,8 @@ import {
 } from "@/lib/utils/schedule-date";
 
 /** 1行 = 行き先＋担当者（編集ボタン） | 帰社欄（8.5rem 固定） */
-const ROW_CLASS =
-  "grid w-full grid-cols-[minmax(0,1fr)_8.5rem] border-b-2 border-slate-300 last:border-b-0";
+const ROW_GRID_CLASS = "grid w-full grid-cols-[minmax(0,1fr)_8.5rem]";
+const ROW_CLASS = `${ROW_GRID_CLASS} border-b-2 border-slate-300 last:border-b-0`;
 /**
  * 行き先の列は帰社欄も含めた行全体の約28%（狭い画面では最小幅まで縮み、広い画面では上限で止まる）。
  * この要素の幅は「行全体 − 帰社欄 8.5rem」なので、8.5rem を足し戻してから 28% を取る。
@@ -88,12 +96,35 @@ export function TodayBoard() {
   const [assigningId, setAssigningId] = useState<string | null>(null);
   const [returningId, setReturningId] = useState<string | null>(null);
   const [returnError, setReturnError] = useState<string | null>(null);
+  /** 突発対応：保存中の予定 id / 編集中の突発対応 id */
+  const [emergencyBusyId, setEmergencyBusyId] = useState<string | null>(null);
+  const [emergencyEditId, setEmergencyEditId] = useState<string | null>(null);
+  /** state の更新前の連打も止める */
+  const emergencyLockRef = useRef(false);
   const defaultYear = Number(date.slice(0, 4));
 
   const daySchedules = useMemo(
     () => schedules.filter((s) => s.schedule_date === date).sort(compareSchedulesForDisplay),
     [schedules, date]
   );
+
+  const visitIds = useMemo(
+    () => daySchedules.filter((s) => s.entry_type === "visit").map((s) => s.id),
+    [daySchedules]
+  );
+  const {
+    emergencies,
+    supported: emergencySupported,
+    error: emergencyError,
+    reload: reloadEmergencies,
+  } = useScheduleEmergencies(visitIds);
+  const emergencyByScheduleId = useMemo(
+    () => new Map(emergencies.map((e) => [e.schedule_id, e])),
+    [emergencies]
+  );
+  const reloadAll = useCallback(async () => {
+    await Promise.all([reload(), reloadEmergencies()]);
+  }, [reload, reloadEmergencies]);
 
   const unplacedMembers = useMemo(() => {
     const placed = new Set(daySchedules.flatMap((s) => s.member_ids));
@@ -123,6 +154,61 @@ export function TodayBoard() {
       setReturningId(null);
     }
   };
+
+  /** 突発ボタン：元の予定は変えずに突発対応を作り、内容の入力画面を開く */
+  const startEmergency = async (schedule: Schedule) => {
+    if (emergencyLockRef.current) {
+      return;
+    }
+    if (!emergencySupported) {
+      setReturnError(EMERGENCY_MISSING_MESSAGE);
+      return;
+    }
+    emergencyLockRef.current = true;
+    setEmergencyBusyId(schedule.id);
+    setReturnError(null);
+    try {
+      const id = await startScheduleEmergency(schedule.id);
+      await reloadAll();
+      setEmergencyEditId(id);
+    } catch (err) {
+      console.error("[TodayBoard] start emergency failed", err);
+      setReturnError(err instanceof Error ? err.message : "突発対応を始められませんでした。");
+    } finally {
+      emergencyLockRef.current = false;
+      setEmergencyBusyId(null);
+    }
+  };
+
+  /** 突発対応先からの帰社 ↔ 取り消し */
+  const toggleEmergencyReturned = async (emergency: ScheduleEmergency) => {
+    if (emergencyLockRef.current) {
+      return;
+    }
+    emergencyLockRef.current = true;
+    setEmergencyBusyId(emergency.schedule_id);
+    setReturnError(null);
+    try {
+      await setScheduleEmergencyReturned(emergency.id, emergency.returned_at === null);
+      await reloadAll();
+    } catch (err) {
+      console.error("[TodayBoard] set emergency returned failed", err);
+      setReturnError(err instanceof Error ? err.message : RETURN_ERROR_MESSAGE);
+    } finally {
+      emergencyLockRef.current = false;
+      setEmergencyBusyId(null);
+    }
+  };
+
+  const editingEmergency = emergencies.find((e) => e.id === emergencyEditId) ?? null;
+  const editingEmergencySchedule = editingEmergency
+    ? (daySchedules.find((s) => s.id === editingEmergency.schedule_id) ?? null)
+    : null;
+  const closeEmergency = useCallback(() => setEmergencyEditId(null), []);
+  const handleEmergencyChanged = useCallback(() => {
+    setEmergencyEditId(null);
+    void reloadAll();
+  }, [reloadAll]);
 
   /** 事務所・休みは、その日の既存カードがあればそれを開く（同じ札を2枚作らない） */
   const openPlace = (entryType: ScheduleEntryType) => {
@@ -211,9 +297,9 @@ export function TodayBoard() {
         </div>
       </div>
 
-      {(error || returnError) && (
+      {(error || returnError || emergencyError) && (
         <p className="mb-4 rounded-xl bg-red-100 px-4 py-3 text-xl font-bold text-red-800" role="alert">
-          {error ?? returnError}
+          {error ?? returnError ?? emergencyError}
         </p>
       )}
 
@@ -240,6 +326,13 @@ export function TodayBoard() {
                   returning={returningId === schedule.id}
                   returnDisabled={returningId !== null}
                   onToggleReturned={() => void toggleReturned(schedule)}
+                  emergency={emergencyByScheduleId.get(schedule.id) ?? null}
+                  memberById={memberById}
+                  emergencyBusy={emergencyBusyId === schedule.id}
+                  anyBusy={emergencyBusyId !== null}
+                  onStartEmergency={() => void startEmergency(schedule)}
+                  onOpenEmergency={(emergency) => setEmergencyEditId(emergency.id)}
+                  onToggleEmergencyReturned={(emergency) => void toggleEmergencyReturned(emergency)}
                 />
               ))}
 
@@ -272,6 +365,17 @@ export function TodayBoard() {
           loadedSchedules={schedules}
           onClose={closeDialog}
           onSaved={handleSaved}
+        />
+      )}
+
+      {editingEmergency && editingEmergencySchedule && (
+        <EmergencyDialog
+          key={editingEmergency.id}
+          emergency={editingEmergency}
+          schedule={editingEmergencySchedule}
+          members={members}
+          onClose={closeEmergency}
+          onChanged={handleEmergencyChanged}
         />
       )}
 
@@ -311,6 +415,16 @@ type PlaceRowProps = {
   /** どれかの行で帰社状態を保存中（連打防止） */
   returnDisabled: boolean;
   onToggleReturned: () => void;
+  /** この予定の突発対応（無ければ null） */
+  emergency: ScheduleEmergency | null;
+  memberById: Map<string, ScheduleMember>;
+  /** この予定の突発対応を保存中 */
+  emergencyBusy: boolean;
+  /** どこかの突発対応を保存中（連打防止） */
+  anyBusy: boolean;
+  onStartEmergency: () => void;
+  onOpenEmergency: (emergency: ScheduleEmergency) => void;
+  onToggleEmergencyReturned: (emergency: ScheduleEmergency) => void;
 };
 
 /** ホワイトボードの1行：左に行き先、中央に名前マグネット、右端に帰社欄 */
@@ -322,109 +436,252 @@ function PlaceRow({
   returning,
   returnDisabled,
   onToggleReturned,
+  emergency,
+  memberById,
+  emergencyBusy,
+  anyBusy,
+  onStartEmergency,
+  onOpenEmergency,
+  onToggleEmergencyReturned,
 }: PlaceRowProps) {
   const isVisit = schedule.entry_type === "visit";
-  const returned = isVisit && schedule.returned_at !== null;
+  const hasEmergency = isVisit && emergency !== null;
+  // 突発対応がある間は、突発対応先からの帰社が、この予定の帰社状態（2か所に書き写さない）
+  const returnedAt = hasEmergency ? emergency.returned_at : schedule.returned_at;
+  const returned = isVisit && returnedAt !== null;
   const requester = scheduleRequesterNote(schedule);
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
   const details = [timeRange, schedule.equipment_name, schedule.inspection_type].filter(Boolean);
 
   return (
-    <div
-      className={`${ROW_CLASS} ${
-        returned ? "bg-emerald-50 ring-inset ring-2 ring-emerald-400" : ""
-      }`}
-    >
-      <div className={PLACE_GRID_CLASS}>
-        <button
-          type="button"
-          onClick={onOpen}
-          className={`${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
-            returned
-              ? "border-r-emerald-600 bg-emerald-100"
-              : LABEL_CELL_COLORS[schedule.entry_type]
-          }`}
-        >
-          {isVisit ? (
-            <>
-              <span className="break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl">
-                {scheduleTitle(schedule)}
-              </span>
-              {requester && (
-                <span className="mt-1 break-words text-sm leading-snug text-slate-600 sm:text-base">
-                  依頼者：{requester}
-                </span>
-              )}
-            </>
-          ) : (
-            <span
-              className={`self-start rounded-lg px-3 py-1.5 text-xl font-bold text-white sm:text-2xl md:text-3xl ${
-                schedule.entry_type === "office" ? "bg-emerald-700" : "bg-slate-500"
-              }`}
-            >
-              {SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}
-            </span>
-          )}
-          {details.length > 0 && (
-            <span className="mt-1.5 break-words text-sm leading-snug text-slate-600 sm:text-base">
-              {details.join("　")}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={onAssign}
-          className={`${MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
-        >
-          {members.length > 0 ? (
-            members.map((member) => <NameMagnet key={member.id} member={member} />)
-          ) : (
-            <span className="text-xl text-slate-500">担当者が決まっていません</span>
-          )}
-          <span
-            className={`rounded-full border-2 border-dashed px-3 py-1 text-base font-bold ${
-              members.length > 0
-                ? "border-slate-300 text-slate-500"
-                : "border-emerald-600 bg-white text-emerald-800"
-            }`}
-          >
-            {members.length > 0 ? "変更" : "＋ 担当者を割り当てる"}
-          </span>
-          {schedule.notes && (
-            <span className="w-full break-words text-base text-slate-600">メモ：{schedule.notes}</span>
-          )}
-        </button>
-      </div>
-      <div className={RETURN_CELL_CLASS}>
-        {isVisit && (
+    <div className="border-b-2 border-slate-300 last:border-b-0">
+      <div
+        className={`${ROW_GRID_CLASS} ${
+          returned ? "bg-emerald-50 ring-inset ring-2 ring-emerald-400" : ""
+        }`}
+      >
+        <div className={PLACE_GRID_CLASS}>
           <button
             type="button"
-            onClick={onToggleReturned}
-            disabled={returnDisabled}
-            aria-pressed={returned}
-            className={`flex min-h-[4.5rem] w-full flex-col items-center justify-center rounded-xl border-2 px-1 py-2 font-bold leading-tight disabled:cursor-wait ${
+            onClick={onOpen}
+            className={`${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
               returned
-                ? "border-emerald-800 bg-emerald-600 text-white hover:bg-emerald-700"
-                : "border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-50"
-            } ${returnDisabled && !returning ? "opacity-60" : ""}`}
+                ? "border-r-emerald-600 bg-emerald-100"
+                : LABEL_CELL_COLORS[schedule.entry_type]
+            }`}
           >
-            {returning ? (
-              <span className="text-lg">保存中…</span>
-            ) : returned ? (
+            {isVisit ? (
               <>
-                <span className="text-lg sm:text-xl">✓ 帰社済</span>
-                {schedule.returned_at && (
-                  <span className="mt-1 text-base font-bold tracking-wide">
-                    {returnedTimeFormatter.format(new Date(schedule.returned_at))}
+                <span className="break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl">
+                  {scheduleTitle(schedule)}
+                </span>
+                {requester && (
+                  <span className="mt-1 break-words text-sm leading-snug text-slate-600 sm:text-base">
+                    依頼者：{requester}
                   </span>
                 )}
               </>
             ) : (
-              <span className="text-xl">帰社</span>
+              <span
+                className={`self-start rounded-lg px-3 py-1.5 text-xl font-bold text-white sm:text-2xl md:text-3xl ${
+                  schedule.entry_type === "office" ? "bg-emerald-700" : "bg-slate-500"
+                }`}
+              >
+                {SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}
+              </span>
+            )}
+            {details.length > 0 && (
+              <span className="mt-1.5 break-words text-sm leading-snug text-slate-600 sm:text-base">
+                {details.join("　")}
+              </span>
             )}
           </button>
-        )}
+          <button
+            type="button"
+            onClick={onAssign}
+            className={`${MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
+          >
+            {members.length > 0 ? (
+              members.map((member) => <NameMagnet key={member.id} member={member} />)
+            ) : (
+              <span className="text-xl text-slate-500">担当者が決まっていません</span>
+            )}
+            <span
+              className={`rounded-full border-2 border-dashed px-3 py-1 text-base font-bold ${
+                members.length > 0
+                  ? "border-slate-300 text-slate-500"
+                  : "border-emerald-600 bg-white text-emerald-800"
+              }`}
+            >
+              {members.length > 0 ? "変更" : "＋ 担当者を割り当てる"}
+            </span>
+            {schedule.notes && (
+              <span className="w-full break-words text-base text-slate-600">メモ：{schedule.notes}</span>
+            )}
+          </button>
+        </div>
+        <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-1 py-1.5" : ""}`}>
+          {hasEmergency ? (
+            <button
+              type="button"
+              onClick={() => onOpenEmergency(emergency)}
+              aria-label="突発対応の内容を開く"
+              className={`flex min-h-[4.5rem] w-full flex-col items-center justify-center rounded-xl border-2 px-1 py-2 font-bold leading-tight ${
+                returned
+                  ? "border-orange-700 bg-orange-500 text-white hover:bg-orange-600"
+                  : "border-orange-700 bg-orange-500 text-white shadow-inner hover:bg-orange-600"
+              }`}
+            >
+              <span className="text-2xl">突発</span>
+              <span className="mt-0.5 text-sm font-bold">
+                {returned && returnedAt
+                  ? `✓ 帰社済 ${returnedTimeFormatter.format(new Date(returnedAt))}`
+                  : "対応中"}
+              </span>
+            </button>
+          ) : (
+            isVisit && (
+              <>
+                <button
+                  type="button"
+                  onClick={onToggleReturned}
+                  disabled={returnDisabled}
+                  aria-pressed={returned}
+                  className={`flex min-h-[4.5rem] w-full flex-col items-center justify-center rounded-xl border-2 px-1 py-2 font-bold leading-tight disabled:cursor-wait ${
+                    returned
+                      ? "border-emerald-800 bg-emerald-600 text-white hover:bg-emerald-700"
+                      : "border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-50"
+                  } ${returnDisabled && !returning ? "opacity-60" : ""}`}
+                >
+                  {returning ? (
+                    <span className="text-lg">保存中…</span>
+                  ) : returned ? (
+                    <>
+                      <span className="text-lg sm:text-xl">✓ 帰社済</span>
+                      {schedule.returned_at && (
+                        <span className="mt-1 text-base font-bold tracking-wide">
+                          {returnedTimeFormatter.format(new Date(schedule.returned_at))}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xl">帰社</span>
+                  )}
+                </button>
+                {!returned && (
+                  <button
+                    type="button"
+                    onClick={onStartEmergency}
+                    disabled={anyBusy || returnDisabled}
+                    className="flex h-6 w-full items-center justify-center rounded-md border-2 border-orange-500 bg-white text-sm font-bold leading-none text-orange-600 hover:bg-orange-50 active:bg-orange-100 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {emergencyBusy ? "…" : "突発"}
+                  </button>
+                )}
+              </>
+            )
+          )}
+        </div>
       </div>
+      {hasEmergency && (
+        <EmergencyStrip
+          emergency={emergency}
+          scheduleMemberIds={schedule.member_ids}
+          memberById={memberById}
+          busy={emergencyBusy}
+          disabled={anyBusy}
+          onOpen={() => onOpenEmergency(emergency)}
+          onToggleReturned={() => onToggleEmergencyReturned(emergency)}
+        />
+      )}
+    </div>
+  );
+}
+
+type EmergencyStripProps = {
+  emergency: ScheduleEmergency;
+  /** 元の予定の担当者（違うときだけ、突発対応の担当者を表示する） */
+  scheduleMemberIds: string[];
+  memberById: Map<string, ScheduleMember>;
+  busy: boolean;
+  disabled: boolean;
+  onOpen: () => void;
+  onToggleReturned: () => void;
+};
+
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
+
+/** 元の予定の直下に出る、突発対応の細い帯（突発対応先・作業内容・変更・帰社を横一列） */
+function EmergencyStrip({
+  emergency,
+  scheduleMemberIds,
+  memberById,
+  busy,
+  disabled,
+  onOpen,
+  onToggleReturned,
+}: EmergencyStripProps) {
+  const returned = emergency.returned_at !== null;
+  const place = emergency.site_name.trim() || emergency.customer_name.trim();
+  const work = [emergency.equipment_name, emergency.inspection_type].filter(Boolean).join("　");
+  const differentMembers = !sameIds(emergency.member_ids, scheduleMemberIds);
+  const names = membersOfSchedule(emergency, memberById)
+    .map((m) => m.name)
+    .join("・");
+
+  return (
+    <div
+      className={`flex min-h-8 items-center gap-1.5 border-t-2 border-orange-300 px-2 py-0.5 sm:gap-2 sm:px-4 ${
+        returned ? "bg-orange-50" : "bg-orange-100"
+      }`}
+    >
+      <span className="shrink-0 rounded bg-orange-500 px-1.5 py-0.5 text-sm font-bold leading-none text-white">
+        突発
+      </span>
+      <button
+        type="button"
+        onClick={onOpen}
+        className={`min-w-0 flex-[3] truncate text-left text-base font-bold leading-tight sm:text-lg ${
+          place ? "text-slate-900" : "text-orange-700"
+        }`}
+        title={place || undefined}
+      >
+        {place || "突発対応先を入力"}
+      </button>
+      <span className="min-w-0 flex-[2] truncate text-sm leading-tight text-slate-700 sm:text-base" title={work || undefined}>
+        {work}
+      </span>
+      {differentMembers && (
+        <span
+          className="max-w-[24%] shrink-0 truncate rounded bg-white px-1.5 py-0.5 text-sm font-bold leading-tight text-orange-900 ring-1 ring-orange-300 sm:max-w-[28%]"
+          title={names ? `担当：${names}` : "担当者なし"}
+        >
+          <span className="hidden sm:inline">担当：</span>
+          {names || "未定"}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={onOpen}
+        className="h-6 shrink-0 rounded-md border-2 border-orange-500 bg-white px-2 text-sm font-bold leading-none text-orange-700 hover:bg-orange-50 active:bg-orange-100"
+      >
+        変更
+      </button>
+      <button
+        type="button"
+        onClick={onToggleReturned}
+        disabled={disabled}
+        aria-pressed={returned}
+        className={`h-6 shrink-0 rounded-md border-2 px-2 text-sm font-bold leading-none disabled:cursor-wait ${
+          returned
+            ? "border-emerald-800 bg-emerald-600 text-white hover:bg-emerald-700"
+            : "border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-50"
+        } ${disabled && !busy ? "opacity-60" : ""}`}
+      >
+        {busy ? "保存中…" : returned ? `✓ 帰社済 ${returnedTimeFormatter.format(new Date(emergency.returned_at as string))}` : "帰社"}
+      </button>
     </div>
   );
 }

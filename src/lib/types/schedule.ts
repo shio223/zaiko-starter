@@ -44,6 +44,37 @@ export type Schedule = {
   member_ids: string[];
 };
 
+/**
+ * 突発対応（今日の配置で、予定の先から別のお客様先へ向かう）
+ * DB: supabase/migrations/023_create_schedule_emergencies.sql
+ * 元の予定（schedule_id）は変更せず、突発対応だけを別に持つ。
+ */
+export type ScheduleEmergency = {
+  id: string;
+  /** 元の予定 */
+  schedule_id: string;
+  customer_name: string;
+  site_name: string;
+  equipment_name: string;
+  inspection_type: string;
+  notes: string;
+  /** 突発対応先から帰社した日時（null = 未帰社） */
+  returned_at: string | null;
+  created_at: string;
+  updated_at: string;
+  member_ids: string[];
+};
+
+/** 突発対応の編集内容 */
+export type ScheduleEmergencyInput = {
+  customer_name: string;
+  site_name: string;
+  equipment_name: string;
+  inspection_type: string;
+  notes: string;
+  member_ids: string[];
+};
+
 /** 画面から保存する内容（source_type / source_id は画面から変更しない） */
 export type ScheduleInput = {
   schedule_date: string;
