@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { CameraCapture, canUseInAppCamera } from "@/components/schedule/CameraCapture";
 import { PaperScanDebugPanel, type PhotoDebugInfo } from "@/components/schedule/PaperScanDebugPanel";
 import { PaperScanLegacyDialog } from "@/components/schedule/PaperScanLegacyDialog";
 import { SlipLayoutEditor } from "@/components/schedule/SlipLayoutEditor";
@@ -24,10 +25,12 @@ import {
 } from "@/lib/ocr/scan-engine";
 import { defaultQuad } from "@/lib/ocr/slip-detect";
 import { defaultLines } from "@/lib/ocr/slip-layout";
+import { isValidRedText, normalizeRedText, redNoteCandidates } from "@/lib/ocr/red-note";
 import { LOW_CONFIDENCE, type TextField } from "@/lib/ocr/slip-parse";
+import { normalizeKey } from "@/lib/ocr/text-normalize";
 import { savePaperScan } from "@/lib/supabase/paper-scans";
 import { scheduleDictionarySource } from "@/lib/supabase/schedule-dictionary";
-import { saveSchedule } from "@/lib/supabase/schedules";
+import { fetchSchedulesInRange, saveScannedSchedule } from "@/lib/supabase/schedules";
 import type { ScheduleMember } from "@/lib/types/schedule";
 import { isValidDateKey, todayDateKey } from "@/lib/utils/schedule-date";
 import { compareMembers } from "@/lib/utils/schedule";
@@ -42,6 +45,8 @@ type PaperScanDialogProps = {
   onRegister: (draft: ScheduleOcrFormDraft) => void;
   /** 予定を登録したあとに呼ぶ（画面の予定一覧を読み直す） */
   onSaved?: () => void;
+  /** 読み取った用紙をすべて登録し終えて画面を閉じるときに呼ぶ（登録した件数） */
+  onCompleted?: (registered: number) => void;
 };
 
 type CardForm = {
@@ -51,6 +56,8 @@ type CardForm = {
   equipment: string;
   inspection: string;
   notes: string;
+  /** 赤文字メモ（「3日目/3日」など）。備考とは別に保存する */
+  redNote: string;
   memberIds: string[];
 };
 
@@ -76,6 +83,14 @@ type SlipCard = {
   status: CardStatus;
   error: string | null;
   notice: string | null;
+  /** 用紙ごとの ID。同じ用紙の再送・連打で予定が2件にならないよう、登録のたびに同じ値を送る */
+  scanKey: string;
+  /** 登録した予定の id（登録済みのときだけ） */
+  scheduleId: string | null;
+  /** 画像・読み取り履歴の保存（予定の登録とは別に管理する） */
+  history: "none" | "saving" | "saved" | "failed";
+  /** 同じ日に同じ出頭先などの予定が既にあるときの確認（「別の予定として登録」で続行） */
+  duplicateNote: string | null;
   /** 開いている調整画面（読み取り範囲／項目の罫線） */
   editor: "region" | "layout" | null;
   /** 調整後の読み取り直しを実行中 */
@@ -270,6 +285,10 @@ function buildCard(
     status: "editing",
     error: null,
     notice: null,
+    scanKey: previous?.scanKey ?? newId(),
+    scheduleId: null,
+    history: "none",
+    duplicateNote: null,
     editor: null,
     rereading: false,
     autoQuad: previous?.autoQuad ?? scan.quad,
@@ -285,6 +304,7 @@ function formFromScan(scan: ScannedSlip): CardForm {
     equipment: scan.work.model.value,
     inspection: scan.work.inspection.value,
     notes: scan.notes,
+    redNote: scan.red ? normalizeRedText(scan.red.text) : "",
     memberIds: [],
   };
 }
@@ -300,7 +320,13 @@ function recognizedSnapshot(scan: ScannedSlip): Record<string, unknown> {
     },
     requester: { value: scan.requester.value, confidence: Number(scan.requester.confidence.toFixed(3)) },
     site: { value: scan.site.value, confidence: Number(scan.site.confidence.toFixed(3)) },
-    model: { value: scan.work.model.value, confidence: Number(scan.work.model.confidence.toFixed(3)) },
+    model: {
+      value: scan.work.model.value,
+      raw: scan.work.model.rawText,
+      confidence: Number(scan.work.model.confidence.toFixed(3)),
+      uncertain: Boolean(scan.work.model.uncertain),
+      candidates: scan.work.model.candidates.map((c) => c.value),
+    },
     inspection: { value: scan.work.inspection.value, raw: scan.work.inspection.rawText },
     cycle: scan.work.cycle,
     supplement: scan.work.supplement,
@@ -324,6 +350,7 @@ export function PaperScanDialog({
   defaultYear,
   onRegister,
   onSaved,
+  onCompleted,
 }: PaperScanDialogProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "select" });
   const [cards, setCards] = useState<SlipCard[]>([]);
@@ -334,6 +361,15 @@ export function PaperScanDialog({
   const [totalMs, setTotalMs] = useState(0);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  /** ガイド枠つきの撮影画面（使えない端末では端末標準のカメラを開く） */
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const openCamera = () => {
+    if (canUseInAppCamera()) {
+      setCameraOpen(true);
+    } else {
+      cameraInputRef.current?.click();
+    }
+  };
   const libraryInputRef = useRef<HTMLInputElement | null>(null);
   const dictionaryRef = useRef<Promise<ScanDictionary> | null>(null);
   /** 保存時に使う、元の写真ファイル（batchId ごと）と、補正後の用紙画像（card key ごと） */
@@ -647,23 +683,51 @@ export function PaperScanDialog({
     return null;
   };
 
-  const registerCard = async (key: string) => {
+  /** 登録処理中の用紙（state の更新前の連打も止める） */
+  const registering = useRef(new Set<string>());
+
+  /** 同じ日・同じ出頭先（依頼者）・同じ型番の予定が既にあれば、その説明（別の正当な予定もあり得るので確認だけ） */
+  const findSimilarSchedule = async (form: CardForm): Promise<string | null> => {
+    const sameDay = await fetchSchedulesInRange(form.date, form.date);
+    const place = normalizeKey(form.site || form.customer);
+    const model = normalizeKey(form.equipment);
+    const hit = sameDay.find(
+      (s) =>
+        s.entry_type === "visit" &&
+        normalizeKey(s.site_name || s.customer_name) === place &&
+        normalizeKey(s.equipment_name) === model
+    );
+    if (!hit) {
+      return null;
+    }
+    const what = [hit.site_name || hit.customer_name, hit.equipment_name].filter(Boolean).join("・");
+    return `${form.date.slice(5).replace("-", "/")} に同じ内容の予定（${what}）が既に登録されています。`;
+  };
+
+  const registerCard = async (key: string, confirmedDuplicate = false) => {
     const card = cards.find((c) => c.key === key);
-    if (!card || card.status !== "editing") {
-      return;
+    if (!card || card.status !== "editing" || card.scheduleId || registering.current.has(key)) {
+      return; // 登録中・登録済みの用紙は登録しない
     }
     const problem = validateCard(card);
     if (problem) {
-      setCards((current) => current.map((c) => (c.key === key ? { ...c, error: problem } : c)));
+      patchCard(key, { error: problem });
       return;
     }
-    setCards((current) =>
-      current.map((c) => (c.key === key ? { ...c, status: "saving", error: null } : c))
-    );
+    registering.current.add(key);
+    patchCard(key, { status: "saving", error: null, notice: null });
     const form = card.form;
     let scheduleId: string;
+    let created = true;
     try {
-      scheduleId = await saveSchedule({
+      if (!confirmedDuplicate) {
+        const similar = await findSimilarSchedule(form).catch(() => null);
+        if (similar) {
+          patchCard(key, { status: "editing", duplicateNote: similar });
+          return;
+        }
+      }
+      const result = await saveScannedSchedule(card.scanKey, {
         schedule_date: form.date,
         entry_type: "visit",
         customer_name: form.customer.trim(),
@@ -673,25 +737,40 @@ export function PaperScanDialog({
         start_time: null,
         end_time: null,
         notes: form.notes.trim(),
+        red_note: normalizeRedText(form.redNote),
         member_ids: form.memberIds,
       });
+      scheduleId = result.id;
+      created = result.created;
     } catch (error) {
-      setCards((current) =>
-        current.map((c) =>
-          c.key === key
-            ? {
-                ...c,
-                status: "editing",
-                error: error instanceof Error ? error.message : "予定を登録できませんでした。",
-              }
-            : c
-        )
-      );
+      const message = error instanceof Error ? error.message : "";
+      const guarded = (error as { serverGuarded?: boolean } | null)?.serverGuarded !== false;
+      patchCard(key, {
+        status: "editing",
+        error: !/fetch|network|timeout/i.test(message)
+          ? `予定を登録できませんでした：${message || "不明なエラー"}`
+          : guarded
+            ? "通信が途切れたため、登録できたか確認できませんでした。もう一度「この予定を登録」を押してください（同じ用紙の予定が2件になることはありません）。"
+            : "通信が途切れたため、登録できたか確認できませんでした。もう一度押すと、同じ日に同じ予定があるかを確かめてから登録します。",
+      });
+      return;
+    } finally {
+      registering.current.delete(key);
+    }
+
+    // 予定の登録はここで確定（画像・履歴の保存に失敗しても、登録済みのまま再登録させない）
+    patchCard(key, {
+      status: "registered",
+      scheduleId,
+      duplicateNote: null,
+      notice: created ? "予定を登録しました。" : "この用紙の予定は既に登録されていました（二重には登録していません）。",
+      history: created ? "saving" : "none",
+    });
+    onSaved?.();
+    if (!created) {
       return;
     }
-    onSaved?.();
 
-    // 予定の登録に成功したあと、画像と読み取り履歴を保存する（失敗しても予定は登録済み）
     const file = originalFiles.current.get(card.batchId);
     const slipImage = slipImages.current.get(key);
     const [original, slip] = await Promise.all([
@@ -707,18 +786,32 @@ export function PaperScanDialog({
       confirmed: { ...form },
       scheduleId,
     });
-    setCards((current) =>
-      current.map((c) =>
-        c.key === key
-          ? {
-              ...c,
-              status: "registered",
-              notice: saved.ok ? (saved.warning ?? null) : saved.message,
-            }
-          : c
-      )
-    );
+    patchCard(key, {
+      history: saved.ok ? "saved" : "failed",
+      notice: saved.ok
+        ? saved.warning
+          ? `予定を登録しました。${saved.warning}`
+          : "予定を登録しました。"
+        : `予定を登録しました。${saved.message}`,
+    });
   };
+
+  // 読み取った用紙をすべて登録し終えたら（画像・履歴の保存が済んでから）画面を閉じる
+  const allDone =
+    cards.length > 0 &&
+    failed.length === 0 &&
+    phase.kind === "result" &&
+    cards.every((c) => c.status === "registered" && c.history !== "saving");
+  useEffect(() => {
+    if (!allDone) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      onCompleted?.(cards.length);
+      onClose();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [allDone, cards.length, onClose, onCompleted]);
 
   const openInDetailForm = (card: SlipCard) => {
     onRegister({
@@ -729,6 +822,7 @@ export function PaperScanDialog({
       inspection_type: card.form.inspection,
       member_ids: card.form.memberIds,
       notes: card.form.notes,
+      red_note: normalizeRedText(card.form.redNote),
       dateYearAssumed: card.scan.date.yearAssumed,
       dateMissing: !card.form.date,
     });
@@ -806,6 +900,19 @@ export function PaperScanDialog({
 
         <div className="flex-1 overflow-y-auto px-5 py-5">
           {fileInputs}
+          {cameraOpen && (
+            <CameraCapture
+              onCancel={() => setCameraOpen(false)}
+              onDone={(files) => {
+                setCameraOpen(false);
+                void handleFiles(files);
+              }}
+              onUseNativeCamera={() => {
+                setCameraOpen(false);
+                cameraInputRef.current?.click();
+              }}
+            />
+          )}
 
           {phase.kind === "select" && (
             <div className="space-y-5">
@@ -816,7 +923,7 @@ export function PaperScanDialog({
               <div className="grid gap-3 sm:grid-cols-2">
                 <button
                   type="button"
-                  onClick={() => cameraInputRef.current?.click()}
+                  onClick={openCamera}
                   className="flex min-h-32 items-center justify-center gap-3 rounded-2xl bg-emerald-700 px-6 text-2xl font-bold text-white shadow hover:bg-emerald-800 active:bg-emerald-900"
                 >
                   <CameraIcon />
@@ -831,9 +938,23 @@ export function PaperScanDialog({
                   写真を選択（複数可）
                 </button>
               </div>
+              <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <ShootingGuideIllustration />
+                <p className="min-w-56 flex-1 text-lg text-slate-700">
+                  <span className="font-bold">近づきすぎず、少し離れて撮影してください。</span>
+                  用紙が写真の横幅の半分弱（約45％）になる距離が目安です。用紙全体と四隅が写るようにしてください。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="min-h-12 text-lg font-bold text-emerald-800 underline underline-offset-4"
+              >
+                端末のカメラアプリで撮影する
+              </button>
               <ul className="list-disc space-y-1 pl-6 text-lg text-slate-600">
                 <li>用紙全体が入るように、明るい場所でまっすぐ撮影してください。</li>
-                <li>印字も手書きも読み取れます。赤い文字（3日目/3日など）は備考に入れます。検収印は読み取りません。</li>
+                <li>印字も手書きも読み取れます。赤い文字（3日目/3日など）は「赤文字メモ」に入れます。検収印は読み取りません。</li>
                 <li>写真は端末の中で処理し、外部のサービスには送りません。</li>
                 <li>読み取り結果は必ず確認・修正してから登録してください（自動では登録されません）。</li>
               </ul>
@@ -897,6 +1018,11 @@ export function PaperScanDialog({
                 用紙の画像と見比べて、内容を直してから「この予定を登録」を押してください。
                 <span className="mt-1 block font-bold">黄色い枠の項目は、読み取りに自信がないか未入力です。</span>
               </p>
+              {allDone && (
+                <p className="rounded-xl bg-emerald-700 px-4 py-3 text-xl font-bold text-white" role="status">
+                  ✓ すべての用紙を予定に登録しました。この画面を閉じます…
+                </p>
+              )}
               {notice && (
                 <p className="rounded-xl bg-amber-100 px-4 py-3 text-lg font-bold text-amber-900" role="status">
                   {notice}
@@ -969,6 +1095,10 @@ export function PaperScanDialog({
                 const customerFlag = fieldFlag(scan.requester, form.customer, initial.customer, verified);
                 const siteFlag = fieldFlag(scan.site, form.site, initial.site, verified);
                 const modelFlag = fieldFlag(scan.work.model, form.equipment, initial.equipment, verified);
+                const modelUncertain = Boolean(scan.work.model.uncertain) && form.equipment === initial.equipment;
+                const redSuspicious =
+                  Boolean(form.redNote.trim()) && form.redNote === initial.redNote && !isValidRedText(form.redNote);
+                const redChoices = redNoteCandidates(form.redNote, dictionary.redNotes).map((c) => c.value);
                 // 型番が空でも、作業内容（月次点検など）や点検周期が書かれていることがある
                 const modelBlankText = hasWorkContent(scan)
                   ? "型番の記載なし（作業内容などは下に読み取っています）。"
@@ -1129,9 +1259,16 @@ export function PaperScanDialog({
                             onChange={(e) => updateForm(card.key, { equipment: e.target.value })}
                             className={`${INPUT_CLASS} ${borderClass(modelFlag)}`}
                           />
-                          <FlagNote flag={modelFlag} blankText={modelBlankText} />
+                          {modelUncertain ? (
+                            <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
+                              型番を確定できませんでした（読み取り：{scan.work.model.rawText}）。紛らわしい文字（O/0・I/1・S/5・Ⅱ/Ⅲ
+                              など）の読み分けが割れています。画像と見比べて、候補から選ぶか入力してください。
+                            </p>
+                          ) : (
+                            <FlagNote flag={modelFlag} blankText={modelBlankText} />
+                          )}
                           <CandidateChips
-                            label="候補："
+                            label={modelUncertain ? "型番の候補：" : "候補："}
                             values={scan.work.model.candidates.map((c) => c.value)}
                             current={form.equipment}
                             onPick={(v) => updateForm(card.key, { equipment: v })}
@@ -1205,18 +1342,38 @@ export function PaperScanDialog({
                         </div>
 
                         <div>
+                          <label htmlFor={`${card.key}-red`} className={LABEL_CLASS}>
+                            <span className="text-red-600">赤文字メモ</span>
+                            <span className="ml-2 text-base font-normal text-slate-500">（月間予定に赤で表示）</span>
+                          </label>
+                          <input
+                            id={`${card.key}-red`}
+                            type="text"
+                            value={form.redNote}
+                            onChange={(e) => updateForm(card.key, { redNote: e.target.value })}
+                            placeholder="例：1日目 / 3日目/3日"
+                            className={`${INPUT_CLASS} font-bold text-red-600 ${borderClass(redSuspicious ? "low" : null)}`}
+                          />
+                          {redSuspicious && (
+                            <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
+                              「n日目」「n日目/n日」の形になっていません。読み間違いの可能性があります（例：日日→日目）。
+                            </p>
+                          )}
+                          <CandidateChips
+                            label="補正候補："
+                            values={redChoices}
+                            current={form.redNote}
+                            onPick={(v) => updateForm(card.key, { redNote: v })}
+                          />
+                          {!scan.red && !form.redNote && (
+                            <p className="mt-1 text-base text-slate-500">赤文字は見つかりませんでした。</p>
+                          )}
+                        </div>
+
+                        <div>
                           <label htmlFor={`${card.key}-notes`} className={LABEL_CLASS}>
                             備考
                           </label>
-                          {scan.red && (
-                            <p className="mb-1.5 text-xl font-bold text-red-600">
-                              <span className="mr-2 rounded bg-red-100 px-2 py-0.5 text-base text-red-700">赤字</span>
-                              {scan.red.text}
-                              <span className="ml-2 text-base font-normal text-slate-500">
-                                （備考に入れています）
-                              </span>
-                            </p>
-                          )}
                           <textarea
                             id={`${card.key}-notes`}
                             value={form.notes}
@@ -1225,7 +1382,7 @@ export function PaperScanDialog({
                             className={`${INPUT_CLASS} ${borderClass(null)}`}
                           />
                           <p className="mt-1 text-base text-slate-500">
-                            赤文字・点検周期・補足（括弧書き）をまとめています。
+                            点検周期・補足（括弧書き）をまとめています（赤文字は上の「赤文字メモ」）。
                           </p>
                         </div>
                       </fieldset>
@@ -1237,19 +1394,72 @@ export function PaperScanDialog({
                       </p>
                     )}
                     {card.notice && (
-                      <p className="mt-3 rounded-xl bg-amber-100 px-4 py-3 text-base font-bold text-amber-900" role="status">
+                      <p
+                        className={`mt-3 rounded-xl px-4 py-3 text-lg font-bold ${
+                          registered && card.history !== "failed"
+                            ? "bg-emerald-100 text-emerald-900"
+                            : "bg-amber-100 text-amber-900"
+                        }`}
+                        role="status"
+                      >
+                        {registered ? "✓ " : ""}
                         {card.notice}
+                        {card.history === "saving" && (
+                          <span className="mt-1 block text-base font-normal">画像と読み取り履歴を保存しています…</span>
+                        )}
+                        {registered && card.history === "failed" && (
+                          <span className="mt-1 block text-base font-normal">
+                            予定は登録済みです。もう一度登録する必要はありません。
+                          </span>
+                        )}
                       </p>
+                    )}
+                    {card.duplicateNote && !registered && (
+                      <div className="mt-3 rounded-xl border-2 border-amber-400 bg-amber-50 px-4 py-3" role="alert">
+                        <p className="text-lg font-bold text-amber-950">{card.duplicateNote}</p>
+                        <p className="mt-1 text-base text-amber-950">
+                          同じ日に同じ会社へ行く別の予定であれば、そのまま登録できます。同じ用紙を読み直した場合は登録しないでください。
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              patchCard(card.key, { duplicateNote: null });
+                              void registerCard(card.key, true);
+                            }}
+                            disabled={locked}
+                            className={PRIMARY_BUTTON_CLASS}
+                          >
+                            別の予定として登録する
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeCard(card.key)}
+                            disabled={locked}
+                            className={SECONDARY_BUTTON_CLASS}
+                          >
+                            登録しない（この用紙を除外）
+                          </button>
+                        </div>
+                      </div>
                     )}
 
                     {card.photoDebug && <PaperScanDebugPanel scan={scan} photo={card.photoDebug} />}
 
+                    {registered && (
+                      <div className="mt-4">
+                        <button type="button" disabled className={`${PRIMARY_BUTTON_CLASS} disabled:opacity-100 bg-emerald-800`}>
+                          ✓ 登録済み
+                        </button>
+                      </div>
+                    )}
                     {!registered && (
                       <div className="mt-4 flex flex-wrap gap-3">
                         <button
                           type="button"
                           onClick={() => void registerCard(card.key)}
-                          disabled={locked}
+                          disabled={locked || Boolean(card.duplicateNote)}
+                          aria-busy={card.status === "saving"}
                           className={PRIMARY_BUTTON_CLASS}
                         >
                           {card.status === "saving" ? "登録中…" : "この予定を登録"}
@@ -1314,11 +1524,7 @@ export function PaperScanDialog({
             >
               写真を追加
             </button>
-            <button
-              type="button"
-              onClick={() => cameraInputRef.current?.click()}
-              className={SECONDARY_BUTTON_CLASS}
-            >
+            <button type="button" onClick={openCamera} className={SECONDARY_BUTTON_CLASS}>
               カメラで追加
             </button>
             <button type="button" onClick={onClose} className={`${SECONDARY_BUTTON_CLASS} sm:ml-auto`}>
@@ -1328,5 +1534,17 @@ export function PaperScanDialog({
         )}
       </div>
     </div>
+  );
+}
+
+/** 撮影の距離の目安（写真の枠に対して用紙が横幅の約45％） */
+function ShootingGuideIllustration() {
+  return (
+    <svg viewBox="0 0 160 120" className="h-24 w-32 shrink-0" role="img" aria-label="撮影の目安：用紙が写真の横幅の約45％">
+      <rect x="2" y="2" width="156" height="116" rx="6" fill="#1e293b" />
+      <rect x="44" y="42" width="72" height="36" fill="#f8fafc" />
+      <path d="M50 52h60M50 60h60M50 68h60" stroke="#94a3b8" strokeWidth="2" />
+      <rect x="44" y="42" width="72" height="36" fill="none" stroke="#ef4444" strokeWidth="3" />
+    </svg>
   );
 }

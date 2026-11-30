@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { MemberAssignDialog } from "@/components/schedule/MemberAssignDialog";
 import { NameMagnet } from "@/components/schedule/NameMagnet";
 import { PaperScanDialog } from "@/components/schedule/PaperScanDialog";
+import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
 import {
   ScheduleFormDialog,
   type ScheduleDialogTarget,
@@ -138,6 +139,9 @@ export function TodayBoard() {
 
   const closeDialog = useCallback(() => setDialog(null), []);
   const closeScan = useCallback(() => setScanOpen(false), []);
+  /** 紙スキャンで全件登録して閉じたときの件数（完了表示用） */
+  const [scanDone, setScanDone] = useState<number | null>(null);
+  const dismissScanDone = useCallback(() => setScanDone(null), []);
   const handleSaved = useCallback(() => {
     setDialog(null);
     void reload();
@@ -288,8 +292,10 @@ export function TodayBoard() {
           defaultYear={defaultYear}
           onRegister={handleOcrRegister}
           onSaved={() => void reload()}
+          onCompleted={setScanDone}
         />
       )}
+      {scanDone !== null && <ScanCompletedToast count={scanDone} onDismiss={dismissScanDone} />}
     </div>
   );
 }
