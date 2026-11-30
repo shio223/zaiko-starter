@@ -414,9 +414,6 @@ export function PaperScanDialog({
     if (!card.form.site.trim() && !card.form.customer.trim()) {
       return "出頭先または依頼者を入力してください。";
     }
-    if (card.form.memberIds.length === 0) {
-      return "お客様先の人を選んでください。";
-    }
     return null;
   };
 
@@ -853,7 +850,10 @@ export function PaperScanDialog({
                         </div>
 
                         <div>
-                          <span className={LABEL_CLASS}>担当者（お客様先へ行く人）</span>
+                          <span className={LABEL_CLASS}>
+                            担当者（お客様先へ行く人）
+                            <span className="ml-2 text-base font-normal text-slate-500">任意</span>
+                          </span>
                           {selectableMembers.length === 0 ? (
                             <p className="text-base text-slate-600">社員マスタがありません。</p>
                           ) : (
@@ -880,7 +880,7 @@ export function PaperScanDialog({
                             </div>
                           )}
                           <p className="mt-1 text-base text-slate-500">
-                            検収印は読み取っていません。担当者は用紙を見て選んでください。
+                            まだ決まっていなければ、選ばずに登録できます（自動では割り当てません）。担当者はあとから「今日の配置」や予定の編集で設定・変更できます。
                           </p>
                         </div>
 
