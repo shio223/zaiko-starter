@@ -113,6 +113,15 @@ CREATE POLICY paper_scans_objects_insert
   TO authenticated
   WITH CHECK (bucket_id = 'paper-scans' AND (SELECT public.is_app_user()));
 
+-- アプリは upsert（同じパスへの上書き）で保存するため、UPDATE も必要
+DROP POLICY IF EXISTS paper_scans_objects_update ON storage.objects;
+CREATE POLICY paper_scans_objects_update
+  ON storage.objects
+  FOR UPDATE
+  TO authenticated
+  USING (bucket_id = 'paper-scans' AND (SELECT public.is_app_user()))
+  WITH CHECK (bucket_id = 'paper-scans' AND (SELECT public.is_app_user()));
+
 DROP POLICY IF EXISTS paper_scans_objects_delete ON storage.objects;
 CREATE POLICY paper_scans_objects_delete
   ON storage.objects

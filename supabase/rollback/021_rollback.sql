@@ -13,6 +13,7 @@ BEGIN;
 
 DROP POLICY IF EXISTS paper_scans_objects_select ON storage.objects;
 DROP POLICY IF EXISTS paper_scans_objects_insert ON storage.objects;
+DROP POLICY IF EXISTS paper_scans_objects_update ON storage.objects;
 DROP POLICY IF EXISTS paper_scans_objects_delete ON storage.objects;
 
 DROP TABLE IF EXISTS public.paper_scans;
