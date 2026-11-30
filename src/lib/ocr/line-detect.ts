@@ -72,6 +72,79 @@ export function horizontalLineMask(
   return out;
 }
 
+export type LineSet = {
+  /** 選んだ線の位置（小さい順） */
+  pos: number[];
+  /** 間隔のばらつき（標準偏差 ÷ 平均）。小さいほど等間隔 */
+  regularity: number;
+  /** 線の強さの平均（span に対する比） */
+  strength: number;
+  score: number;
+};
+
+/**
+ * 線の候補から、等間隔に並ぶ count 本の組を良い順に返す（表の罫線＝等間隔、木目や文字の画は不規則）。
+ * 線が強く、間隔がそろい、広い範囲（extent に対する比）を覆う組ほど高得点。
+ * minMeanGap より狭い間隔の組は除く。候補が多いときは強い順に maxCandidates 本だけ使う。
+ */
+export function rankRegularLines(
+  peaks: Peak[],
+  count: number,
+  span: number,
+  extent: number,
+  minMeanGap: number,
+  limit = 4,
+  maxCandidates = 16
+): LineSet[] {
+  const pool = [...peaks]
+    .sort((a, b) => b.strength - a.strength)
+    .slice(0, maxCandidates)
+    .sort((a, b) => a.pos - b.pos);
+  const n = pool.length;
+  if (n < count) {
+    return [];
+  }
+  const results: LineSet[] = [];
+  const idx = new Array<number>(count).fill(0);
+  const visit = (start: number, depth: number) => {
+    if (depth === count) {
+      const ys = idx.map((i) => pool[i].pos);
+      const gaps: number[] = [];
+      for (let i = 1; i < count; i += 1) {
+        gaps.push(ys[i] - ys[i - 1]);
+      }
+      const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      if (mean < minMeanGap) {
+        return;
+      }
+      const variance = gaps.reduce((a, g) => a + (g - mean) * (g - mean), 0) / gaps.length;
+      const regularity = Math.sqrt(variance) / mean;
+      const strength = idx.reduce((a, i) => a + pool[i].strength, 0) / (count * span);
+      const coverage = (ys[count - 1] - ys[0]) / extent;
+      results.push({ pos: ys, regularity, strength, score: strength + coverage - regularity * 3 });
+      return;
+    }
+    for (let i = start; i <= n - (count - depth); i += 1) {
+      idx[depth] = i;
+      visit(i + 1, depth + 1);
+    }
+  };
+  visit(0, 0);
+  results.sort((a, b) => b.score - a.score);
+  // ほぼ同じ組（位置のずれが小さい）は重複とみなす
+  const unique: LineSet[] = [];
+  for (const r of results) {
+    const dup = unique.some((u) => u.pos.every((p, i) => Math.abs(p - r.pos[i]) < minMeanGap * 0.15));
+    if (!dup) {
+      unique.push(r);
+    }
+    if (unique.length >= limit) {
+      break;
+    }
+  }
+  return unique;
+}
+
 /** 縦方向に minLen 画素以上続く暗い線（縦罫線）の画素を返す */
 export function verticalLineMask(
   mask: Uint8Array,

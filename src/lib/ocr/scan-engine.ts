@@ -19,10 +19,24 @@ import {
   segmentLines,
   separateLayers,
 } from "./cell-image";
-import { cropGray, cropRgba, type Gray, type Rect, type Rgba } from "./image-ops";
+import { cropGray, cropRgba, type Gray, type Quad, type Rect, type Rgba } from "./image-ops";
 import { CHARS_DATE, CHARS_RED, type RecResult } from "./ppocr-rec";
-import { detectSlips } from "./slip-detect";
-import { analyzeLayout, type SlipCells, type SlipLayout } from "./slip-layout";
+import {
+  defaultQuad,
+  detectGridSlips,
+  detectPaperSlips,
+  slipFromQuad,
+  wholeImageSlip,
+  type DetectedSlip,
+} from "./slip-detect";
+import {
+  analyzeLayout,
+  defaultLines,
+  layoutFromLines,
+  type LayoutLines,
+  type SlipCells,
+  type SlipLayout,
+} from "./slip-layout";
 import {
   composeNotes,
   composeRedText,
@@ -77,6 +91,14 @@ export type ScannedSlip = {
   cells: SlipCells;
   /** 罫線から項目の枠を決められたか */
   fromLines: boolean;
+  /** 元の写真での用紙の四隅（左上・右上・右下・左下） */
+  quad: Quad;
+  /** 項目名（日付・依頼者・出頭先・作業）を読めて、枠の位置が正しいと確認できた（手動で指定した場合も true） */
+  layoutVerified: boolean;
+  /** 罫線の位置（用紙画像上の座標。手動で直すときの初期値） */
+  lines: LayoutLines;
+  /** 利用者が範囲を手動で指定した */
+  manual: boolean;
   date: ParsedDate;
   requester: TextField;
   site: TextField;
@@ -114,12 +136,25 @@ export type ScanOptions = {
   debug?: boolean;
 };
 
+/** 検証に通らず、読み取りを実行しなかった候補 */
+export type RejectedCandidate = {
+  source: "grid" | "paper" | "whole";
+  quad: Quad;
+  areaRatio: number;
+  problems: string[];
+};
+
 export type ScanResult = {
+  /** 検証に通った用紙。1枚もなければ空（自動では読み取れていない） */
   slips: ScannedSlip[];
-  /** 用紙の枠を検出できず、写真全体を1枚として扱った */
-  detectionFallback: boolean;
-  /** 用紙の見つけ方（罫線の格子／紙の色／写真全体） */
-  detectionMethod: "grid" | "paper" | "whole";
+  /** 用紙の見つけ方（罫線の格子／紙の色／写真全体）。見つからなければ none */
+  detectionMethod: "grid" | "paper" | "whole" | "none";
+  /** 検証に通らなかった候補（読み取りは実行していない） */
+  rejected: RejectedCandidate[];
+  /** 自動で用紙を確定できなかった（手動で範囲を指定する必要がある） */
+  needsManual: boolean;
+  /** 手動調整の初期位置（元の写真の座標）。有力な候補があればその四隅、なければ写真の周囲を除いた四角形 */
+  suggestedQuad: Quad;
 };
 
 /** 画面を固めないよう、処理の合間に画面の更新へ処理を譲る */
@@ -221,9 +256,10 @@ async function readCell(
 /** 赤い画素がこれより少ないセルは「赤文字なし」とみなす（写真のノイズ対策） */
 const MIN_RED_PIXELS = 120;
 
-async function readRedText(reader: CellReader, red: Gray, redPixels: number): Promise<ReadPart | null> {
+/** 赤文字の行ごとの読み取り（赤文字がなければ空） */
+async function readRedLines(reader: CellReader, red: Gray, redPixels: number): Promise<ReadPart[]> {
   if (redPixels < MIN_RED_PIXELS) {
-    return null;
+    return [];
   }
   const allowed = reader.recognizer.classesFor(CHARS_RED);
   const lines = segmentLines(red, { minInk: 30 });
@@ -238,14 +274,105 @@ async function readRedText(reader: CellReader, red: Gray, redPixels: number): Pr
       });
     }
   }
-  return composeRedText(lineParts);
+  return lineParts;
 }
 
-async function scanSlip(
+/** 左端の項目名の列に書かれているはずの文字（日付 / 依頼者 / 出頭先 / 作業） */
+const LABEL_WORDS = ["日付", "依頼者", "出頭先", "作業"];
+const LABEL_CHARS = LABEL_WORDS.join("");
+
+/**
+ * 項目名の列を読んで、4行の位置が正しいかを確かめる。
+ * 行ごとに、その行の項目名に含まれる文字が1つでも読めれば一致（一致した行の数を返す）。
+ * 行がずれていれば（日付の行が依頼者の欄に入っているなど）一致しない。
+ */
+async function verifyLabels(layout: SlipLayout, recognizer: TextRecognizer): Promise<number> {
+  const { rows, left, label } = layout.lines;
+  const allowed = recognizer.classesFor(LABEL_CHARS);
+  let matched = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const x = Math.max(0, left + 3);
+    const rect: Rect = {
+      x,
+      y: rows[i] + 3,
+      w: Math.max(8, label - x - 3),
+      h: Math.max(8, rows[i + 1] - rows[i] - 6),
+    };
+    if (rect.x + rect.w > layout.ocrImage.width || rect.y + rect.h > layout.ocrImage.height) {
+      continue;
+    }
+    const layer = separateLayers(cropRgba(layout.ocrImage, rect)).black;
+    const groups = segmentGroups(layer, { gapRatio: 1.2 }).sort((a, b) => a.rect.x - b.rect.x);
+    let text = "";
+    for (const group of groups) {
+      const result = await recognizer.recognize(cropGroupImage(layer, group.rect), allowed);
+      text += result.text;
+      await yieldToUi();
+    }
+    if (Array.from(LABEL_WORDS[i]).some((c) => text.includes(c))) {
+      matched += 1;
+    }
+  }
+  return matched;
+}
+
+/** 項目名が2行以上読めれば、枠の位置は正しいと確認できたとみなす */
+const MIN_LABEL_MATCHES = 2;
+
+type Validation =
+  | { ok: true; layout: SlipLayout; verified: boolean }
+  | { ok: false; problems: string[] };
+
+/**
+ * 切り出した用紙画像が、本当に用紙（4行の表）かを検証し、配置を決める。
+ * 行の選び方の候補を順に試し、構造の検査と項目名の確認の両方に通ったものを採用する。
+ * 項目名が読めなくても、構造が非常に整っていれば（罫線が全幅に通り等間隔）採用するが、確認済みとはしない。
+ */
+async function validateSlip(slipImage: Rgba, recognizer: TextRecognizer): Promise<Validation> {
+  let weak: SlipLayout | null = null;
+  let problems: string[] = [];
+  const first = analyzeLayout(slipImage, { rankIndex: 0 });
+  const tries = Math.max(1, Math.min(first.alternatives, 3));
+  for (let rank = 0; rank < tries; rank += 1) {
+    const layout = rank === 0 ? first : analyzeLayout(slipImage, { rankIndex: rank });
+    if (!layout.fromLines) {
+      problems = layout.check.problems;
+      break;
+    }
+    if (!layout.check.ok) {
+      if (problems.length === 0) {
+        problems = layout.check.problems;
+      }
+      continue;
+    }
+    const matched = await verifyLabels(layout, recognizer);
+    if (matched >= MIN_LABEL_MATCHES) {
+      return { ok: true, layout, verified: true };
+    }
+    if (!weak && layout.check.strong) {
+      weak = layout;
+    }
+    problems = ["項目名（日付・依頼者・出頭先・作業）を確認できませんでした。"];
+  }
+  if (weak) {
+    return { ok: true, layout: weak, verified: false };
+  }
+  return { ok: false, problems: problems.length ? problems : ["用紙の表（4行の罫線）を検出できませんでした。"] };
+}
+
+type SlipMeta = {
+  quad: Quad;
+  verified: boolean;
+  manual: boolean;
+  extraWarnings: string[];
+};
+
+/** 検証済みの配置から、項目ごとに文字を読み取る */
+async function readLayout(
   index: number,
   total: number,
-  slipImage: Rgba,
-  detectionFallback: boolean,
+  layout: SlipLayout,
+  meta: SlipMeta,
   options: ScanOptions
 ): Promise<ScannedSlip> {
   const started = performance.now();
@@ -255,20 +382,21 @@ async function scanSlip(
   onProgress?.({ phase: "slip", slipIndex: index, slipTotal: total });
   await yieldToUi();
 
-  const layout = analyzeLayout(slipImage);
-  const warnings: string[] = [];
+  const warnings: string[] = [...meta.extraWarnings];
   if (!layout.fromLines) {
     warnings.push("罫線を検出できなかったため、標準の位置で項目を分けました。位置がずれていないか確認してください。");
   }
-  if (detectionFallback) {
-    warnings.push("用紙の枠を検出できなかったため、写真全体を1枚の用紙として読み取りました。");
+  if (!meta.verified && !meta.manual) {
+    warnings.push(
+      "項目名（日付・依頼者・出頭先・作業）を確認できませんでした。枠の位置が合っているか、画像と見比べてください。"
+    );
   }
 
   const crops: DebugCrop[] | null = options.debug ? [] : null;
   const darkRatio: SlipDebug["darkRatio"] = {};
   const cellLayers = (rect: Rect) => separateLayers(cropRgba(layout.ocrImage, rect));
 
-  // 日付：黒文字（日付に使う文字だけ許可）と赤文字（3日目/3日）を分けて読む
+  // 日付：黒文字（日付に使う文字だけ許可）
   const dateLayers = cellLayers(layout.cells.date);
   const dateParts = await readCell(
     {
@@ -283,18 +411,12 @@ async function scanSlip(
     dateLayers.black,
     recognizer.classesFor(CHARS_DATE)
   );
-  const red = await readRedText(
-    { recognizer, engine: "PP-OCRv5", field: "red", variant: VARIANT_RED, crops },
-    dateLayers.red,
-    dateLayers.redPixels
-  );
   const date = parseDate(dateParts, todayKey);
 
   const readText = async (
     field: "requester" | "site" | "work",
-    rect: Rect
+    layers: ReturnType<typeof separateLayers>
   ): Promise<{ parts: ReadPart[]; blank: boolean }> => {
-    const layers = cellLayers(rect);
     const ratio = darkTextRatio(layers.natural);
     darkRatio[field] = ratio;
     if (ratio < BLANK_DARK_RATIO) {
@@ -318,9 +440,30 @@ async function scanSlip(
     return { parts, blank: parts.length === 0 };
   };
 
-  const requesterRead = await readText("requester", layout.cells.requester);
-  const siteRead = await readText("site", layout.cells.site);
-  const workRead = await readText("work", layout.cells.work);
+  const requesterLayers = cellLayers(layout.cells.requester);
+  const siteLayers = cellLayers(layout.cells.site);
+  const workLayers = cellLayers(layout.cells.work);
+  const requesterRead = await readText("requester", requesterLayers);
+  const siteRead = await readText("site", siteLayers);
+  const workRead = await readText("work", workLayers);
+
+  // 赤文字（3日目/3日 など）は、日付欄に限らずどの欄にあっても読む。黒文字の読み取りには赤を入れない
+  const redLines: ReadPart[] = [];
+  for (const [field, layers] of [
+    ["date", dateLayers],
+    ["requester", requesterLayers],
+    ["site", siteLayers],
+    ["work", workLayers],
+  ] as const) {
+    redLines.push(
+      ...(await readRedLines(
+        { recognizer, engine: "PP-OCRv5", field: "red", variant: `${VARIANT_RED}（${field}欄）`, crops },
+        layers.red,
+        layers.redPixels
+      ))
+    );
+  }
+  const red = composeRedText(redLines);
 
   const { field: requester, bracketTexts } = parseRequester(
     requesterRead.parts,
@@ -342,6 +485,10 @@ async function scanSlip(
     image: layout.image,
     cells: layout.cells,
     fromLines: layout.fromLines,
+    quad: meta.quad,
+    layoutVerified: meta.verified || meta.manual,
+    lines: layout.lines,
+    manual: meta.manual,
     date,
     requester,
     site,
@@ -357,16 +504,108 @@ async function scanSlip(
   };
 }
 
-/** 写真（RGBA）から、写っている用紙をすべて読み取る */
+const MAX_CANDIDATES = 8;
+
+/**
+ * 写真（RGBA）から、写っている用紙をすべて読み取る。
+ * 候補（罫線の格子 → 紙の色 → 写真全体の順）ごとに用紙の構造を検証し、通ったものだけ読み取る。
+ * どの候補も通らなければ読み取りは行わず、needsManual を返す（手動で範囲を指定してもらう）。
+ */
 export async function scanPhoto(photo: Rgba, options: ScanOptions): Promise<ScanResult> {
   options.onProgress?.({ phase: "detect" });
   await yieldToUi();
-  const detected = detectSlips(photo);
+  const checker = options.recognizer;
+  const rejected: RejectedCandidate[] = [];
+  const stages: { source: "grid" | "paper" | "whole"; find: () => DetectedSlip[] }[] = [
+    { source: "grid", find: () => detectGridSlips(photo) },
+    { source: "paper", find: () => detectPaperSlips(photo) },
+    { source: "whole", find: () => [wholeImageSlip(photo)] },
+  ];
+  type Accepted = { slip: DetectedSlip; layout: SlipLayout; verified: boolean };
+  let accepted: Accepted[] = [];
+  let method: ScanResult["detectionMethod"] = "none";
+  for (const stage of stages) {
+    const candidates = stage.find().slice(0, MAX_CANDIDATES);
+    const found: Accepted[] = [];
+    for (const slip of candidates) {
+      await yieldToUi();
+      const v = await validateSlip(slip.image, checker);
+      if (v.ok) {
+        found.push({ slip, layout: v.layout, verified: v.verified });
+      } else {
+        rejected.push({ source: stage.source, quad: slip.quad, areaRatio: slip.areaRatio, problems: v.problems });
+      }
+    }
+    if (found.length > 0) {
+      accepted = found;
+      method = stage.source;
+      break;
+    }
+  }
+
   const slips: ScannedSlip[] = [];
-  for (let i = 0; i < detected.slips.length; i += 1) {
+  for (let i = 0; i < accepted.length; i += 1) {
+    const { slip, layout, verified } = accepted[i];
     slips.push(
-      await scanSlip(i, detected.slips.length, detected.slips[i].image, detected.fallback, options)
+      await readLayout(i, accepted.length, layout, { quad: slip.quad, verified, manual: false, extraWarnings: [] }, options)
     );
   }
-  return { slips, detectionFallback: detected.fallback, detectionMethod: detected.method };
+  const hint = rejected.find((r) => r.source !== "whole" && r.areaRatio >= 0.08);
+  return {
+    slips,
+    detectionMethod: method,
+    rejected,
+    needsManual: slips.length === 0,
+    suggestedQuad: hint ? hint.quad : defaultQuad(photo),
+  };
+}
+
+/**
+ * 利用者が指定した四隅（元の写真の座標）で用紙を切り出して読み取る。
+ * 罫線を自動で検出できなくても、利用者の指定を優先して標準の位置で項目を分ける（警告つき）。
+ */
+export async function scanRegion(
+  photo: Rgba,
+  quad: Quad,
+  options: ScanOptions,
+  index = 0
+): Promise<ScannedSlip> {
+  const slip = slipFromQuad(photo, quad);
+  const v = await validateSlip(slip.image, options.recognizer);
+  if (v.ok) {
+    return readLayout(
+      index,
+      1,
+      v.layout,
+      { quad: slip.quad, verified: v.verified, manual: true, extraWarnings: [] },
+      options
+    );
+  }
+  const layout = layoutFromLines(slip.image, defaultLines(slip.image.width, slip.image.height));
+  return readLayout(
+    index,
+    1,
+    { ...layout, fromLines: false },
+    {
+      quad: slip.quad,
+      verified: false,
+      manual: true,
+      extraWarnings: [
+        "指定された範囲から罫線を検出できなかったため、標準の位置で項目を分けました。「項目の位置を調整」で確認してください。",
+      ],
+    },
+    options
+  );
+}
+
+/** 利用者が直した罫線の位置で、用紙画像から項目を読み取り直す */
+export async function scanWithLines(
+  slipImage: Rgba,
+  quad: Quad,
+  lines: LayoutLines,
+  options: ScanOptions,
+  index = 0
+): Promise<ScannedSlip> {
+  const layout = layoutFromLines(slipImage, lines);
+  return readLayout(index, 1, layout, { quad, verified: true, manual: true, extraWarnings: [] }, options);
 }

@@ -4,7 +4,10 @@
  * 1. 罫線の格子（用紙の表）を探す：写真全体の傾きを直し、長い横線・縦線が集まった四角形を用紙とする。
  *    影・背景の色・写真の解像度に左右されにくい。
  * 2. 格子が見つからないとき：紙は背景より彩度が低い（白〜灰色）ことを使って探す。
- * 3. それでも見つからないとき：写真全体を1枚として扱う。
+ * 3. それでも見つからないとき：写真全体を1枚の候補にする。
+ *
+ * ここで返すのは「候補」。写真の一部の文字や背景の筋を用紙と取り違えることがあるため、
+ * 切り出した画像が用紙の構造（4行・等間隔の罫線・項目名の列）を持つかは scan-engine で検証する。
  *
  * 切り出した用紙は横幅 SLIP_WIDTH にそろえる（後の処理の大きさの基準を一定にするため）。
  */
@@ -15,6 +18,7 @@ import {
   estimateSkew,
   findPeaks,
   horizontalLineMask,
+  rankRegularLines,
   rotateGray,
   rowProjection,
   verticalLineMask,
@@ -349,7 +353,56 @@ function detectByGrid(source: Rgba, debug?: GridDebug): Quad[] {
   const { img: work, scale } = downscaleRgba(source, GRID_MAX_SIDE);
   const gray = toGray(work);
   const radius = Math.max(8, Math.round(Math.max(work.width, work.height) / 60));
-  const skew = estimateSkew(adaptiveDarkMask(gray, radius), work.width, work.height);
+  const dark = adaptiveDarkMask(gray, radius);
+  // 傾きの候補：横線から求めた角度に加えて、縦線から求めた角度も試す。
+  // 木目などの背景の横筋は完全に水平なので、横線だけだと用紙の傾きを見失う（背景に縦線はない）
+  const angles = [estimateSkew(dark, work.width, work.height)];
+  const transposed = new Uint8Array(dark.length);
+  for (let y = 0; y < work.height; y += 1) {
+    for (let x = 0; x < work.width; x += 1) {
+      transposed[x * work.height + y] = dark[y * work.width + x];
+    }
+  }
+  const verticalAngle = -estimateSkew(transposed, work.height, work.width, 12, 0.2);
+  if (Math.abs(verticalAngle - angles[0]) > (0.75 * Math.PI) / 180) {
+    angles.push(verticalAngle);
+  }
+  const quads: Quad[] = [];
+  for (const skew of angles) {
+    for (const q of detectGridAtSkew(source, work, scale, gray, radius, skew, debug)) {
+      const c = { x: (q[0].x + q[1].x + q[2].x + q[3].x) / 4, y: (q[0].y + q[1].y + q[2].y + q[3].y) / 4 };
+      const size = dist(q[0], q[1]);
+      // 別の角度で見つけた同じ用紙は重複として除く
+      if (!quads.some((o) => dist(c, { x: (o[0].x + o[1].x + o[2].x + o[3].x) / 4, y: (o[0].y + o[1].y + o[2].y + o[3].y) / 4 }) < size * 0.25)) {
+        quads.push(q);
+      }
+    }
+  }
+  // ほかの用紙の内側に入っている候補（表の中の小さな枠など）は除く
+  return quads.filter((q, i) => {
+    const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4;
+    const cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
+    const area = dist(q[0], q[1]) * dist(q[0], q[3]);
+    return !quads.some((o, j) => {
+      if (j === i || dist(o[0], o[1]) * dist(o[0], o[3]) <= area) {
+        return false;
+      }
+      const xs = o.map((pt) => pt.x);
+      const ys = o.map((pt) => pt.y);
+      return cx > Math.min(...xs) && cx < Math.max(...xs) && cy > Math.min(...ys) && cy < Math.max(...ys);
+    });
+  });
+}
+
+function detectGridAtSkew(
+  source: Rgba,
+  work: Rgba,
+  scale: number,
+  gray: Gray,
+  radius: number,
+  skew: number,
+  debug?: GridDebug
+): Quad[] {
   const { image: rotated, rotation } = rotateGray(gray, skew);
   const w = rotated.width;
   const h = rotated.height;
@@ -450,21 +503,40 @@ function detectByGrid(source: Rgba, debug?: GridDebug): Quad[] {
     const short = Math.min(bw, bh);
     const entry = { x: box.x0, y: box.y0, w: bw, h: bh, hLines: 0, vLines: 0, accepted: false };
     debug?.candidates.push(entry);
-    if (long < w * 0.12 || short < 30 || long / short < 1.3 || long / short > 9) {
+    const squarish = long / short < 1.5 && long >= w * 0.3 && short >= w * 0.25;
+    if (long < w * 0.15 || short < 30 || long / short > 6 || (long / short < 1.5 && !squarish)) {
       continue;
     }
     const frame = measureGrid(hMask, vMask, (label) => inGroup(label, groupId), labels, w, box.x0, box.y0, bw, bh);
     entry.hLines = frame.hCount;
     entry.vLines = frame.vCount;
-    entry.accepted = frame.rect !== null;
-    if (!frame.rect) {
-      continue;
-    }
     const toSource = (x: number, y: number): Point => {
       const local = frame.toBox(x, y);
       const q = rotation.toSource(local.x + box.x0, local.y + box.y0);
       return { x: q.x / scale, y: q.y / scale };
     };
+    if (frame.stacked) {
+      // 縦に何枚か並んだシート：1枚ずつ切り分ける
+      entry.accepted = true;
+      for (const r of frame.stacked) {
+        quads.push(
+          expandQuad(
+            [toSource(r.left, r.top), toSource(r.right, r.top), toSource(r.right, r.bottom), toSource(r.left, r.bottom)],
+            1.03,
+            source.width,
+            source.height
+          )
+        );
+      }
+      continue;
+    }
+    if (long / short < 1.5) {
+      continue;
+    }
+    entry.accepted = frame.rect !== null;
+    if (!frame.rect) {
+      continue;
+    }
     const r = frame.rect;
     const rectQuad: Quad = [
       toSource(r.left, r.top),
@@ -484,25 +556,14 @@ function detectByGrid(source: Rgba, debug?: GridDebug): Quad[] {
     ) as Quad;
     quads.push(expandQuad(quad, 1.025, source.width, source.height));
   }
-  // ほかの用紙の内側に入っている候補（表の中の小さな枠など）は除く
-  return quads.filter((q, i) => {
-    const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4;
-    const cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
-    const area = dist(q[0], q[1]) * dist(q[0], q[3]);
-    return !quads.some((o, j) => {
-      if (j === i || dist(o[0], o[1]) * dist(o[0], o[3]) <= area) {
-        return false;
-      }
-      const xs = o.map((p) => p.x);
-      const ys = o.map((p) => p.y);
-      return cx > Math.min(...xs) && cx < Math.max(...xs) && cy > Math.min(...ys) && cy < Math.max(...ys);
-    });
-  });
+  return quads;
 }
 
 type GridFrame = {
   hCount: number;
   vCount: number;
+  /** 複数の用紙が縦に並んだシートのとき、1枚ずつの外枠（傾きを直した座標） */
+  stacked?: { left: number; top: number; right: number; bottom: number }[];
   /** 局所的な傾きを直した座標での外枠（見つからなければ null） */
   rect: { left: number; top: number; right: number; bottom: number } | null;
   /** 傾きを直した座標 → 候補の枠内の座標 */
@@ -601,26 +662,63 @@ function measureGrid(
     return starts.length ? { start: median(starts), end: median(ends) } : null;
   };
 
-  const landscape = hPeaks.length >= 4 || (hPeaks.length >= 3 && vPeaks.length >= 2);
-  const portrait = !landscape && (vPeaks.length >= 4 || (vPeaks.length >= 3 && hPeaks.length >= 2));
+  // 横罫線が5本以上あるときは、等間隔に並ぶ5本を外枠と行の区切りとして選ぶ
+  // （木目の筋や、枠の外の線を外枠と取り違えない）
+  const pickRegular = (peaks: Peak[], span: number, extent: number): Peak[] => {
+    if (peaks.length < 5) {
+      return peaks;
+    }
+    const best = rankRegularLines(peaks, 5, span, extent, extent * 0.1, 1)[0];
+    if (!best) {
+      return peaks;
+    }
+    return best.pos.map((pos) => peaks.find((p) => p.pos === pos) as Peak);
+  };
+  // 用紙が縦に何枚か並んだシートでは、横罫線が10本以上ある。5本ずつ等間隔のまとまりを1枚として切り分ける
+  const stacked: { left: number; top: number; right: number; bottom: number }[] = [];
+  if (hPeaks.length >= 9) {
+    let i = 0;
+    while (i + 4 < hPeaks.length) {
+      const g = hPeaks.slice(i, i + 5);
+      const gaps = g.slice(1).map((p, k) => p.pos - g[k].pos);
+      const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      const sd = Math.sqrt(gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length);
+      const span = g[4].pos - g[0].pos;
+      const ratio = span > 0 ? bw / span : 0;
+      const ext = lineExtent(mh, g, true);
+      if (sd / mean <= 0.2 && ratio >= 1.5 && ratio <= 4 && ext && ext.end - ext.start > bw * 0.5) {
+        stacked.push({ left: ext.start, right: ext.end, top: g[0].pos, bottom: g[4].pos });
+        i += 5;
+      } else {
+        i += 1;
+      }
+    }
+  }
+  const rowPeaks = pickRegular(hPeaks, bw, rhh);
+  const colPeaks = vPeaks;
+  if (stacked.length >= 2) {
+    return { hCount: hPeaks.length, vCount: vPeaks.length, rect: null, stacked, toBox };
+  }
+  const landscape = rowPeaks.length >= 4 || (rowPeaks.length >= 3 && colPeaks.length >= 2);
+  const portrait = !landscape && (colPeaks.length >= 4 || (colPeaks.length >= 3 && rowPeaks.length >= 2));
   if (landscape) {
-    const ext = lineExtent(mh, hPeaks, true);
+    const ext = lineExtent(mh, rowPeaks, true);
     if (ext && ext.end - ext.start > bw * 0.5) {
       return {
-        hCount: hPeaks.length,
-        vCount: vPeaks.length,
-        rect: { left: ext.start, right: ext.end, top: hPeaks[0].pos, bottom: hPeaks[hPeaks.length - 1].pos },
+        hCount: rowPeaks.length,
+        vCount: colPeaks.length,
+        rect: { left: ext.start, right: ext.end, top: rowPeaks[0].pos, bottom: rowPeaks[rowPeaks.length - 1].pos },
         toBox,
       };
     }
   }
   if (portrait) {
-    const ext = lineExtent(mv, vPeaks, false);
+    const ext = lineExtent(mv, colPeaks, false);
     if (ext && ext.end - ext.start > bh * 0.5) {
       return {
-        hCount: hPeaks.length,
-        vCount: vPeaks.length,
-        rect: { left: vPeaks[0].pos, right: vPeaks[vPeaks.length - 1].pos, top: ext.start, bottom: ext.end },
+        hCount: rowPeaks.length,
+        vCount: colPeaks.length,
+        rect: { left: colPeaks[0].pos, right: colPeaks[colPeaks.length - 1].pos, top: ext.start, bottom: ext.end },
         toBox,
       };
     }
@@ -628,53 +726,51 @@ function measureGrid(
   return { hCount: hPeaks.length, vCount: vPeaks.length, rect: null, toBox };
 }
 
-/** 写真全体を1枚の紙として扱う（紙の検出に失敗したときの代わり） */
-function wholeImageSlip(source: Rgba): DetectedSlip {
-  const quad: Quad = orientLandscape([
+/** 四角形（元の写真の座標）を、幅 SLIP_WIDTH にそろえた用紙の画像にする */
+export function slipFromQuad(source: Rgba, rawQuad: Quad): DetectedSlip {
+  const quad = orientLandscape(rawQuad);
+  const [a, b, d, e] = quad;
+  const total = source.width * source.height;
+  return {
+    quad,
+    image: quadToImage(source, quad),
+    areaRatio: (((dist(a, b) + dist(e, d)) / 2) * ((dist(a, e) + dist(b, d)) / 2)) / total,
+    center: {
+      x: (a.x + b.x + d.x + e.x) / 4 / source.width,
+      y: (a.y + b.y + d.y + e.y) / 4 / source.height,
+    },
+  };
+}
+
+/** 写真全体を1枚の紙として扱う候補（紙が写真いっぱいに写っているとき用） */
+export function wholeImageSlip(source: Rgba): DetectedSlip {
+  return slipFromQuad(source, [
     { x: 0, y: 0 },
     { x: source.width - 1, y: 0 },
     { x: source.width - 1, y: source.height - 1 },
     { x: 0, y: source.height - 1 },
   ]);
-  return {
-    quad,
-    image: quadToImage(source, quad),
-    areaRatio: 1,
-    center: { x: 0.5, y: 0.5 },
-  };
 }
 
-/**
- * 写真から紙を検出して並び順（上から下、同じ段は左から右）で返す。
- * 検出できなければ写真全体を1枚として返す（利用者が結果を確認・修正できる）。
- */
-export function detectSlips(
-  source: Rgba,
-  debug?: GridDebug
-): { slips: DetectedSlip[]; fallback: boolean; method: "grid" | "paper" | "whole" } {
-  const gridQuads = detectByGrid(source, debug);
-  if (gridQuads.length > 0) {
-    const total = source.width * source.height;
-    const slips = gridQuads.map((q) => {
-      const quad = orientLandscape(q);
-      const [a, b, d, e] = quad;
-      return {
-        quad,
-        image: quadToImage(source, quad),
-        areaRatio: ((dist(a, b) + dist(e, d)) / 2) * ((dist(a, e) + dist(b, d)) / 2) / total,
-        center: {
-          x: (a.x + b.x + d.x + e.x) / 4 / source.width,
-          y: (a.y + b.y + d.y + e.y) / 4 / source.height,
-        },
-      };
-    });
-    return { slips: sortSlips(slips), fallback: false, method: "grid" };
-  }
-  return detectByPaper(source);
+/** 利用者に最初に見せる範囲の初期値：写真の周囲を少し除いた四角形 */
+export function defaultQuad(source: Rgba): Quad {
+  const mx = source.width * 0.06;
+  const my = source.height * 0.06;
+  return [
+    { x: mx, y: my },
+    { x: source.width - 1 - mx, y: my },
+    { x: source.width - 1 - mx, y: source.height - 1 - my },
+    { x: mx, y: source.height - 1 - my },
+  ];
+}
+
+/** 罫線の格子で見つけた用紙の候補（並び順は上から下、同じ段は左から右）。検証は呼び出し側で行う */
+export function detectGridSlips(source: Rgba, debug?: GridDebug): DetectedSlip[] {
+  return sortSlips(detectByGrid(source, debug).map((q) => slipFromQuad(source, q)));
 }
 
 /** 上から下へ。ほぼ同じ高さなら左から右へ */
-function sortSlips(slips: DetectedSlip[]): DetectedSlip[] {
+export function sortSlips(slips: DetectedSlip[]): DetectedSlip[] {
   return [...slips].sort((p, q) => {
     if (Math.abs(p.center.y - q.center.y) > 0.08) {
       return p.center.y - q.center.y;
@@ -683,16 +779,12 @@ function sortSlips(slips: DetectedSlip[]): DetectedSlip[] {
   });
 }
 
-/** 紙の色（彩度が低い）で探す。罫線の格子が見つからないときの代わり */
-function detectByPaper(source: Rgba): {
-  slips: DetectedSlip[];
-  fallback: boolean;
-  method: "paper" | "whole";
-} {
+/** 紙の色（彩度が低い）で探した用紙の候補。罫線の格子から見つからないときの代わり（検証は呼び出し側で行う） */
+export function detectPaperSlips(source: Rgba): DetectedSlip[] {
   const { img: small, scale } = downscaleRgba(source, DETECT_MAX_SIDE);
   const mask = buildPaperMask(small);
   if (!mask) {
-    return { slips: [wholeImageSlip(source)], fallback: true, method: "whole" };
+    return [];
   }
   const solid = solidifyPaper(mask, small.width, small.height);
   const total = small.width * small.height;
@@ -738,8 +830,5 @@ function detectByPaper(source: Rgba): {
     });
   }
 
-  if (slips.length === 0) {
-    return { slips: [wholeImageSlip(source)], fallback: true, method: "whole" };
-  }
-  return { slips: sortSlips(slips), fallback: false, method: "paper" };
+  return sortSlips(slips);
 }
