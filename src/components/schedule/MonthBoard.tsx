@@ -1,19 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   ScheduleFormDialog,
   type ScheduleDialogTarget,
 } from "@/components/schedule/ScheduleFormDialog";
+import { DayNoteDialog } from "@/components/schedule/DayNoteDialog";
+import { DayOffDialog } from "@/components/schedule/DayOffDialog";
 import { PaperScanDialog } from "@/components/schedule/PaperScanDialog";
 import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
 import { ScheduleTicket } from "@/components/schedule/ScheduleTicket";
 import { useScheduleData } from "@/components/schedule/useScheduleData";
+import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
+import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
-import { groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
+import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
 import {
   addMonths,
   datesOfMonth,
@@ -28,6 +32,52 @@ import {
 
 const NAV_BUTTON_CLASS =
   "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-4 text-xl font-bold text-slate-800 hover:bg-slate-50 active:bg-slate-100";
+
+/** 日付欄の幅（px）。横スクロールしても左に固定する */
+const DATE_COL_WIDTH = 80;
+/** 予定カードの幅の上限（px）。予定が少ない日でも、これより大きくはしない */
+const CARD_MAX_WIDTH = 208;
+/** 予定カードの幅の下限（px）。ここまで縮めても収まらないときだけ、横にスクロールする */
+const CARD_MIN_WIDTH = 30;
+/** 日付ごとの備考欄の計算に使う左右の余白（px）。備考欄の位置・大きさは変えない */
+const ROW_PADDING = 12;
+/** 画面幅がまだ分からないとき（初回表示）のカード幅 */
+const CARD_DEFAULT_WIDTH = 176;
+/** この画面幅（px）より狭いときは、余白と追加ボタンも詰める（スマホ・iPad縦） */
+const COMPACT_BELOW_WIDTH = 900;
+/** 休み希望を日付欄に並べる人数（これを超えたら「ほか○名」） */
+const DAY_OFF_VISIBLE = 3;
+
+type DayLayout = {
+  /** カード1枚の幅（px） */
+  cardWidth: number;
+  /** カード同士のすき間（px） */
+  gap: number;
+  /** カード列の左右の余白（px） */
+  pad: number;
+  /** 追加ボタン列の幅（px） */
+  addWidth: number;
+  /** 追加ボタンを縦書きにして詰めるか */
+  compact: boolean;
+};
+
+/**
+ * その日のカード配置：画面の表示幅とその日の件数から、全件が横一列に収まるようにカード幅を決める。
+ * 件数が多いほど（画面が狭いほど）細くなる。少ない日は上限で止め、必要以上に広げない。
+ */
+export function dayLayoutFor(availableWidth: number | null, count: number): DayLayout {
+  const compact = availableWidth !== null && availableWidth < COMPACT_BELOW_WIDTH;
+  const gap = compact ? 2 : 6;
+  const pad = compact ? 2 : 6;
+  const addWidth = compact ? 26 : 36;
+  if (availableWidth === null) {
+    return { cardWidth: CARD_DEFAULT_WIDTH, gap, pad, addWidth, compact };
+  }
+  const n = Math.max(count, 1);
+  const room = availableWidth - DATE_COL_WIDTH - pad * 2 - addWidth - gap * n;
+  const cardWidth = Math.max(CARD_MIN_WIDTH, Math.min(CARD_MAX_WIDTH, Math.floor(room / n)));
+  return { cardWidth, gap, pad, addWidth, compact };
+}
 
 function dayRowColors(date: string): { row: string; dateCell: string } {
   const weekday = weekdayOf(date);
@@ -54,6 +104,37 @@ export function MonthBoard() {
     dates[dates.length - 1]
   );
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
+  const {
+    dayOffByDate,
+    noteByDate,
+    supported: dayInfoSupported,
+    error: dayInfoError,
+    reload: reloadDayInfo,
+  } = useScheduleDayInfo(dates[0], dates[dates.length - 1]);
+  /** 休み希望・日付ごとの備考を編集中の日付 */
+  const [dayOffDate, setDayOffDate] = useState<string | null>(null);
+  const [noteDate, setNoteDate] = useState<string | null>(null);
+  const closeDayOff = useCallback(() => setDayOffDate(null), []);
+  const closeNote = useCallback(() => setNoteDate(null), []);
+  const handleDayInfoChanged = useCallback(() => {
+    setDayOffDate(null);
+    setNoteDate(null);
+    void reloadDayInfo();
+  }, [reloadDayInfo]);
+  /** 横スクロール枠の幅（カード幅の計算用） */
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [availableWidth, setAvailableWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const element = scrollerRef.current;
+    if (!element) {
+      return;
+    }
+    const measure = () => setAvailableWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const [dialog, setDialog] = useState<ScheduleDialogTarget | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
 
@@ -119,18 +200,26 @@ export function MonthBoard() {
         </div>
       </div>
 
-      {error && (
+      {(error || dayInfoError) && (
         <p className="mb-4 rounded-xl bg-red-100 px-4 py-3 text-xl font-bold text-red-800" role="alert">
-          {error}
+          {error ?? dayInfoError}
+        </p>
+      )}
+      {!dayInfoSupported && (
+        <p className="mb-3 rounded-xl bg-amber-100 px-4 py-2 text-base font-bold text-amber-900" role="status">
+          {DAY_INFO_MISSING_MESSAGE}
         </p>
       )}
 
-      <p className="mb-2 text-base text-slate-500">予定が多い日は、左右にスクロールして見られます（日付は左に固定）。</p>
+      <p className="mb-1 text-sm text-slate-500">収まりきらない日は、左右にスクロールして見られます（日付と休み希望は左に固定）。</p>
       {/*
         1日分の予定は、件数にかかわらず横一列（縦には折り返さない）。
         画面幅を超えるときは、この枠の中で横にスクロールする（日付は左に固定）。
       */}
-      <div className="overflow-x-auto overscroll-x-contain rounded-2xl border-2 border-slate-300 bg-white">
+      <div
+        ref={scrollerRef}
+        className="overflow-x-auto overscroll-x-contain rounded-2xl border-2 border-slate-300 bg-white"
+      >
         <div className="w-max min-w-full">
           {dates.map((date) => (
             <DayRow
@@ -139,8 +228,13 @@ export function MonthBoard() {
               isToday={date === today}
               schedules={schedulesByDate.get(date) ?? []}
               memberById={memberById}
+              dayOffIds={dayOffByDate.get(date) ?? []}
+              note={noteByDate.get(date) ?? ""}
+              availableWidth={availableWidth}
               onOpen={(schedule) => setDialog({ schedule, date })}
               onAdd={() => setDialog({ date, entryType: "visit" })}
+              onEditDayOff={() => setDayOffDate(date)}
+              onEditNote={() => setNoteDate(date)}
             />
           ))}
         </div>
@@ -153,6 +247,26 @@ export function MonthBoard() {
           loadedSchedules={schedules}
           onClose={closeDialog}
           onSaved={handleSaved}
+        />
+      )}
+
+      {dayOffDate && (
+        <DayOffDialog
+          key={dayOffDate}
+          date={dayOffDate}
+          memberIds={dayOffByDate.get(dayOffDate) ?? []}
+          members={members}
+          onClose={closeDayOff}
+          onChanged={handleDayInfoChanged}
+        />
+      )}
+      {noteDate && (
+        <DayNoteDialog
+          key={noteDate}
+          date={noteDate}
+          note={noteByDate.get(noteDate) ?? ""}
+          onClose={closeNote}
+          onChanged={handleDayInfoChanged}
         />
       )}
 
@@ -176,12 +290,39 @@ type DayRowProps = {
   isToday: boolean;
   schedules: Schedule[];
   memberById: Map<string, ScheduleMember>;
+  /** この日の休み希望者の社員ID */
+  dayOffIds: string[];
+  /** この日の共通備考（無ければ空文字） */
+  note: string;
+  availableWidth: number | null;
   onOpen: (schedule: Schedule) => void;
   onAdd: () => void;
+  onEditDayOff: () => void;
+  onEditNote: () => void;
 };
 
-function DayRow({ date, isToday, schedules, memberById, onOpen, onAdd }: DayRowProps) {
+function DayRow({
+  date,
+  isToday,
+  schedules,
+  memberById,
+  dayOffIds,
+  note,
+  availableWidth,
+  onOpen,
+  onAdd,
+  onEditDayOff,
+  onEditNote,
+}: DayRowProps) {
   const colors = dayRowColors(date);
+  const layout = dayLayoutFor(availableWidth, schedules.length);
+  const dayOffMembers = dayOffIds
+    .map((id) => memberById.get(id))
+    .filter((member): member is ScheduleMember => Boolean(member))
+    .sort(compareMembers);
+  const shownDayOff = dayOffMembers.slice(0, DAY_OFF_VISIBLE);
+  const hiddenDayOff = dayOffMembers.length - shownDayOff.length;
+  const redText = isToday ? "text-red-700" : "text-red-600";
 
   return (
     <div
@@ -189,37 +330,132 @@ function DayRow({ date, isToday, schedules, memberById, onOpen, onAdd }: DayRowP
         isToday ? "relative outline outline-4 -outline-offset-4 outline-amber-400" : ""
       }`}
     >
-      {/* 日付は左に固定（横スクロールしても見える）。背景は不透明にして、下の予定が透けないようにする */}
-      <Link
-        href={`/schedule?date=${date}`}
-        aria-label={`${dayOfMonth(date)}日の配置を見る`}
-        className={`sticky left-0 z-10 flex w-[4.75rem] shrink-0 flex-col items-center justify-center border-r border-slate-200 py-2.5 sm:w-20 ${
+      {/* 日付・曜日・休み希望は左に固定（横スクロールしても見える）。背景は不透明にして、下の予定が透けないようにする */}
+      <div
+        style={{ width: DATE_COL_WIDTH }}
+        className={`sticky left-0 z-10 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1.5 ${
           isToday ? "bg-amber-300 text-amber-950" : colors.dateCell
         }`}
       >
-        <span className="text-3xl font-bold leading-none">{dayOfMonth(date)}</span>
-        <span className="mt-1 text-base font-bold sm:text-lg">（{weekdayLabel(date)}）</span>
-        {isToday && <span className="mt-1 rounded bg-amber-500 px-1.5 text-sm font-bold text-white">今日</span>}
-      </Link>
-
-      {/* 予定カード → 追加の＋ の順に、折り返さず横一列 */}
-      <div className="flex min-h-[5.5rem] flex-1 flex-nowrap items-start gap-2 p-2 sm:gap-2.5 sm:p-2.5">
-        {schedules.map((schedule) => (
-          <ScheduleTicket
-            key={schedule.id}
-            schedule={schedule}
-            members={membersOfSchedule(schedule, memberById)}
-            onOpen={() => onOpen(schedule)}
-          />
-        ))}
-        <button
-          type="button"
-          onClick={onAdd}
-          aria-label={`${dayOfMonth(date)}日に予定を追加`}
-          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border-2 border-dashed border-emerald-500 bg-white text-3xl font-bold text-emerald-700 hover:bg-emerald-50 active:bg-emerald-100"
+        <Link
+          href={`/schedule?date=${date}`}
+          aria-label={`${dayOfMonth(date)}日の配置を見る`}
+          className="flex w-full flex-col items-center"
         >
-          ＋
-        </button>
+          <span className="text-3xl font-bold leading-none">{dayOfMonth(date)}</span>
+          <span className="mt-0.5 text-base font-bold leading-tight">（{weekdayLabel(date)}）</span>
+          {isToday && <span className="mt-0.5 rounded bg-amber-500 px-1.5 text-xs font-bold text-white">今日</span>}
+        </Link>
+
+        {/* 休み希望：見出し＋名前を小さな赤文字で縦に並べる。見出しの＋／✎ または名前を押すと編集 */}
+        <div className={`mt-1 w-full ${redText}`}>
+          <button
+            type="button"
+            onClick={onEditDayOff}
+            aria-label={`${dayOfMonth(date)}日の休み希望を${dayOffMembers.length > 0 ? "編集" : "登録"}`}
+            className={`flex min-h-6 w-full items-center justify-center gap-0.5 rounded text-[11px] font-bold leading-none hover:bg-white/60 active:bg-white/80 ${
+              dayOffMembers.length > 0 ? "" : "opacity-60"
+            }`}
+          >
+            <span>休み希望</span>
+            <span aria-hidden="true" className="text-xs">
+              {dayOffMembers.length > 0 ? "✎" : "＋"}
+            </span>
+          </button>
+          {dayOffMembers.length > 0 && (
+            <button
+              type="button"
+              onClick={onEditDayOff}
+              aria-label={`休み希望：${dayOffMembers.map((m) => m.name).join("、")}`}
+              className="block w-full rounded px-0.5 text-center hover:bg-white/60 active:bg-white/80"
+            >
+              {shownDayOff.map((member) => (
+                <span key={member.id} className="block break-words text-[11px] font-bold leading-tight">
+                  {member.name}
+                </span>
+              ))}
+              {hiddenDayOff > 0 && (
+                <span className="block text-[11px] font-bold leading-tight">ほか{hiddenDayOff}名</span>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* 予定カード → 追加ボタン の順に、折り返さず横一列。同じ日のカードは高さをそろえる */}
+        <div
+          className={`flex flex-nowrap ${layout.compact ? "items-start" : "min-h-[4.75rem] items-stretch"}`}
+          style={{ gap: layout.gap, padding: layout.pad }}
+        >
+          {/* 同じ日のカードは、いちばん高いカードに高さをそろえる（追加ボタンの高さには合わせない） */}
+          <div className="flex flex-nowrap items-stretch" style={{ gap: layout.gap }}>
+            {schedules.map((schedule) => (
+              <ScheduleTicket
+                key={schedule.id}
+                schedule={schedule}
+                members={membersOfSchedule(schedule, memberById)}
+                onOpen={() => onOpen(schedule)}
+                width={layout.cardWidth}
+              />
+            ))}
+          </div>
+          <div className={`flex shrink-0 flex-col ${layout.compact ? "gap-0.5" : "gap-1"}`} style={{ width: layout.addWidth }}>
+            <button
+              type="button"
+              onClick={onAdd}
+              aria-label={`${dayOfMonth(date)}日に予定を追加`}
+              className={`flex w-full shrink-0 items-center justify-center rounded-md border-2 border-dashed border-emerald-500 bg-white font-bold leading-none text-emerald-700 hover:bg-emerald-50 active:bg-emerald-100 ${
+                layout.compact ? "h-6 text-base" : "h-9 text-2xl"
+              }`}
+            >
+              ＋
+            </button>
+            {/* 備考がない日は、追加ボタンの下の小さなボタンだけ（行の高さを増やさない） */}
+            {!note && (
+              <button
+                type="button"
+                onClick={onEditNote}
+                aria-label={`${dayOfMonth(date)}日の備考を追加`}
+                className={`flex w-full items-center justify-center rounded-md border border-dashed border-slate-400 bg-white font-bold leading-none text-slate-500 hover:bg-slate-50 active:bg-slate-100 ${
+                  layout.compact
+                    ? "h-7 whitespace-nowrap text-[8px] [writing-mode:vertical-rl]"
+                    : "h-6 text-[10px]"
+                }`}
+              >
+                ＋備考
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 日付ごとの共通備考：予定カードの下の独立した横長の欄（薄いグレー）。横スクロールしても枠内に固定 */}
+        {note && (
+          <button
+            type="button"
+            onClick={onEditNote}
+            aria-label={`${dayOfMonth(date)}日の備考を編集`}
+            // 横スクロールしても、日付欄のすぐ右（left）に固定して全文が読める幅にする
+            style={{
+              left: DATE_COL_WIDTH + 6,
+              width:
+                availableWidth === null
+                  ? undefined
+                  : Math.max(160, availableWidth - DATE_COL_WIDTH - ROW_PADDING),
+            }}
+            className="sticky mx-1.5 mb-1.5 flex items-start gap-1.5 rounded-md bg-slate-200/80 px-1.5 py-1 text-left hover:bg-slate-300/70 active:bg-slate-300"
+          >
+            <span className="mt-px shrink-0 rounded bg-slate-500 px-1 text-[11px] font-bold leading-snug text-white">
+              備考
+            </span>
+            <span className="line-clamp-3 min-w-0 flex-1 whitespace-pre-line break-words text-sm leading-snug text-slate-900">
+              {note}
+            </span>
+            <span aria-hidden="true" className="shrink-0 px-0.5 text-sm text-slate-500">
+              ✎
+            </span>
+          </button>
+        )}
       </div>
     </div>
   );
