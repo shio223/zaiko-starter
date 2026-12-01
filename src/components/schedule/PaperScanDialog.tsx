@@ -941,8 +941,8 @@ export function PaperScanDialog({
               <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                 <ShootingGuideIllustration />
                 <p className="min-w-56 flex-1 text-lg text-slate-700">
-                  <span className="font-bold">近づきすぎず、少し離れて撮影してください。</span>
-                  用紙が写真の横幅の半分弱（約45％）になる距離が目安です。用紙全体と四隅が写るようにしてください。
+                  <span className="font-bold">用紙全体と外枠の罫線が写るように撮影してください。</span>
+                  カメラ画面の赤い四隅（横幅の約9割）に用紙を合わせるのが目安です。多少はみ出しても、写っていれば読み取れます。
                 </p>
               </div>
               <button
@@ -1537,14 +1537,19 @@ export function PaperScanDialog({
   );
 }
 
-/** 撮影の距離の目安（写真の枠に対して用紙が横幅の約45％） */
+/** 撮影の目安（写真の枠に対して、用紙が横幅の約9割で、四隅を合わせる） */
 function ShootingGuideIllustration() {
   return (
-    <svg viewBox="0 0 160 120" className="h-24 w-32 shrink-0" role="img" aria-label="撮影の目安：用紙が写真の横幅の約45％">
+    <svg viewBox="0 0 160 120" className="h-24 w-32 shrink-0" role="img" aria-label="撮影の目安：用紙が写真の横幅の約9割">
       <rect x="2" y="2" width="156" height="116" rx="6" fill="#1e293b" />
-      <rect x="44" y="42" width="72" height="36" fill="#f8fafc" />
-      <path d="M50 52h60M50 60h60M50 68h60" stroke="#94a3b8" strokeWidth="2" />
-      <rect x="44" y="42" width="72" height="36" fill="none" stroke="#ef4444" strokeWidth="3" />
+      <rect x="9" y="38" width="142" height="64" fill="#f8fafc" />
+      <path d="M16 54h128M16 70h128M16 86h128" stroke="#94a3b8" strokeWidth="2" />
+      <path
+        d="M9 52V38h14M137 38h14v14M151 88v14h-14M23 102H9V88"
+        fill="none"
+        stroke="#ef4444"
+        strokeWidth="4"
+      />
     </svg>
   );
 }
