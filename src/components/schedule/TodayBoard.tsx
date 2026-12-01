@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { DayNoteDialog } from "@/components/schedule/DayNoteDialog";
+import { DayOffDialog } from "@/components/schedule/DayOffDialog";
 import { EmergencyDialog } from "@/components/schedule/EmergencyDialog";
 import { MemberAssignDialog } from "@/components/schedule/MemberAssignDialog";
 import { NameMagnet } from "@/components/schedule/NameMagnet";
@@ -12,12 +14,14 @@ import {
   type ScheduleDialogTarget,
 } from "@/components/schedule/ScheduleFormDialog";
 import { useScheduleData } from "@/components/schedule/useScheduleData";
+import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
 import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergencies";
 import {
   EMERGENCY_MISSING_MESSAGE,
   setScheduleEmergencyReturned,
   startScheduleEmergency,
 } from "@/lib/supabase/schedule-emergencies";
+import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import { setScheduleReturned } from "@/lib/supabase/schedules";
 import {
   SCHEDULE_ENTRY_TYPE_LABELS,
@@ -69,7 +73,41 @@ const LABEL_CELL_COLORS: Record<ScheduleEntryType, string> = {
   visit: "bg-blue-50",
   office: "bg-emerald-50",
   off: "bg-slate-100",
+  exam: "bg-violet-100",
+  training: "bg-sky-100",
 };
+
+/** 事務所・休み・検定・研修の見出しチップの色 */
+const PLACE_CHIP_COLORS: Record<ScheduleEntryType, string> = {
+  visit: "bg-blue-700",
+  office: "bg-emerald-700",
+  off: "bg-slate-500",
+  exam: "bg-violet-600",
+  training: "bg-sky-600",
+};
+
+/** 日付をまたぐ休み希望を、今日の配置の「休み」欄に重ねるための仮の札（DB には保存しない） */
+function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
+  return {
+    id: `virtual-off-${date}`,
+    schedule_date: date,
+    entry_type: "off",
+    customer_name: "",
+    site_name: "",
+    equipment_name: "",
+    inspection_type: "",
+    start_time: null,
+    end_time: null,
+    notes: "",
+    red_note: "",
+    source_type: "manual",
+    source_id: null,
+    returned_at: null,
+    created_at: "",
+    updated_at: "",
+    member_ids: memberIds,
+  };
+}
 
 const NAV_BUTTON_CLASS =
   "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-4 text-xl font-bold text-slate-800 hover:bg-slate-50 active:bg-slate-100";
@@ -90,6 +128,24 @@ export function TodayBoard() {
   const isToday = date === today;
 
   const { members, memberById, schedules, loading, error, reload } = useScheduleData(date, date);
+  const {
+    dayOffByDate,
+    noteByDate,
+    supported: dayInfoSupported,
+    error: dayInfoError,
+    reload: reloadDayInfo,
+  } = useScheduleDayInfo(date, date);
+  const dayOffIds = useMemo(() => dayOffByDate.get(date) ?? [], [dayOffByDate, date]);
+  const dayNote = noteByDate.get(date) ?? "";
+  const [dayOffOpen, setDayOffOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const closeDayOff = useCallback(() => setDayOffOpen(false), []);
+  const closeNote = useCallback(() => setNoteOpen(false), []);
+  const handleDayInfoChanged = useCallback(() => {
+    setDayOffOpen(false);
+    setNoteOpen(false);
+    void reloadDayInfo();
+  }, [reloadDayInfo]);
   const [dialog, setDialog] = useState<ScheduleDialogTarget | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   /** 担当者の割り当てを開いている予定の id */
@@ -126,10 +182,43 @@ export function TodayBoard() {
     await Promise.all([reload(), reloadEmergencies()]);
   }, [reload, reloadEmergencies]);
 
+  // 休み・検定・研修・事務所・作業予定に配置されている人、休み希望の人は「予定が入っていない人」に出さない
   const unplacedMembers = useMemo(() => {
-    const placed = new Set(daySchedules.flatMap((s) => s.member_ids));
+    const placed = new Set([...daySchedules.flatMap((s) => s.member_ids), ...dayOffIds]);
     return members.filter((m) => m.is_active && !placed.has(m.id)).sort(compareMembers);
-  }, [daySchedules, members]);
+  }, [daySchedules, dayOffIds, members]);
+
+  /**
+   * 表示する行。休み希望者は「休み」欄に重ねて表示する（予定には書き込まない）。
+   * 手動で登録した「休み」の札があればその行に、無ければ休み希望だけの行を作る。
+   */
+  const hasManualOff = daySchedules.some((s) => s.entry_type === "off");
+  const displaySchedules = useMemo(() => {
+    if (dayOffIds.length === 0 || hasManualOff) {
+      return daySchedules;
+    }
+    return [...daySchedules, virtualOffSchedule(date, dayOffIds)].sort(compareSchedulesForDisplay);
+  }, [daySchedules, dayOffIds, hasManualOff, date]);
+  const dayOffSet = useMemo(() => new Set(dayOffIds), [dayOffIds]);
+
+  /** 休み希望の人が、休み以外の予定にも割り当てられている（割り当ては変更しない。警告するだけ） */
+  const dayOffConflicts = useMemo(() => {
+    const result: { member: ScheduleMember; places: string[] }[] = [];
+    for (const id of dayOffIds) {
+      const member = memberById.get(id);
+      if (!member) {
+        continue;
+      }
+      const places = daySchedules
+        .filter((s) => s.entry_type !== "off" && s.member_ids.includes(id))
+        .map((s) => (s.entry_type === "visit" ? scheduleTitle(s) : SCHEDULE_ENTRY_TYPE_LABELS[s.entry_type]));
+      if (places.length > 0) {
+        result.push({ member, places });
+      }
+    }
+    return result.sort((a, b) => compareMembers(a.member, b.member));
+  }, [dayOffIds, daySchedules, memberById]);
+  const conflictIds = useMemo(() => new Set(dayOffConflicts.map((c) => c.member.id)), [dayOffConflicts]);
 
   const goToDate = (nextDate: string) => {
     const url = nextDate === today ? "/schedule" : `/schedule?date=${nextDate}`;
@@ -294,35 +383,106 @@ export function TodayBoard() {
           >
             ＋ 休み
           </button>
+          <button
+            type="button"
+            onClick={() => openPlace("exam")}
+            className="min-h-16 rounded-xl border-2 border-violet-500 bg-violet-50 px-4 text-xl font-bold text-violet-800 hover:bg-violet-100"
+          >
+            ＋ 検定
+          </button>
+          <button
+            type="button"
+            onClick={() => openPlace("training")}
+            className="min-h-16 rounded-xl border-2 border-sky-500 bg-sky-50 px-4 text-xl font-bold text-sky-800 hover:bg-sky-100"
+          >
+            ＋ 研修
+          </button>
         </div>
       </div>
 
-      {(error || returnError || emergencyError) && (
-        <p className="mb-4 rounded-xl bg-red-100 px-4 py-3 text-xl font-bold text-red-800" role="alert">
-          {error ?? returnError ?? emergencyError}
+      {/* この日の共通備考（月間予定で登録。ここからも編集できる） */}
+      {dayNote ? (
+        <button
+          type="button"
+          onClick={() => setNoteOpen(true)}
+          className="mb-3 flex w-full items-start gap-2 rounded-xl bg-slate-200/80 px-3 py-2 text-left hover:bg-slate-300/70 active:bg-slate-300"
+          aria-label="この日の備考を編集"
+        >
+          <span className="mt-0.5 shrink-0 rounded bg-slate-500 px-1.5 py-0.5 text-sm font-bold text-white">備考</span>
+          <span className="min-w-0 flex-1 whitespace-pre-line break-words text-lg leading-snug text-slate-900">
+            {dayNote}
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-lg text-slate-500">
+            ✎
+          </span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setNoteOpen(true)}
+          className="mb-3 min-h-9 rounded-lg border border-dashed border-slate-400 bg-white px-3 text-sm font-bold text-slate-500 hover:bg-slate-50 active:bg-slate-100"
+        >
+          ＋ この日の備考
+        </button>
+      )}
+
+      {!dayInfoSupported && (
+        <p className="mb-3 rounded-xl bg-amber-100 px-4 py-2 text-base font-bold text-amber-900" role="status">
+          {DAY_INFO_MISSING_MESSAGE}
         </p>
       )}
 
-      {loading && daySchedules.length === 0 ? (
+      {dayOffConflicts.length > 0 && (
+        <div className="mb-3 rounded-xl border-2 border-amber-400 bg-amber-50 px-4 py-2 text-lg text-amber-950" role="alert">
+          <p className="font-bold">⚠ 休み希望の人が、ほかの予定にも割り当てられています</p>
+          <ul className="mt-1 list-disc pl-6">
+            {dayOffConflicts.map(({ member, places }) => (
+              <li key={member.id}>
+                <span className="font-bold">{member.name}</span>さん：{places.join("、")}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-base text-amber-900">割り当ては変更していません。必要に応じて担当者を直してください。</p>
+        </div>
+      )}
+
+      {(error || returnError || emergencyError || dayInfoError) && (
+        <p className="mb-4 rounded-xl bg-red-100 px-4 py-3 text-xl font-bold text-red-800" role="alert">
+          {error ?? returnError ?? emergencyError ?? dayInfoError}
+        </p>
+      )}
+
+      {loading && displaySchedules.length === 0 ? (
         <p className="py-10 text-center text-2xl text-slate-500">読み込み中…</p>
       ) : (
         <>
-          {daySchedules.length === 0 && !error && (
+          {displaySchedules.length === 0 && !error && (
             <div className="mb-4 rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-10 text-center">
               <p className="text-2xl font-bold text-slate-600">この日の予定はまだありません</p>
               <p className="mt-2 text-xl text-slate-500">「＋ 予定を追加」から登録できます</p>
             </div>
           )}
 
-          {daySchedules.length > 0 && (
+          {displaySchedules.length > 0 && (
             <div className="overflow-hidden rounded-2xl border-2 border-slate-500 bg-white shadow-sm">
-              {daySchedules.map((schedule) => (
+              {displaySchedules.map((schedule) => {
+                const isOff = schedule.entry_type === "off";
+                const isVirtual = schedule.id.startsWith("virtual-off-");
+                // 「休み」欄には、手動で登録した人に休み希望の人を重ねて表示する
+                const rowMembers = membersOfSchedule(
+                  isOff ? { member_ids: [...new Set([...schedule.member_ids, ...dayOffIds])] } : schedule,
+                  memberById
+                );
+                return (
                 <PlaceRow
                   key={schedule.id}
                   schedule={schedule}
-                  members={membersOfSchedule(schedule, memberById)}
-                  onOpen={() => setDialog({ schedule, date })}
-                  onAssign={() => setAssigningId(schedule.id)}
+                  members={rowMembers}
+                  requestedIds={isOff ? dayOffSet : EMPTY_ID_SET}
+                  warnIds={isOff ? EMPTY_ID_SET : conflictIds}
+                  onOpen={() => (isVirtual ? openPlace("off") : setDialog({ schedule, date }))}
+                  onAssign={() => (isVirtual ? setDayOffOpen(true) : setAssigningId(schedule.id))}
+                  onEditDayOff={isOff ? () => setDayOffOpen(true) : undefined}
                   returning={returningId === schedule.id}
                   returnDisabled={returningId !== null}
                   onToggleReturned={() => void toggleReturned(schedule)}
@@ -334,7 +494,8 @@ export function TodayBoard() {
                   onOpenEmergency={(emergency) => setEmergencyEditId(emergency.id)}
                   onToggleEmergencyReturned={(emergency) => void toggleEmergencyReturned(emergency)}
                 />
-              ))}
+                );
+              })}
 
               {unplacedMembers.length > 0 && (
                 <div className={`${ROW_CLASS} bg-slate-50`}>
@@ -379,6 +540,19 @@ export function TodayBoard() {
         />
       )}
 
+      {dayOffOpen && (
+        <DayOffDialog
+          date={date}
+          memberIds={dayOffIds}
+          members={members}
+          onClose={closeDayOff}
+          onChanged={handleDayInfoChanged}
+        />
+      )}
+      {noteOpen && (
+        <DayNoteDialog date={date} note={dayNote} onClose={closeNote} onChanged={handleDayInfoChanged} />
+      )}
+
       {assigning && (
         <MemberAssignDialog
           schedule={assigning}
@@ -404,9 +578,17 @@ export function TodayBoard() {
   );
 }
 
+const EMPTY_ID_SET: ReadonlySet<string> = new Set();
+
 type PlaceRowProps = {
   schedule: Schedule;
   members: ScheduleMember[];
+  /** 休み希望の人（名前に「希望」の印を付ける） */
+  requestedIds: ReadonlySet<string>;
+  /** 休み希望なのにこの行にも割り当てられている人（警告の印を付ける） */
+  warnIds: ReadonlySet<string>;
+  /** 「休み」の行から、休み希望の編集を開く */
+  onEditDayOff?: () => void;
   onOpen: () => void;
   /** 担当者の割り当て・変更・解除を開く */
   onAssign: () => void;
@@ -431,6 +613,9 @@ type PlaceRowProps = {
 function PlaceRow({
   schedule,
   members,
+  requestedIds,
+  warnIds,
+  onEditDayOff,
   onOpen,
   onAssign,
   returning,
@@ -484,7 +669,7 @@ function PlaceRow({
             ) : (
               <span
                 className={`self-start rounded-lg px-3 py-1.5 text-xl font-bold text-white sm:text-2xl md:text-3xl ${
-                  schedule.entry_type === "office" ? "bg-emerald-700" : "bg-slate-500"
+                  PLACE_CHIP_COLORS[schedule.entry_type]
                 }`}
               >
                 {SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}
@@ -502,7 +687,19 @@ function PlaceRow({
             className={`${MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
           >
             {members.length > 0 ? (
-              members.map((member) => <NameMagnet key={member.id} member={member} />)
+              members.map((member) => (
+                <NameMagnet
+                  key={member.id}
+                  member={member}
+                  badge={
+                    requestedIds.has(member.id)
+                      ? { label: "希望", tone: "request" }
+                      : warnIds.has(member.id)
+                        ? { label: "⚠休み希望", tone: "warn" }
+                        : undefined
+                  }
+                />
+              ))
             ) : (
               <span className="text-xl text-slate-500">担当者が決まっていません</span>
             )}
@@ -580,6 +777,16 @@ function PlaceRow({
                 )}
               </>
             )
+          )}
+          {!isVisit && onEditDayOff && (
+            <button
+              type="button"
+              onClick={onEditDayOff}
+              className="flex min-h-12 w-full flex-col items-center justify-center rounded-xl border-2 border-red-300 bg-white px-1 text-sm font-bold leading-tight text-red-700 hover:bg-red-50 active:bg-red-100"
+            >
+              <span>休み希望</span>
+              <span>✎ 編集</span>
+            </button>
           )}
         </div>
       </div>

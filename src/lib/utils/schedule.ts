@@ -7,9 +7,11 @@ const ENTRY_TYPE_ORDER: Record<ScheduleEntryType, number> = {
   visit: 0,
   office: 1,
   off: 2,
+  exam: 3,
+  training: 4,
 };
 
-/** 同じ日の中では「お客様先 → 事務所 → 休み」、その中は開始時刻 → 登録順 */
+/** 同じ日の中では「お客様先 → 事務所 → 休み → 検定 → 研修」、その中は開始時刻 → 登録順 */
 export function compareSchedulesForDisplay(a: Schedule, b: Schedule): number {
   if (a.schedule_date !== b.schedule_date) {
     return a.schedule_date < b.schedule_date ? -1 : 1;

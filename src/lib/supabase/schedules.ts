@@ -32,7 +32,14 @@ function getSupabaseClient() {
   return createBrowserSupabaseClient();
 }
 
+export const ENTRY_TYPE_MISSING_MESSAGE =
+  "検定・研修を保存できませんでした。supabase/migrations/024_schedule_day_info.sql を Supabase に適用してください。";
+
 function toScheduleError(error: { message: string; code?: string }): Error {
+  // 024 の適用前は、検定・研修の種類が制約で拒否される
+  if (error.code === "23514" && error.message.includes("schedules_entry_type_check")) {
+    return new Error(ENTRY_TYPE_MISSING_MESSAGE);
+  }
   const missing =
     error.code === "42P01" ||
     error.code === "42883" ||

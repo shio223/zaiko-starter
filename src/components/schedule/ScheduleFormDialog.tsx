@@ -66,6 +66,14 @@ const ENTRY_TYPE_BUTTON_CLASSES: Record<ScheduleEntryType, { on: string; off: st
     on: "border-slate-600 bg-slate-600 text-white",
     off: "border-slate-300 bg-white text-slate-700",
   },
+  exam: {
+    on: "border-violet-700 bg-violet-600 text-white",
+    off: "border-violet-300 bg-white text-violet-800",
+  },
+  training: {
+    on: "border-sky-700 bg-sky-600 text-white",
+    off: "border-sky-300 bg-white text-sky-800",
+  },
 };
 
 const INPUT_CLASS =
@@ -294,7 +302,7 @@ export function ScheduleFormDialog({
           <div className={SECTION_CLASS}>
             <section>
               <span className={LABEL_CLASS}>予定区分</span>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
                 {(Object.keys(SCHEDULE_ENTRY_TYPE_LABELS) as ScheduleEntryType[]).map((type) => {
                   const selected = entryType === type;
                   const colors = ENTRY_TYPE_BUTTON_CLASSES[type];
@@ -304,7 +312,7 @@ export function ScheduleFormDialog({
                       type="button"
                       onClick={() => setEntryType(type)}
                       aria-pressed={selected}
-                      className={`min-h-14 rounded-xl border-2 text-xl font-bold sm:min-h-16 sm:text-2xl ${selected ? colors.on : colors.off}`}
+                      className={`min-h-14 rounded-xl border-2 text-xl font-bold sm:min-h-16 sm:text-xl ${selected ? colors.on : colors.off}`}
                     >
                       {SCHEDULE_ENTRY_TYPE_LABELS[type]}
                     </button>

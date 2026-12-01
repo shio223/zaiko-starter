@@ -3,8 +3,8 @@
  * DB: supabase/migrations/016_create_schedules.sql
  */
 
-/** visit=お客様先 / office=事務所 / off=休み */
-export type ScheduleEntryType = "visit" | "office" | "off";
+/** visit=お客様先 / office=事務所 / off=休み / exam=検定 / training=研修（検定・研修は 024 適用後） */
+export type ScheduleEntryType = "visit" | "office" | "off" | "exam" | "training";
 
 /** manual=手動登録 / maintenance=保守管理システム由来（将来） */
 export type ScheduleSourceType = "manual" | "maintenance";
@@ -95,6 +95,33 @@ export const SCHEDULE_ENTRY_TYPE_LABELS: Record<ScheduleEntryType, string> = {
   visit: "お客様先",
   office: "事務所",
   off: "休み",
+  exam: "検定",
+  training: "研修",
+};
+
+/** 今日の配置で、事務所・休みのように「社員だけを割り当てる」札の種類 */
+export const PLACE_ONLY_ENTRY_TYPES: readonly ScheduleEntryType[] = ["office", "off", "exam", "training"];
+
+/**
+ * 休み希望（日付 × 社員）。予定（schedules）とは独立。
+ * DB: supabase/migrations/024_schedule_day_info.sql
+ */
+export type DayOffRequest = {
+  id: string;
+  /** YYYY-MM-DD */
+  request_date: string;
+  member_id: string;
+  created_at: string;
+  /** 登録した利用者（将来の権限・履歴用） */
+  created_by: string | null;
+};
+
+/** 日付ごとの共通備考（車検・使用不可のトラック・社内行事など）。個別の予定の備考とは別 */
+export type ScheduleDayNote = {
+  /** YYYY-MM-DD */
+  note_date: string;
+  note: string;
+  updated_at: string;
 };
 
 /** 点検区分のよく使う候補（自由入力も可） */
