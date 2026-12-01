@@ -15,16 +15,21 @@ import { fetchSchedulesInRange } from "@/lib/supabase/schedules";
 const LOOKBACK_DAYS = 730;
 const LOOKAHEAD_DAYS = 400;
 
-function countBy(values: string[]): string[] {
-  const counts = new Map<string, number>();
+/** 値ごとの登録回数 */
+function countValues(values: string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
   for (const raw of values) {
     const v = raw.trim();
     if (v) {
-      counts.set(v, (counts.get(v) ?? 0) + 1);
+      counts[v] = (counts[v] ?? 0) + 1;
     }
   }
-  // 登録回数の多い順
-  return Array.from(counts.entries())
+  return counts;
+}
+
+/** 登録回数の多い順の値の一覧 */
+function byFrequency(counts: Record<string, number>): string[] {
+  return Object.entries(counts)
     .sort((a, b) => b[1] - a[1])
     .map(([value]) => value);
 }
@@ -38,18 +43,25 @@ export const scheduleDictionarySource: DictionarySource = {
       addDays(today, LOOKAHEAD_DAYS)
     );
     const visits = schedules.filter((s) => s.entry_type === "visit");
+    const customers = countValues(visits.map((s) => s.customer_name));
+    const sites = countValues(visits.map((s) => s.site_name));
+    const models = countValues(visits.map((s) => s.equipment_name));
+    const inspections = countValues(visits.map((s) => s.inspection_type));
+    // 赤文字メモの列（022 適用後）と、022 適用前に備考の先頭へ入れていたもの
+    const redNotes = countValues(
+      visits.flatMap((s) => [
+        ...(s.red_note ? [normalizeRedText(s.red_note)] : []),
+        ...extractRedNotes(s.notes),
+      ])
+    );
+    // 社員が確認・修正して登録した内容がそのまま次回以降の候補になる。登録回数の多い値ほど上に出す
     return {
-      customers: countBy(visits.map((s) => s.customer_name)),
-      sites: countBy(visits.map((s) => s.site_name)),
-      models: countBy(visits.map((s) => s.equipment_name)),
-      inspections: countBy(visits.map((s) => s.inspection_type)),
-      // 赤文字メモの列（022 適用後）と、022 適用前に備考の先頭へ入れていたもの
-      redNotes: countBy(
-        visits.flatMap((s) => [
-          ...(s.red_note ? [normalizeRedText(s.red_note)] : []),
-          ...extractRedNotes(s.notes),
-        ])
-      ),
+      customers: byFrequency(customers),
+      sites: byFrequency(sites),
+      models: byFrequency(models),
+      inspections: byFrequency(inspections),
+      redNotes: byFrequency(redNotes),
+      usage: { customers, sites, models, inspections, redNotes },
     };
   },
 };

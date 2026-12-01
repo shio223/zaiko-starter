@@ -6,6 +6,16 @@ import { normalizeKey, normalizeModelKey } from "./text-normalize";
 
 export type Candidate = { value: string; score: number };
 
+/** 候補を出す項目の種類 */
+export type DictionaryField = "customers" | "sites" | "models" | "inspections" | "redNotes";
+
+/** 項目ごとの「値 → 登録された回数」（よく使われる値を、似た候補の中で上に出す） */
+export type DictionaryUsage = Record<DictionaryField, Record<string, number>>;
+
+/** 過去に人が直した内容：読み取り結果（比較用キー）→ 直した後の値と回数 */
+export type CorrectionEntry = { value: string; count: number };
+export type DictionaryCorrections = Record<DictionaryField, Record<string, CorrectionEntry[]>>;
+
 /** 辞書の元データ。将来、社内の会社名・型番一覧などの別の元データを足せるようにしている */
 export type ScanDictionary = {
   customers: string[];
@@ -14,7 +24,21 @@ export type ScanDictionary = {
   inspections: string[];
   /** 赤文字のメモ（「3日目/3日」など） */
   redNotes: string[];
+  /** 登録回数（候補の並べ替えに使う。無くてもよい） */
+  usage: DictionaryUsage;
+  /** 過去の手動修正（同じ読み間違いが出たときの候補に使う。無くてもよい） */
+  corrections: DictionaryCorrections;
 };
+
+const DICTIONARY_FIELDS: DictionaryField[] = ["customers", "sites", "models", "inspections", "redNotes"];
+
+function emptyUsage(): DictionaryUsage {
+  return { customers: {}, sites: {}, models: {}, inspections: {}, redNotes: {} };
+}
+
+function emptyCorrections(): DictionaryCorrections {
+  return { customers: {}, sites: {}, models: {}, inspections: {}, redNotes: {} };
+}
 
 /** 辞書の取得元（既存のスケジュール、将来の会社名一覧など） */
 export type DictionarySource = {
@@ -28,6 +52,8 @@ export const EMPTY_DICTIONARY: ScanDictionary = {
   models: [],
   inspections: [],
   redNotes: [],
+  usage: emptyUsage(),
+  corrections: emptyCorrections(),
 };
 
 /** 点検区分・作業内容のよく使う語（辞書に無い初回でも候補に出す） */
@@ -69,12 +95,35 @@ export async function buildDictionary(sources: DictionarySource[]): Promise<Scan
       })
     )
   );
+  const usage = emptyUsage();
+  const corrections = emptyCorrections();
+  for (const part of parts) {
+    for (const field of DICTIONARY_FIELDS) {
+      for (const [value, count] of Object.entries(part.usage?.[field] ?? {})) {
+        usage[field][value] = (usage[field][value] ?? 0) + count;
+      }
+      for (const [key, entries] of Object.entries(part.corrections?.[field] ?? {})) {
+        const merged = corrections[field][key] ?? [];
+        for (const entry of entries) {
+          const same = merged.find((m) => m.value === entry.value);
+          if (same) {
+            same.count += entry.count;
+          } else {
+            merged.push({ ...entry });
+          }
+        }
+        corrections[field][key] = merged;
+      }
+    }
+  }
   return {
     customers: unique(parts.flatMap((p) => p.customers ?? [])),
     sites: unique(parts.flatMap((p) => p.sites ?? [])),
     models: unique(parts.flatMap((p) => p.models ?? [])),
     inspections: unique([...DEFAULT_INSPECTION_WORDS, ...parts.flatMap((p) => p.inspections ?? [])]),
     redNotes: unique(parts.flatMap((p) => p.redNotes ?? [])),
+    usage,
+    corrections,
   };
 }
 
@@ -155,7 +204,20 @@ export type RankOptions = {
   minScore?: number;
   /** 型番用（英数字・ローマ数字の比較） */
   model?: boolean;
+  /** 値 → 登録回数。似ている候補どうしの中で、よく使われる値を少しだけ上にする */
+  usage?: Record<string, number>;
 };
+
+/** 使用回数による加点の上限。文字の近さの差（例：別機種の型番）をひっくり返さない小ささにする */
+const USAGE_BONUS_MAX = 0.04;
+
+/** 登録回数 → 加点（1回で約0.01、10回で約0.035、上限0.04） */
+export function usageBonus(count: number | undefined): number {
+  if (!count || count <= 0) {
+    return 0;
+  }
+  return Math.min(USAGE_BONUS_MAX, 0.01 * Math.log2(1 + count) + 0.002 * Math.min(count, 5));
+}
 
 /** 読み取り結果 query に近い辞書の語を、近い順に返す */
 export function rankCandidates(
@@ -172,11 +234,64 @@ export function rankCandidates(
   }
   const scored: Candidate[] = [];
   for (const value of pool) {
-    const score = keySimilarity(qk, key(value));
-    if (score >= minScore) {
-      scored.push({ value, score });
+    const similarity = keySimilarity(qk, key(value));
+    if (similarity >= minScore) {
+      // 文字の近さが基準を超えたものだけに、よく使われる値の加点をする（完全一致は 1 のまま）
+      const bonus = similarity >= 1 ? 0 : usageBonus(options.usage?.[value]);
+      scored.push({ value, score: Math.min(0.99, similarity + bonus) });
     }
   }
-  scored.sort((a, b) => b.score - a.score || a.value.localeCompare(b.value));
+  scored.sort((a, b) => b.score - a.score || (options.usage?.[b.value] ?? 0) - (options.usage?.[a.value] ?? 0) || a.value.localeCompare(b.value));
   return scored.slice(0, limit);
+}
+
+/**
+ * 過去に人が直した内容：読み取り結果が、以前に直された読み取り結果と（比較用キーで）完全に同じときだけ、
+ * 直した後の値を候補にする。似ているだけでは同一視しない（別機種・別会社の可能性があるため）。
+ */
+export function correctionCandidates(
+  query: string,
+  field: DictionaryField,
+  dictionary: Pick<ScanDictionary, "corrections">,
+  options: { model?: boolean; limit?: number } = {}
+): Candidate[] {
+  const key = options.model ? normalizeModelKey : normalizeKey;
+  const qk = key(query);
+  if (!qk) {
+    return [];
+  }
+  const entries = dictionary.corrections?.[field]?.[qk] ?? [];
+  return [...entries]
+    .filter((e) => key(e.value) !== qk) // 読み取りと同じ値は候補にしない（入力欄に入っている）
+    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
+    .slice(0, options.limit ?? 2)
+    .map((e) => ({ value: e.value, score: Math.min(0.98, 0.9 + usageBonus(e.count)) }));
+}
+
+/** 比較用キー（過去の修正の記録に使う。項目ごとに型番だけ別のキーにする） */
+export function correctionKey(value: string, field: DictionaryField): string {
+  return field === "models" ? normalizeModelKey(value) : normalizeKey(value);
+}
+
+/**
+ * 項目の種類（依頼者・出頭先・機器型番・作業内容）ごとの候補：
+ * 過去に直された同じ読み間違い → 文字の近さ（＋よく使われる値の加点）の順。
+ */
+export function rankFieldCandidates(
+  query: string,
+  field: Exclude<DictionaryField, "redNotes">,
+  dictionary: Pick<ScanDictionary, "customers" | "sites" | "models" | "inspections" | "usage" | "corrections">,
+  options: Omit<RankOptions, "usage"> = {}
+): Candidate[] {
+  const limit = options.limit ?? 3;
+  const fixed = correctionCandidates(query, field, dictionary, { model: options.model });
+  const ranked = rankCandidates(query, dictionary[field], {
+    ...options,
+    limit: limit + fixed.length,
+    usage: dictionary.usage?.[field],
+  });
+  const seen = new Set<string>();
+  return [...fixed, ...ranked]
+    .filter((c) => (seen.has(c.value) ? false : (seen.add(c.value), true)))
+    .slice(0, limit);
 }

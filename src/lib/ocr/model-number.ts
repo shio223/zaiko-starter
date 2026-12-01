@@ -7,7 +7,7 @@
  * - 2つの読み取りが一致 → その読み取り
  * - どちらでもない → 値は空にして候補だけ出す（勝手に確定しない）
  */
-import { keySimilarity, type Candidate } from "./candidates";
+import { correctionCandidates, keySimilarity, usageBonus, type Candidate, type ScanDictionary } from "./candidates";
 import { toDisplayText } from "./text-normalize";
 
 /** 型番の読み取りで使う文字（英大文字・数字・ハイフン・ローマ数字・括弧など） */
@@ -96,19 +96,27 @@ export function romanLookalikeVariant(text: string): string | null {
 }
 
 /** 既存の型番のうち、紛らわしい字をそろえて比べて近いもの */
-export function rankModelCandidates(query: string, pool: string[], limit = 3, minScore = 0.6): Candidate[] {
+export function rankModelCandidates(
+  query: string,
+  pool: string[],
+  limit = 3,
+  minScore = 0.6,
+  usage?: Record<string, number>
+): Candidate[] {
   const qk = foldModelKey(query);
   if (!qk) {
     return [];
   }
   const scored: Candidate[] = [];
   for (const value of pool) {
-    const score = keySimilarity(qk, foldModelKey(value));
-    if (score >= minScore) {
-      scored.push({ value, score });
+    const similarity = keySimilarity(qk, foldModelKey(value));
+    if (similarity >= minScore) {
+      // 似た型番どうしの中で、よく使われるものを少しだけ上にする（別機種の型番を同一視しない小さな加点）
+      const bonus = similarity >= 1 ? 0 : usageBonus(usage?.[value]);
+      scored.push({ value, score: Math.min(0.99, similarity + bonus) });
     }
   }
-  scored.sort((a, b) => b.score - a.score || a.value.localeCompare(b.value));
+  scored.sort((a, b) => b.score - a.score || (usage?.[b.value] ?? 0) - (usage?.[a.value] ?? 0) || a.value.localeCompare(b.value));
   return scored.slice(0, limit);
 }
 
@@ -130,7 +138,12 @@ function uniqueCandidates(list: Candidate[], limit: number): Candidate[] {
  * primary は NDLOCR-Lite、alts は英数字に限定した PP-OCRv5（補正前・補正後）の読み取り。
  * 型番らしい読み取りが無ければ null（型番の無い用紙では作らない）。
  */
-export function resolveModel(primary: ModelReading, alts: ModelReading[], pool: string[]): ModelResult | null {
+export function resolveModel(
+  primary: ModelReading,
+  alts: ModelReading[],
+  pool: string[],
+  dictionary?: Pick<ScanDictionary, "usage" | "corrections">
+): ModelResult | null {
   const main = { text: cleanModelText(primary.text), confidence: primary.confidence };
   const others = alts
     .map((r) => ({ text: cleanModelText(r.text), confidence: r.confidence }))
@@ -141,8 +154,16 @@ export function resolveModel(primary: ModelReading, alts: ModelReading[], pool: 
     return null;
   }
   const rawText = all[0]?.text ?? rs[0].text;
+  // 候補：過去に人が直した同じ読み間違い（完全に同じ読み取りのときだけ）→ 既存の型番との近さ
+  const usage = dictionary?.usage?.models;
+  const fixes = dictionary
+    ? rs.flatMap((r) => correctionCandidates(r.text, "models", dictionary, { model: true }))
+    : [];
   const ranked = uniqueCandidates(
-    rs.flatMap((r) => rankModelCandidates(r.text, pool)).sort((a, b) => b.score - a.score),
+    [
+      ...fixes,
+      ...rs.flatMap((r) => rankModelCandidates(r.text, pool, 3, 0.6, usage)).sort((a, b) => b.score - a.score),
+    ],
     3
   );
 

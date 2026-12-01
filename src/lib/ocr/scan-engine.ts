@@ -531,6 +531,8 @@ async function readLayout(
     cycle: work.cycle,
     supplement: work.supplement,
     extra: bracketTexts,
+    // 他の欄に入っている値は、備考へ重ねて入れない
+    exclude: [requester.value, site.value, work.model.value, work.inspection.value],
   });
 
   return {

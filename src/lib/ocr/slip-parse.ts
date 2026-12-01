@@ -3,7 +3,7 @@
  * 画面（ブラウザ）にも Node の検証にも依存しない純粋な処理。
  */
 import {
-  rankCandidates,
+  rankFieldCandidates,
   type Candidate,
   type ScanDictionary,
 } from "./candidates";
@@ -176,7 +176,8 @@ function stripBrackets(text: string): string {
 
 function buildTextField(
   parts: ReadPart[],
-  pool: string[],
+  dictionary: ScanDictionary,
+  field: "customers" | "sites",
   blank: boolean
 ): { field: TextField; bracketTexts: string[] } {
   const bracketTexts: string[] = [];
@@ -199,7 +200,7 @@ function buildTextField(
       value,
       confidence,
       blank: blank || !value,
-      candidates: value ? rankCandidates(value, pool) : [],
+      candidates: value ? rankFieldCandidates(value, field, dictionary) : [],
       rawText: value,
     },
     bracketTexts,
@@ -212,7 +213,7 @@ export function parseRequester(
   dictionary: ScanDictionary,
   blank: boolean
 ): { field: TextField; bracketTexts: string[] } {
-  return buildTextField(parts, dictionary.customers, blank);
+  return buildTextField(parts, dictionary, "customers", blank);
 }
 
 /** 出頭先欄：括弧書き（(5号炉-No.1) など）も出頭先の一部としてそのまま残す */
@@ -234,7 +235,7 @@ export function parseSite(
     value,
     confidence,
     blank: blank || !value,
-    candidates: core ? rankCandidates(core, dictionary.sites) : [],
+    candidates: core ? rankFieldCandidates(core, "sites", dictionary) : [],
     rawText: value,
   };
 }
@@ -267,7 +268,10 @@ const INSPECTION_WORDS = [
   "試運転",
 ];
 
-const CYCLE_PATTERN = /^(\d{1,2})\s*(年|ヶ月|か月|カ月|ヵ月|ケ月|ヶ年)/;
+const CYCLE_UNITS = "年|ヶ月|か月|カ月|ヵ月|ケ月|ヶ年";
+const CYCLE_PATTERN = new RegExp(`^(\\d{1,2})\\s*(${CYCLE_UNITS})`);
+/** 「2年整備」「3年点検」「6ヶ月点検」のように、周期と作業内容の語が一続きで書かれたもの */
+const CYCLE_WITH_WORK_PATTERN = new RegExp(`^(\\d{1,2})\\s*(${CYCLE_UNITS})\\s*(${INSPECTION_WORDS.join("|")})`);
 
 /** 型番らしい文字列か（英字と数字を含む、ローマ数字・ハイフンつき） */
 export function looksLikeModel(text: string): boolean {
@@ -304,6 +308,20 @@ export function parseWork(
       model = { text, confidence: part.confidence, alts: part.alts };
       continue;
     }
+    // 「2年整備」のように周期と作業内容が一続きのものは、分けずに作業内容（点検区分）にする。
+    // 周期だけ（「3年」「3年(括弧書き)」）や、別々の行に書かれた周期と作業内容は、これまでどおり。
+    const combined: RegExpMatchArray | null = inspection
+      ? null
+      : text.normalize("NFKC").match(CYCLE_WITH_WORK_PATTERN);
+    if (combined) {
+      const unit: string = combined[2] === "ヶ年" ? "年" : combined[2];
+      inspection = { text: `${combined[1]}${unit}${combined[3]}`, confidence: part.confidence };
+      const after = text.normalize("NFKC").slice(combined[0].length).trim();
+      if (after) {
+        supplement.push(stripBrackets(toDisplayText(after)));
+      }
+      continue;
+    }
     // 点検周期（3年・6ヶ月）と、その後ろの括弧書き
     const cycleMatch = text.normalize("NFKC").match(CYCLE_PATTERN);
     if (cycleMatch) {
@@ -334,7 +352,7 @@ export function parseWork(
   }
 
   const resolved = model
-    ? resolveModel({ text: model.text, confidence: model.confidence }, model.alts ?? [], dictionary.models)
+    ? resolveModel({ text: model.text, confidence: model.confidence }, model.alts ?? [], dictionary.models, dictionary)
     : null;
   const modelField: TextField = resolved
     ? {
@@ -353,9 +371,9 @@ export function parseWork(
   if (!inspectionText && unmatched.length > 0) {
     // 読み取れた字が語に似ていれば候補にする。似ていない場合は値を空にして人が選ぶ
     const guess = unmatched.join("");
-    inspectionCandidates = rankCandidates(guess, dictionary.inspections, { limit: 4, minScore: 0.5 });
+    inspectionCandidates = rankFieldCandidates(guess, "inspections", dictionary, { limit: 4, minScore: 0.5 });
   } else if (inspectionText) {
-    inspectionCandidates = rankCandidates(inspectionText, dictionary.inspections, { limit: 4 });
+    inspectionCandidates = rankFieldCandidates(inspectionText, "inspections", dictionary, { limit: 4 });
   }
   if (inspectionText && inspectionConfidence <= 0) {
     inspectionConfidence = 0.5;
@@ -400,13 +418,24 @@ export function composeRedText(lines: ReadPart[]): ReadPart | null {
 // ------------------------------------------------------------
 
 /** 備考欄に入れる文字：点検周期 → 補足 の順（赤文字のメモは別の欄） */
-export function composeNotes(input: { cycle: string; supplement: string[]; extra: string[] }): string {
+export function composeNotes(input: {
+  cycle: string;
+  supplement: string[];
+  extra: string[];
+  /** 既に他の欄（依頼者・出頭先・機器型番・作業内容）に入っている値。同じ行は備考へ重ねて入れない */
+  exclude?: string[];
+}): string {
+  const same = (text: string) => text.normalize("NFKC").replace(/\s+/g, "");
+  const excluded = new Set((input.exclude ?? []).map(same).filter(Boolean));
   const lines: string[] = [];
   if (input.cycle) {
     lines.push(`点検周期：${input.cycle}`);
   }
+  const seen = new Set<string>(lines.map(same));
   for (const s of [...input.supplement, ...input.extra]) {
-    if (s) {
+    const key = same(s);
+    if (key && !excluded.has(key) && !seen.has(key)) {
+      seen.add(key);
       lines.push(s);
     }
   }

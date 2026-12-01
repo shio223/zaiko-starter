@@ -9,6 +9,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "verify:ocr": "node scripts/verify-ocr-parse.mjs",
     "export:mdb": "python3 scripts/export_mdb_products.py",
     "import:products:dry-run": "node scripts/import_products_to_supabase.mjs",
     "import:products": "node scripts/import_products_to_supabase.mjs --execute"

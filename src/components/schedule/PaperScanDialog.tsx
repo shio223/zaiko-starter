@@ -30,6 +30,7 @@ import { LOW_CONFIDENCE, type TextField } from "@/lib/ocr/slip-parse";
 import { normalizeKey } from "@/lib/ocr/text-normalize";
 import { savePaperScan } from "@/lib/supabase/paper-scans";
 import { scheduleDictionarySource } from "@/lib/supabase/schedule-dictionary";
+import { scanCorrectionSource } from "@/lib/supabase/scan-corrections";
 import { fetchSchedulesInRange, saveScannedSchedule } from "@/lib/supabase/schedules";
 import type { ScheduleMember } from "@/lib/types/schedule";
 import { isValidDateKey, todayDateKey } from "@/lib/utils/schedule-date";
@@ -397,7 +398,7 @@ export function PaperScanDialog({
 
   const getDictionary = useCallback((): Promise<ScanDictionary> => {
     if (!dictionaryRef.current) {
-      dictionaryRef.current = buildDictionary([scheduleDictionarySource]).then((d) => {
+      dictionaryRef.current = buildDictionary([scheduleDictionarySource, scanCorrectionSource]).then((d) => {
         setDictionary(d);
         return d;
       });
@@ -1098,7 +1099,7 @@ export function PaperScanDialog({
                 const modelUncertain = Boolean(scan.work.model.uncertain) && form.equipment === initial.equipment;
                 const redSuspicious =
                   Boolean(form.redNote.trim()) && form.redNote === initial.redNote && !isValidRedText(form.redNote);
-                const redChoices = redNoteCandidates(form.redNote, dictionary.redNotes).map((c) => c.value);
+                const redChoices = redNoteCandidates(form.redNote, dictionary.redNotes, 4, dictionary).map((c) => c.value);
                 // 型番が空でも、作業内容（月次点検など）や点検周期が書かれていることがある
                 const modelBlankText = hasWorkContent(scan)
                   ? "型番の記載なし（作業内容などは下に読み取っています）。"
