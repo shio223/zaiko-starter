@@ -106,15 +106,9 @@ export function AppAuthGate({ children }: { children: ReactNode }) {
           }
           return;
         }
-        // 管理者セッションは業務ロック解除に流用しない
-        const { data: isAdmin } = await supabase.rpc("is_app_admin");
-        if (isAdmin === true) {
-          if (!cancelled) {
-            setLegacySession(false);
-            setLegacyChecked(true);
-          }
-          return;
-        }
+        // 移行期間の旧ログイン迂回は is_app_user のみで判定する。
+        // admin であること自体では迂回しないが、admin でも is_app_user なら業務ログインは従来どおり可。
+        // （管理者 API は別途 is_app_admin / requireAdmin。端末ロック解除にも admin を流用しない）
         const { data: allowed } = await supabase.rpc("is_app_user");
         if (!cancelled) {
           setLegacySession(allowed === true);
