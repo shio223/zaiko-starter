@@ -9,9 +9,10 @@ const ENTRY_TYPE_ORDER: Record<ScheduleEntryType, number> = {
   off: 2,
   exam: 3,
   training: 4,
+  other: 5,
 };
 
-/** 同じ日の中では「お客様先 → 事務所 → 休み → 検定 → 研修」、その中は開始時刻 → 登録順 */
+/** 同じ日の中では「お客様先 → 事務所 → 休み → 検定 → 研修 → その他」、その中は開始時刻 → 登録順 */
 export function compareSchedulesForDisplay(a: Schedule, b: Schedule): number {
   if (a.schedule_date !== b.schedule_date) {
     return a.schedule_date < b.schedule_date ? -1 : 1;
@@ -49,6 +50,21 @@ export function compareMembers(a: ScheduleMember, b: ScheduleMember): number {
     return a.display_order - b.display_order;
   }
   return a.name.localeCompare(b.name, "ja");
+}
+
+/**
+ * 社員選択リストの共通候補。
+ * 有効な社員マスタ全員を出し、すでに選択中の非表示社員は外せるよう残す。
+ * （所属・役職での絞り込みはしない。自動配置はしない。）
+ */
+export function getSelectableScheduleMembers(
+  members: ScheduleMember[],
+  selectedIds: readonly string[] = []
+): ScheduleMember[] {
+  const selected = new Set(selectedIds);
+  return members
+    .filter((member) => member.is_active || selected.has(member.id))
+    .sort(compareMembers);
 }
 
 /** 予定の担当者を社員マスタの表示順で返す（マスタに無いIDは除外） */

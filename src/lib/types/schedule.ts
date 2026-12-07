@@ -3,8 +3,8 @@
  * DB: supabase/migrations/016_create_schedules.sql
  */
 
-/** visit=お客様先 / office=事務所 / off=休み / exam=検定 / training=研修（検定・研修は 024 適用後） */
-export type ScheduleEntryType = "visit" | "office" | "off" | "exam" | "training";
+/** visit=お客様先 / office=事務所 / off=休み / exam=検定 / training=研修 / other=その他（自由入力・027） */
+export type ScheduleEntryType = "visit" | "office" | "off" | "exam" | "training" | "other";
 
 /** manual=手動登録 / maintenance=保守管理システム由来（将来） */
 export type ScheduleSourceType = "manual" | "maintenance";
@@ -97,10 +97,17 @@ export const SCHEDULE_ENTRY_TYPE_LABELS: Record<ScheduleEntryType, string> = {
   off: "休み",
   exam: "検定",
   training: "研修",
+  other: "その他",
 };
 
-/** 今日の配置で、事務所・休みのように「社員だけを割り当てる」札の種類 */
-export const PLACE_ONLY_ENTRY_TYPES: readonly ScheduleEntryType[] = ["office", "off", "exam", "training"];
+/** 今日の配置で、事務所・休みのように「社員だけを割り当てる」札の種類（現場訪問以外） */
+export const PLACE_ONLY_ENTRY_TYPES: readonly ScheduleEntryType[] = [
+  "office",
+  "off",
+  "exam",
+  "training",
+  "other",
+];
 
 /**
  * 休み希望（日付 × 社員）。予定（schedules）とは独立。
@@ -129,10 +136,17 @@ export const INSPECTION_TYPE_PRESETS = ["1年点検", "2年点検", "3年点検"
 
 type ScheduleNameFields = Pick<Schedule, "entry_type" | "customer_name" | "site_name">;
 
-/** 予定の見出し（お客様先は出頭先、空なら依頼者。それ以外は「事務所」「休み」） */
+/**
+ * 予定の見出し。
+ * お客様先は出頭先（空なら依頼者）。その他は項目名（customer_name）。
+ * それ以外は区分ラベル（事務所・休み・検定・研修）。
+ */
 export function scheduleTitle(schedule: ScheduleNameFields): string {
   if (schedule.entry_type === "visit") {
     return schedule.site_name.trim() || schedule.customer_name.trim();
+  }
+  if (schedule.entry_type === "other") {
+    return schedule.customer_name.trim() || SCHEDULE_ENTRY_TYPE_LABELS.other;
   }
   return SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type];
 }

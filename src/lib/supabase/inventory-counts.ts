@@ -1,68 +1,38 @@
 /**
- * Supabase 棚卸テーブル操作
+ * 棚卸テーブル操作（BFF 経由）
  */
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
-import {
-  INVENTORY_COUNT_LINES_SELECT,
-  INVENTORY_COUNT_LINES_TABLE,
-  INVENTORY_COUNTS_SELECT,
-  INVENTORY_COUNTS_TABLE,
-} from "@/lib/supabase/inventory-counts-schema";
-import { fetchProducts } from "@/lib/supabase/client";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import type {
   InventoryCount,
   InventoryCountFilter,
-  InventoryCountLine,
   InventoryCountWithLines,
 } from "@/lib/types/inventory-count";
 
-function getSupabaseClient() {
-  return createBrowserSupabaseClient();
+async function readJson<T>(res: Response): Promise<T> {
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(
+      typeof (data as { error?: string }).error === "string"
+        ? (data as { error: string }).error
+        : `HTTP ${res.status}`
+    );
+  }
+  return data;
 }
 
 export async function fetchInventoryCounts(): Promise<InventoryCount[]> {
-  const { data, error } = await getSupabaseClient()
-    .from(INVENTORY_COUNTS_TABLE)
-    .select(INVENTORY_COUNTS_SELECT)
-    .order("count_date", { ascending: false });
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return (data ?? []) as unknown as InventoryCount[];
+  const res = await authedFetch("/api/bff/inventory-counts");
+  const body = await readJson<{ data: InventoryCount[] }>(res);
+  return body.data ?? [];
 }
 
 export async function fetchInventoryCountById(
   id: string
 ): Promise<InventoryCountWithLines | null> {
-  const { data: count, error: countError } = await getSupabaseClient()
-    .from(INVENTORY_COUNTS_TABLE)
-    .select(INVENTORY_COUNTS_SELECT)
-    .eq("id", id)
-    .single();
-
-  if (countError) {
-    if (countError.code === "PGRST116") {
-      return null;
-    }
-    throw new Error(countError.message);
-  }
-
-  const { data: lines, error: linesError } = await getSupabaseClient()
-    .from(INVENTORY_COUNT_LINES_TABLE)
-    .select(INVENTORY_COUNT_LINES_SELECT)
-    .eq("inventory_count_id", id)
-    .order("part_number", { ascending: true });
-
-  if (linesError) {
-    throw new Error(linesError.message);
-  }
-
-  return {
-    ...(count as InventoryCount),
-    lines: (lines ?? []) as unknown as InventoryCountLine[],
-  };
+  const params = new URLSearchParams({ id });
+  const res = await authedFetch(`/api/bff/inventory-counts?${params}`);
+  const body = await readJson<{ data: InventoryCountWithLines | null }>(res);
+  return body.data ?? null;
 }
 
 /** 棚卸開始：全製品を明細として登録 */
@@ -70,108 +40,40 @@ export async function createInventoryCount(input: {
   title: string;
   memo?: string;
 }): Promise<InventoryCountWithLines> {
-  const products = await fetchProducts();
-  const today = new Date().toISOString().slice(0, 10);
-
-  const { data: count, error: countError } = await getSupabaseClient()
-    .from(INVENTORY_COUNTS_TABLE)
-    .insert({
-      count_date: today,
-      title: input.title.trim() || `棚卸 ${today}`,
-      status: "in_progress",
-      memo: input.memo?.trim() ?? "",
-    })
-    .select(INVENTORY_COUNTS_SELECT)
-    .single();
-
-  if (countError) {
-    throw new Error(countError.message);
-  }
-
-  const lines = products.map((p) => ({
-    inventory_count_id: count.id,
-    product_id: p.id,
-    part_number: p.part_number,
-    product_name: p.name,
-    shelf_number: p.shelf_code,
-    book_quantity: p.quantity,
-    counted_quantity: null,
-    variance: null,
-    memo: "",
-  }));
-
-  if (lines.length > 0) {
-    const { error: linesError } = await getSupabaseClient()
-      .from(INVENTORY_COUNT_LINES_TABLE)
-      .insert(lines);
-
-    if (linesError) {
-      throw new Error(linesError.message);
-    }
-  }
-
-  const result = await fetchInventoryCountById(count.id);
-  if (!result) {
-    throw new Error("棚卸の作成に失敗しました。");
-  }
-  return result;
+  const res = await authedFetch("/api/bff/inventory-counts", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  const body = await readJson<{ data: InventoryCountWithLines }>(res);
+  return body.data;
 }
 
 export async function updateInventoryCountLine(
+  countId: string,
   lineId: string,
   countedQuantity: number
 ): Promise<void> {
-  const { data: line, error: fetchError } = await getSupabaseClient()
-    .from(INVENTORY_COUNT_LINES_TABLE)
-    .select(INVENTORY_COUNT_LINES_SELECT)
-    .eq("id", lineId)
-    .single();
-
-  if (fetchError) {
-    throw new Error(fetchError.message);
-  }
-
-  const bookQty = Number(line.book_quantity);
-  const variance = countedQuantity - bookQty;
-
-  const { error } = await getSupabaseClient()
-    .from(INVENTORY_COUNT_LINES_TABLE)
-    .update({
-      counted_quantity: countedQuantity,
-      variance,
-    })
-    .eq("id", lineId);
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  const res = await authedFetch(`/api/bff/inventory-counts/${encodeURIComponent(countId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ lineId, countedQuantity }),
+  });
+  await readJson<{ ok?: boolean }>(res);
 }
 
 /** 棚卸確定：全体を1 RPC（service_role）で原子的に確定 */
 export async function completeInventoryCount(id: string): Promise<void> {
-  const res = await fetch(`/api/inventory/counts/${id}/complete`, {
+  const res = await authedFetch(`/api/inventory/counts/${encodeURIComponent(id)}/complete`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify({}),
   });
-
-  const json = (await res.json()) as { error?: string };
-
-  if (!res.ok) {
-    throw new Error(json.error ?? "棚卸の確定に失敗しました。");
-  }
+  await readJson<{ ok?: boolean }>(res);
 }
 
 export async function deleteInventoryCount(id: string): Promise<void> {
-  const { error } = await getSupabaseClient()
-    .from(INVENTORY_COUNTS_TABLE)
-    .delete()
-    .eq("id", id);
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  const res = await authedFetch(`/api/bff/inventory-counts/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  await readJson<{ ok?: boolean }>(res);
 }
 
 export function filterInventoryCounts(

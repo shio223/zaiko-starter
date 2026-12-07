@@ -1,11 +1,7 @@
 /**
- * unregistered_entries 読取（Supabase 側フィルタ＋ページング）
+ * unregistered_entries 読取（BFF 経由）
  */
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
-import {
-  UNREGISTERED_ENTRIES_SELECT,
-  UNREGISTERED_ENTRIES_TABLE,
-} from "@/lib/supabase/unregistered-entries-schema";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import type {
   UnregisteredEntry,
   UnregisteredEntryFilter,
@@ -14,47 +10,16 @@ import type {
 
 const DEFAULT_PAGE_SIZE = 50;
 
-function getSupabaseClient() {
-  return createBrowserSupabaseClient();
-}
-
-function escapeIlikePattern(value: string): string {
-  return value.replace(/[%_\\]/g, "\\$&");
-}
-
-function buildFilteredQuery(filter: UnregisteredEntryFilter) {
-  let query = getSupabaseClient()
-    .from(UNREGISTERED_ENTRIES_TABLE)
-    .select(UNREGISTERED_ENTRIES_SELECT, { count: "exact" })
-    .order("created_at", { ascending: false });
-
-  const partNumber = filter.partNumber.trim();
-  if (partNumber) {
-    query = query.ilike("part_number", `%${escapeIlikePattern(partNumber)}%`);
+async function readJson<T>(res: Response): Promise<T> {
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(
+      typeof (data as { error?: string }).error === "string"
+        ? (data as { error: string }).error
+        : `HTTP ${res.status}`
+    );
   }
-
-  const shelfCode = filter.shelfCode.trim();
-  if (shelfCode) {
-    query = query.ilike("shelf_code", `%${escapeIlikePattern(shelfCode)}%`);
-  }
-
-  if (filter.mode === "1" || filter.mode === "2" || filter.mode === "3") {
-    query = query.eq("mode", Number(filter.mode));
-  }
-
-  if (filter.status === "open" || filter.status === "resolved") {
-    query = query.eq("status", filter.status);
-  }
-
-  if (filter.dateFrom) {
-    query = query.gte("created_at", `${filter.dateFrom}T00:00:00`);
-  }
-
-  if (filter.dateTo) {
-    query = query.lte("created_at", `${filter.dateTo}T23:59:59.999`);
-  }
-
-  return query;
+  return data;
 }
 
 export async function fetchUnregisteredEntriesPage(input: {
@@ -64,23 +29,31 @@ export async function fetchUnregisteredEntriesPage(input: {
 }): Promise<UnregisteredEntriesPage> {
   const page = input.page ?? 0;
   const pageSize = input.pageSize ?? DEFAULT_PAGE_SIZE;
-  const from = page * pageSize;
-  const to = from + pageSize - 1;
+  const params = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  });
+  const f = input.filter;
+  if (f.partNumber.trim()) params.set("partNumber", f.partNumber.trim());
+  if (f.shelfCode.trim()) params.set("shelfCode", f.shelfCode.trim());
+  if (f.mode === "1" || f.mode === "2" || f.mode === "3") params.set("mode", f.mode);
+  if (f.status === "open" || f.status === "resolved") params.set("status", f.status);
+  if (f.dateFrom) params.set("dateFrom", f.dateFrom);
+  if (f.dateTo) params.set("dateTo", f.dateTo);
 
-  const { data, error, count } = await buildFilteredQuery(input.filter).range(
-    from,
-    to
-  );
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  const res = await authedFetch(`/api/bff/unregistered-entries?${params}`);
+  const body = await readJson<{
+    rows: UnregisteredEntry[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }>(res);
 
   return {
-    rows: (data ?? []) as unknown as UnregisteredEntry[],
-    total: count ?? 0,
-    page,
-    pageSize,
+    rows: body.rows ?? [],
+    total: body.total ?? 0,
+    page: body.page ?? page,
+    pageSize: body.pageSize ?? pageSize,
   };
 }
 

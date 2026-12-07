@@ -74,7 +74,7 @@ export default function InventoryCountDetailPage() {
 
     try {
       setSavingLineId(lineId);
-      await updateInventoryCountLine(lineId, Number(value));
+      await updateInventoryCountLine(id, lineId, Number(value));
       await loadCount();
     } catch (err) {
       alert(err instanceof Error ? err.message : "保存に失敗しました。");

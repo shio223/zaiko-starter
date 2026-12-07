@@ -10,7 +10,7 @@ import {
   type ScheduleEntryType,
   type ScheduleMember,
 } from "@/lib/types/schedule";
-import { compareMembers } from "@/lib/utils/schedule";
+import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
 import { formatFullDate, isValidDateKey } from "@/lib/utils/schedule-date";
 
 /** 紙スキャン OCR から渡す新規予定の初期値（編集時は使わない） */
@@ -73,6 +73,10 @@ const ENTRY_TYPE_BUTTON_CLASSES: Record<ScheduleEntryType, { on: string; off: st
   training: {
     on: "border-sky-700 bg-sky-600 text-white",
     off: "border-sky-300 bg-white text-sky-800",
+  },
+  other: {
+    on: "border-amber-700 bg-amber-600 text-white",
+    off: "border-amber-300 bg-white text-amber-900",
   },
 };
 
@@ -149,12 +153,9 @@ export function ScheduleFormDialog({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [busy, onClose]);
 
-  // 非表示にした人でも、この予定にすでに入っている人は選択肢に残す
+  // 社員マスタの有効メンバー全員（非表示でもこの予定に入っている人は残す）
   const selectableMembers = useMemo(
-    () =>
-      members
-        .filter((member) => member.is_active || memberIds.includes(member.id))
-        .sort(compareMembers),
+    () => getSelectableScheduleMembers(members, memberIds),
     [members, memberIds]
   );
 
@@ -187,8 +188,13 @@ export function ScheduleFormDialog({
     if (entryType === "visit" && !siteName.trim() && !customerName.trim()) {
       return "出頭先または依頼者を入力してください。";
     }
+    if (entryType === "other" && !customerName.trim()) {
+      return "項目名を入力してください。";
+    }
     if (entryType !== "visit" && memberIds.length === 0) {
-      return `${SCHEDULE_ENTRY_TYPE_LABELS[entryType]}の人を選んでください。`;
+      return entryType === "other"
+        ? "担当者・参加者を選んでください。"
+        : `${SCHEDULE_ENTRY_TYPE_LABELS[entryType]}の人を選んでください。`;
     }
     if (startTime && endTime && endTime < startTime) {
       return "終わりの時刻は、始まりの時刻より後にしてください。";
@@ -207,6 +213,7 @@ export function ScheduleFormDialog({
     }
 
     const isVisit = entryType === "visit";
+    const isOther = entryType === "other";
     savingRef.current = true;
     setBusy(true);
     setError(null);
@@ -215,7 +222,8 @@ export function ScheduleFormDialog({
         {
           schedule_date: date,
           entry_type: entryType,
-          customer_name: isVisit ? customerName.trim() : "",
+          // その他の項目名は customer_name に保存（027）
+          customer_name: isVisit || isOther ? customerName.trim() : "",
           site_name: isVisit ? siteName.trim() : "",
           equipment_name: isVisit ? equipmentName.trim() : "",
           inspection_type: isVisit ? inspectionType.trim() : "",
@@ -302,7 +310,7 @@ export function ScheduleFormDialog({
           <div className={SECTION_CLASS}>
             <section>
               <span className={LABEL_CLASS}>予定区分</span>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-3 md:grid-cols-6">
                 {(Object.keys(SCHEDULE_ENTRY_TYPE_LABELS) as ScheduleEntryType[]).map((type) => {
                   const selected = entryType === type;
                   const colors = ENTRY_TYPE_BUTTON_CLASSES[type];
@@ -337,6 +345,29 @@ export function ScheduleFormDialog({
               />
             </section>
           </div>
+
+          {entryType === "other" && (
+            <div className={SECTION_CLASS}>
+              <section>
+                <label htmlFor="schedule-other-title" className={LABEL_CLASS}>
+                  項目名
+                  <span className="ml-2 text-lg font-normal text-red-600">（必須・自由入力）</span>
+                </label>
+                <input
+                  id="schedule-other-title"
+                  type="text"
+                  value={customerName}
+                  onChange={(event) => setCustomerName(event.target.value)}
+                  placeholder="例：検定、研修、会議、健康診断、車検、社内作業"
+                  className={INPUT_CLASS}
+                  autoComplete="off"
+                />
+                <p className="mt-2 text-base text-slate-600">
+                  同じ日に、異なる項目を複数登録できます。
+                </p>
+              </section>
+            </div>
+          )}
 
           {entryType === "visit" && (
             <div className={SECTION_CLASS}>
@@ -431,7 +462,11 @@ export function ScheduleFormDialog({
           <div className={SECTION_CLASS}>
             <section>
               <span className={LABEL_CLASS}>
-                {entryType === "visit" ? "担当者" : `${SCHEDULE_ENTRY_TYPE_LABELS[entryType]}の人`}
+                {entryType === "visit"
+                  ? "担当者"
+                  : entryType === "other"
+                    ? "担当者・参加者"
+                    : `${SCHEDULE_ENTRY_TYPE_LABELS[entryType]}の人`}
                 <span className="ml-2 text-lg font-normal text-slate-600">（何人でも選べます）</span>
               </span>
               {selectableMembers.length === 0 ? (

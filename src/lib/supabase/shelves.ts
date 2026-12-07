@@ -1,42 +1,32 @@
 /**
- * Supabase shelves テーブル操作（棚番マスタ）
+ * shelves テーブル操作（BFF 経由）
  */
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
-import { SHELVES_SELECT, SHELVES_TABLE } from "@/lib/supabase/shelves-schema";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import type { Shelf } from "@/lib/types/shelf";
 
-function getSupabaseClient() {
-  return createBrowserSupabaseClient();
+async function readJson<T>(res: Response): Promise<T> {
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(
+      typeof (data as { error?: string }).error === "string"
+        ? (data as { error: string }).error
+        : `HTTP ${res.status}`
+    );
+  }
+  return data;
 }
 
 export async function fetchShelves(): Promise<Shelf[]> {
-  const { data, error } = await getSupabaseClient()
-    .from(SHELVES_TABLE)
-    .select(SHELVES_SELECT)
-    .order("shelf_number", { ascending: true });
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return (data ?? []) as unknown as Shelf[];
+  const res = await authedFetch("/api/bff/shelves");
+  const body = await readJson<{ data: Shelf[] }>(res);
+  return body.data ?? [];
 }
 
 export async function fetchShelfById(id: string): Promise<Shelf | null> {
-  const { data, error } = await getSupabaseClient()
-    .from(SHELVES_TABLE)
-    .select(SHELVES_SELECT)
-    .eq("id", id)
-    .single();
-
-  if (error) {
-    if (error.code === "PGRST116") {
-      return null;
-    }
-    throw new Error(error.message);
-  }
-
-  return data as Shelf;
+  const res = await authedFetch(`/api/bff/shelves/${encodeURIComponent(id)}`);
+  if (res.status === 404) return null;
+  const body = await readJson<{ data: Shelf | null }>(res);
+  return body.data ?? null;
 }
 
 export async function isShelfNumberTaken(
@@ -44,89 +34,50 @@ export async function isShelfNumberTaken(
   excludeId?: string
 ): Promise<boolean> {
   const trimmed = shelfNumber.trim();
-  if (!trimmed) {
-    return false;
-  }
-
-  let query = getSupabaseClient()
-    .from(SHELVES_TABLE)
-    .select("id")
-    .eq("shelf_number", trimmed);
-
-  if (excludeId) {
-    query = query.neq("id", excludeId);
-  }
-
-  const { data, error } = await query.limit(1);
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return (data?.length ?? 0) > 0;
+  if (!trimmed) return false;
+  const shelves = await fetchShelves();
+  return shelves.some(
+    (s) => s.shelf_number === trimmed && (!excludeId || s.id !== excludeId)
+  );
 }
 
 export async function countProductsUsingShelfNumber(
   shelfNumber: string
 ): Promise<number> {
   const trimmed = shelfNumber.trim();
-  if (!trimmed) {
-    return 0;
-  }
-
-  const { count, error } = await getSupabaseClient()
-    .from("products")
-    .select("id", { count: "exact", head: true })
-    .eq("shelf_number", trimmed);
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return count ?? 0;
+  if (!trimmed) return 0;
+  const params = new URLSearchParams({ shelfNumber: trimmed });
+  const res = await authedFetch(`/api/bff/shelves/product-count?${params}`);
+  const body = await readJson<{ count: number }>(res);
+  return body.count ?? 0;
 }
 
 export async function createShelf(
   shelf: Omit<Shelf, "id" | "created_at" | "updated_at">
 ): Promise<Shelf> {
-  const { data, error } = await getSupabaseClient()
-    .from(SHELVES_TABLE)
-    .insert(shelf)
-    .select()
-    .single();
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return data as Shelf;
+  const res = await authedFetch("/api/bff/shelves", {
+    method: "POST",
+    body: JSON.stringify(shelf),
+  });
+  const body = await readJson<{ data: Shelf }>(res);
+  return body.data;
 }
 
 export async function updateShelf(
   id: string,
   shelf: Partial<Omit<Shelf, "id" | "created_at" | "updated_at">>
 ): Promise<Shelf> {
-  const { data, error } = await getSupabaseClient()
-    .from(SHELVES_TABLE)
-    .update(shelf)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return data as Shelf;
+  const res = await authedFetch(`/api/bff/shelves/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(shelf),
+  });
+  const body = await readJson<{ data: Shelf }>(res);
+  return body.data;
 }
 
 export async function deleteShelf(id: string): Promise<void> {
-  const { error } = await getSupabaseClient()
-    .from(SHELVES_TABLE)
-    .delete()
-    .eq("id", id);
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  const res = await authedFetch(`/api/bff/shelves/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  await readJson<{ ok: boolean }>(res);
 }

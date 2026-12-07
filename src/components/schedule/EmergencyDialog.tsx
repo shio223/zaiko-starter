@@ -11,7 +11,7 @@ import {
   type ScheduleEmergency,
   type ScheduleMember,
 } from "@/lib/types/schedule";
-import { compareMembers } from "@/lib/utils/schedule";
+import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
 
 type EmergencyDialogProps = {
   emergency: ScheduleEmergency;
@@ -49,10 +49,7 @@ export function EmergencyDialog({
   const busyRef = useRef(false);
 
   const choices = useMemo(
-    () =>
-      members
-        .filter((m) => m.is_active || emergency.member_ids.includes(m.id))
-        .sort(compareMembers),
+    () => getSelectableScheduleMembers(members, emergency.member_ids),
     [members, emergency.member_ids]
   );
 

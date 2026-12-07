@@ -1,0 +1,132 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/device-auth/api-guard";
+import {
+  isDeviceAuthConfigured,
+  isDeviceAuthDevStoreEnabled,
+} from "@/lib/device-auth/config";
+import {
+  deviceRequiresPasswordUnlock,
+  resetPasswordUnlockRequired,
+  revokeDevice,
+  updateDeviceLabel,
+} from "@/lib/device-auth/service";
+import { getDeviceStore } from "@/lib/device-auth/store";
+
+type RouteContext = { params: Promise<{ id: string }> };
+
+export async function GET(request: Request, context: RouteContext) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return auth.response;
+  if (!isDeviceAuthConfigured() && !isDeviceAuthDevStoreEnabled()) {
+    return NextResponse.json({ error: "認証の設定が完了していません。" }, { status: 503 });
+  }
+
+  const { id } = await context.params;
+  const device = await getDeviceStore().getDevice(id);
+  if (!device) {
+    return NextResponse.json({ error: "端末が見つかりません。" }, { status: 404 });
+  }
+
+  return NextResponse.json(
+    {
+      device: {
+        id: device.id,
+        ownershipType: device.ownership_type,
+        externalLineNumber: device.external_line_number,
+        deviceLabel: device.device_label,
+        deviceType: device.device_type,
+        status: device.status,
+        registeredAt: device.registered_at,
+        lastUsedAt: device.last_used_at,
+        expiresAt: device.expires_at,
+        failedUnlockAttempts: device.failed_unlock_attempts,
+        requiresPassword: deviceRequiresPasswordUnlock(device),
+        revokedAt: device.revoked_at,
+        revokedReason: device.revoked_reason,
+      },
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+export async function PATCH(request: Request, context: RouteContext) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return auth.response;
+  if (auth.auth.kind !== "admin") {
+    return NextResponse.json({ error: "管理者権限が必要です。" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  let body: { deviceLabel?: string; resetPasswordUnlock?: boolean };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "リクエスト形式が不正です。" }, { status: 400 });
+  }
+
+  try {
+    if (body.resetPasswordUnlock === true) {
+      const updated = await resetPasswordUnlockRequired({
+        deviceId: id,
+        actorUserId: auth.auth.userId,
+      });
+      if (!updated) {
+        return NextResponse.json({ error: "端末が見つかりません。" }, { status: 404 });
+      }
+      return NextResponse.json(
+        { ok: true, requiresPassword: false, failedUnlockAttempts: 0 },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (typeof body.deviceLabel === "string") {
+      const updated = await updateDeviceLabel({
+        deviceId: id,
+        deviceLabel: body.deviceLabel,
+        actorUserId: auth.auth.userId,
+      });
+      if (!updated) {
+        return NextResponse.json({ error: "端末が見つかりません。" }, { status: 404 });
+      }
+      return NextResponse.json(
+        { ok: true, deviceLabel: updated.device_label },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    return NextResponse.json({ error: "更新内容がありません。" }, { status: 400 });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "device_label_required") {
+      return NextResponse.json({ error: "名称を入力してください。" }, { status: 400 });
+    }
+    return NextResponse.json({ error: "更新に失敗しました。" }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request, context: RouteContext) {
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return auth.response;
+  if (auth.auth.kind !== "admin") {
+    return NextResponse.json({ error: "管理者権限が必要です。" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  let reason = "管理者による登録解除";
+  try {
+    const body = (await request.json()) as { reason?: string };
+    if (body.reason?.trim()) reason = body.reason.trim();
+  } catch {
+    // reason 任意
+  }
+
+  const ok = await revokeDevice({
+    deviceId: id,
+    actorUserId: auth.auth.userId,
+    reason,
+  });
+  if (!ok) {
+    return NextResponse.json({ error: "端末が見つかりません。" }, { status: 404 });
+  }
+  return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+}

@@ -31,10 +31,12 @@ html,
 body {
   margin: 0;
   padding: 0;
-  min-height: 100vh;
+  min-height: 100%;
+  min-height: 100dvh;
   font-family: "MS UI Gothic", "Meiryo", "Hiragino Kaku Gothic ProN", sans-serif;
   font-size: 14px;
-  background-color: var(--bg-gray);
+  /* Tailwind Preflight 後も必ず塗りつぶす（透明だと黒抜けに見える） */
+  background-color: var(--bg-gray) !important;
   color: #000;
 }
 

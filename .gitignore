@@ -52,6 +52,13 @@ yarn-error.log*
 /analysis_queries.txt
 /.mdbtools/
 
+# 手動 DB バックアップ（万一リポジトリ配下に置いた場合も Git に載せない）
+/backups/
+/*.sql.dump
+/roles.sql
+/schema.sql
+/data.sql
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

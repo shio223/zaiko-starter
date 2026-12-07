@@ -1,6 +1,5 @@
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import { fetchProducts } from "@/lib/supabase/client";
-import { HANDHELD_IMPORT_LOGS_TABLE } from "@/lib/supabase/handheld-import-schema";
 import {
   KEYENCE_DUPLICATE_FILE_MESSAGE,
   KEYENCE_MODE3_MESSAGE,
@@ -10,10 +9,6 @@ import {
   type KeyenceValidationResult,
 } from "@/lib/types/keyence-import";
 import { sha256Hex } from "@/lib/utils/sha256";
-
-function getSupabaseClient() {
-  return createBrowserSupabaseClient();
-}
 
 function rowContentKey(row: KeyenceImportRow): string {
   return [
@@ -30,29 +25,23 @@ export async function hashKeyenceFileContent(rawText: string): Promise<string> {
   return sha256Hex(rawText);
 }
 
-/** 同一内容が既に取込済みか（014 適用後） */
+/** 同一内容が既に取込済みか（014 適用後・BFF 経由） */
 export async function isKeyenceFileAlreadyImported(
   fileContentHash: string
 ): Promise<boolean> {
-  const { data, error } = await getSupabaseClient()
-    .from(HANDHELD_IMPORT_LOGS_TABLE)
-    .select("id")
-    .eq("file_content_hash", fileContentHash)
-    .limit(1);
-
-  if (error) {
-    // テーブル未作成時はプレビュー継続（適用時にサーバーで再判定）
-    if (
-      error.message.includes("does not exist") ||
-      error.code === "42P01" ||
-      error.code === "PGRST205"
-    ) {
+  const res = await authedFetch("/api/bff/keyence/import-check", {
+    method: "POST",
+    body: JSON.stringify({ fileContentHash }),
+  });
+  const body = (await res.json()) as { alreadyImported?: boolean; error?: string };
+  if (!res.ok) {
+    // テーブル未作成時などはプレビュー継続（適用時にサーバーで再判定）
+    if (res.status === 503 || res.status === 500) {
       return false;
     }
-    throw new Error(error.message);
+    throw new Error(body.error ?? `HTTP ${res.status}`);
   }
-
-  return (data?.length ?? 0) > 0;
+  return Boolean(body.alreadyImported);
 }
 
 /** 取り込みデータの検証（プレビュー用・在庫は変更しない） */
@@ -232,10 +221,8 @@ export async function applyKeyenceImport(input: {
   fileContent: string;
   fileContentHash: string;
 }): Promise<KeyenceApplyResult> {
-  const res = await fetch("/api/keyence/import", {
+  const res = await authedFetch("/api/keyence/import", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify(input),
   });
 

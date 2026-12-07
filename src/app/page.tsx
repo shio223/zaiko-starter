@@ -4,7 +4,9 @@
  * スケジュール管理 → /schedule（今日の配置）
  */
 import Link from "next/link";
+import { AdminLogoTap, CompanyLogoMark } from "@/components/admin/AdminLogoTap";
 import { LogoutButton } from "@/components/auth/LogoutButton";
+import { ManualLockButton } from "@/components/auth/ManualLockButton";
 
 const TOP_FONT_FAMILY =
   '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", "Yu Gothic UI", sans-serif';
@@ -78,8 +80,14 @@ export default function TopPage() {
       <div className="top-choice-inner">
         <header className="top-choice-header">
           <div className="top-choice-header-row">
-            <p className="top-choice-brand">Zaiko STARTER</p>
-            <LogoutButton />
+            <AdminLogoTap className="flex items-center gap-2">
+              <CompanyLogoMark compact />
+              <p className="top-choice-brand">Zaiko STARTER</p>
+            </AdminLogoTap>
+            <div className="flex items-center gap-2">
+              <ManualLockButton />
+              <LogoutButton />
+            </div>
           </div>
           <h1 className="top-choice-title">業務管理システム</h1>
           <p className="top-choice-subtitle">使う業務を選んでください</p>

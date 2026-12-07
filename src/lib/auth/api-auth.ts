@@ -93,56 +93,59 @@ function originsCompatible(candidateOrigin: string, expected: URL): boolean {
 /**
  * 業務 API 用。成功時のみ呼び出し側で service_role 処理を実行すること。
  *
- * 順序: 設定確認 → getUser() → is_app_user() →（更新系）同一オリジン確認
- * Cookie の有無だけでは通さない。認可失敗より先に本人確認する。
+ * 移行期間:
+ *   1) 既存 Supabase Auth + is_app_user（旧ログイン）
+ *   2) 登録端末 Cookie + 解除トークン（新ロック）
+ * Cookie の有無だけでは通さない。
  */
 export async function requireAppApiUser(request: Request): Promise<AuthOk | AuthFail> {
-  if (!isSupabaseConfigured()) {
-    return { ok: false, response: jsonError(503, MSG.authConfig) };
-  }
-
-  let supabase;
-  try {
-    supabase = await createServerSupabaseClient();
-  } catch {
-    return { ok: false, response: jsonError(503, MSG.authConfig) };
-  }
-
-  let userId: string | null = null;
-  try {
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return { ok: false, response: jsonError(401, MSG.unauthorized) };
-    }
-    userId = user.id;
-  } catch {
-    return { ok: false, response: jsonError(503, MSG.authUnavailable) };
-  }
-
-  try {
-    const { data: allowed, error: allowedError } = await supabase.rpc("is_app_user");
-
-    if (allowedError) {
-      // 許可判定不能時は業務処理に進まない
-      return { ok: false, response: jsonError(503, MSG.authUnavailable) };
-    }
-
-    if (allowed !== true) {
-      return { ok: false, response: jsonError(403, MSG.forbidden) };
-    }
-  } catch {
-    return { ok: false, response: jsonError(503, MSG.authUnavailable) };
-  }
-
   if (MUTATING_METHODS.has(request.method.toUpperCase())) {
     if (!isSameOriginRequest(request)) {
       return { ok: false, response: jsonError(403, MSG.csrf) };
     }
   }
 
-  return { ok: true, user: { userId: userId! } };
+  // 1) 既存ログイン（移行期間）。正式切替後は DEVICE_AUTH_DISABLE_LEGACY_BYPASS=1 で無効化
+  const { isLegacyLoginBypassDisabled } = await import("@/lib/device-auth/config");
+  if (!isLegacyLoginBypassDisabled() && isSupabaseConfigured()) {
+    try {
+      const supabase = await createServerSupabaseClient();
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (!userError && user) {
+        const { data: allowed, error: allowedError } = await supabase.rpc("is_app_user");
+        if (!allowedError && allowed === true) {
+          return { ok: true, user: { userId: user.id } };
+        }
+        if (allowedError) {
+          return { ok: false, response: jsonError(503, MSG.authUnavailable) };
+        }
+      }
+    } catch {
+      // 端末認証へフォールバック
+    }
+  }
+
+  // 2) 端末登録 + ロック解除（管理者セッションは業務解除に流用しない）
+  try {
+    const { requireUnlockedDevice } = await import("@/lib/device-auth/api-guard");
+    const deviceAuth = await requireUnlockedDevice(request);
+    if (deviceAuth.ok && deviceAuth.auth.kind === "device") {
+      return { ok: true, user: { userId: `device:${deviceAuth.auth.device.id}` } };
+    }
+    if (!deviceAuth.ok && deviceAuth.response.status === 403) {
+      return deviceAuth;
+    }
+  } catch {
+    // 設定不足時は下のメッセージへ
+  }
+
+  if (!isSupabaseConfigured()) {
+    return { ok: false, response: jsonError(503, MSG.authConfig) };
+  }
+
+  return { ok: false, response: jsonError(401, MSG.unauthorized) };
 }

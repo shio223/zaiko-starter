@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { saveDayOffRequests } from "@/lib/supabase/schedule-day-info";
 import type { ScheduleMember } from "@/lib/types/schedule";
-import { compareMembers } from "@/lib/utils/schedule";
+import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
 import { formatFullDate } from "@/lib/utils/schedule-date";
 
 type DayOffDialogProps = {
@@ -31,9 +31,9 @@ export function DayOffDialog({ date, memberIds, members, onClose, onChanged }: D
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
 
-  // 退職などで非表示にした人でも、いま休み希望に入っていれば外せるように表示する
+  // 社員マスタの有効メンバー全員（非表示でも休み希望に入っている人は残す）
   const choices = useMemo(
-    () => members.filter((m) => m.is_active || memberIds.includes(m.id)).sort(compareMembers),
+    () => getSelectableScheduleMembers(members, memberIds),
     [members, memberIds]
   );
   const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? "（不明）";

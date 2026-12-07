@@ -24,7 +24,6 @@ import {
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import { setScheduleReturned } from "@/lib/supabase/schedules";
 import {
-  SCHEDULE_ENTRY_TYPE_LABELS,
   scheduleRequesterNote,
   scheduleTitle,
   type Schedule,
@@ -75,15 +74,17 @@ const LABEL_CELL_COLORS: Record<ScheduleEntryType, string> = {
   off: "bg-slate-100",
   exam: "bg-violet-100",
   training: "bg-sky-100",
+  other: "bg-amber-50",
 };
 
-/** 事務所・休み・検定・研修の見出しチップの色 */
+/** 事務所・休み・検定・研修・その他の見出しチップの色 */
 const PLACE_CHIP_COLORS: Record<ScheduleEntryType, string> = {
   visit: "bg-blue-700",
   office: "bg-emerald-700",
   off: "bg-slate-500",
   exam: "bg-violet-600",
   training: "bg-sky-600",
+  other: "bg-amber-700",
 };
 
 /** 日付をまたぐ休み希望を、今日の配置の「休み」欄に重ねるための仮の札（DB には保存しない） */
@@ -211,7 +212,7 @@ export function TodayBoard() {
       }
       const places = daySchedules
         .filter((s) => s.entry_type !== "off" && s.member_ids.includes(id))
-        .map((s) => (s.entry_type === "visit" ? scheduleTitle(s) : SCHEDULE_ENTRY_TYPE_LABELS[s.entry_type]));
+        .map((s) => scheduleTitle(s));
       if (places.length > 0) {
         result.push({ member, places });
       }
@@ -364,13 +365,6 @@ export function TodayBoard() {
         <div className="flex w-full flex-wrap gap-2 lg:ml-auto lg:w-auto">
           <button
             type="button"
-            onClick={() => setDialog({ date, entryType: "visit" })}
-            className="min-h-16 flex-1 rounded-xl bg-green-700 px-6 text-2xl font-bold text-white shadow hover:bg-green-800 lg:flex-none"
-          >
-            ＋ 予定を追加
-          </button>
-          <button
-            type="button"
             onClick={() => openPlace("office")}
             className="min-h-16 rounded-xl border-2 border-emerald-600 bg-white px-4 text-xl font-bold text-emerald-800 hover:bg-emerald-50"
           >
@@ -385,17 +379,10 @@ export function TodayBoard() {
           </button>
           <button
             type="button"
-            onClick={() => openPlace("exam")}
-            className="min-h-16 rounded-xl border-2 border-violet-500 bg-violet-50 px-4 text-xl font-bold text-violet-800 hover:bg-violet-100"
+            onClick={() => setDialog({ date, entryType: "other" })}
+            className="min-h-16 rounded-xl border-2 border-amber-500 bg-amber-50 px-4 text-xl font-bold text-amber-900 hover:bg-amber-100"
           >
-            ＋ 検定
-          </button>
-          <button
-            type="button"
-            onClick={() => openPlace("training")}
-            className="min-h-16 rounded-xl border-2 border-sky-500 bg-sky-50 px-4 text-xl font-bold text-sky-800 hover:bg-sky-100"
-          >
-            ＋ 研修
+            ＋ その他
           </button>
         </div>
       </div>
@@ -459,7 +446,7 @@ export function TodayBoard() {
           {displaySchedules.length === 0 && !error && (
             <div className="mb-4 rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-10 text-center">
               <p className="text-2xl font-bold text-slate-600">この日の予定はまだありません</p>
-              <p className="mt-2 text-xl text-slate-500">「＋ 予定を追加」から登録できます</p>
+              <p className="mt-2 text-xl text-slate-500">「＋ 事務所」「＋ 休み」「＋ その他」から登録できます</p>
             </div>
           )}
 
@@ -672,7 +659,7 @@ function PlaceRow({
                   PLACE_CHIP_COLORS[schedule.entry_type]
                 }`}
               >
-                {SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}
+                {scheduleTitle(schedule)}
               </span>
             )}
             {details.length > 0 && (

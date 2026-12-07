@@ -1,11 +1,7 @@
 /**
- * inventory_transactions テーブル操作（読取専用・Supabase 側フィルタ＋ページング）
+ * inventory_transactions 読取（BFF 経由）
  */
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
-import {
-  INVENTORY_TRANSACTIONS_SELECT,
-  INVENTORY_TRANSACTIONS_TABLE,
-} from "@/lib/supabase/inventory-transactions-schema";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import type {
   InventoryTransaction,
   InventoryTransactionFilter,
@@ -14,43 +10,16 @@ import type {
 
 const DEFAULT_PAGE_SIZE = 50;
 
-function getSupabaseClient() {
-  return createBrowserSupabaseClient();
-}
-
-function escapeIlikePattern(value: string): string {
-  return value.replace(/[%_\\]/g, "\\$&");
-}
-
-function buildFilteredQuery(filter: InventoryTransactionFilter) {
-  let query = getSupabaseClient()
-    .from(INVENTORY_TRANSACTIONS_TABLE)
-    .select(INVENTORY_TRANSACTIONS_SELECT, { count: "exact" })
-    .order("transaction_at", { ascending: false });
-
-  const partNumber = filter.partNumber.trim();
-  if (partNumber) {
-    query = query.ilike("part_number", `%${escapeIlikePattern(partNumber)}%`);
+async function readJson<T>(res: Response): Promise<T> {
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(
+      typeof (data as { error?: string }).error === "string"
+        ? (data as { error: string }).error
+        : `HTTP ${res.status}`
+    );
   }
-
-  const shelfCode = filter.shelfCode.trim();
-  if (shelfCode) {
-    query = query.ilike("shelf_code", `%${escapeIlikePattern(shelfCode)}%`);
-  }
-
-  if (filter.transactionType) {
-    query = query.eq("transaction_type", filter.transactionType);
-  }
-
-  if (filter.dateFrom) {
-    query = query.gte("transaction_at", `${filter.dateFrom}T00:00:00`);
-  }
-
-  if (filter.dateTo) {
-    query = query.lte("transaction_at", `${filter.dateTo}T23:59:59.999`);
-  }
-
-  return query;
+  return data;
 }
 
 export async function fetchInventoryTransactionsPage(input: {
@@ -60,27 +29,34 @@ export async function fetchInventoryTransactionsPage(input: {
 }): Promise<InventoryTransactionsPage> {
   const page = input.page ?? 0;
   const pageSize = input.pageSize ?? DEFAULT_PAGE_SIZE;
-  const from = page * pageSize;
-  const to = from + pageSize - 1;
+  const params = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  });
+  const f = input.filter;
+  if (f.partNumber.trim()) params.set("partNumber", f.partNumber.trim());
+  if (f.shelfCode.trim()) params.set("shelfCode", f.shelfCode.trim());
+  if (f.transactionType) params.set("transactionType", f.transactionType);
+  if (f.dateFrom) params.set("dateFrom", f.dateFrom);
+  if (f.dateTo) params.set("dateTo", f.dateTo);
 
-  const { data, error, count } = await buildFilteredQuery(input.filter).range(
-    from,
-    to
-  );
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  const res = await authedFetch(`/api/bff/inventory-transactions?${params}`);
+  const body = await readJson<{
+    rows: InventoryTransaction[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }>(res);
 
   return {
-    rows: (data ?? []) as unknown as InventoryTransaction[],
-    total: count ?? 0,
-    page,
-    pageSize,
+    rows: body.rows ?? [],
+    total: body.total ?? 0,
+    page: body.page ?? page,
+    pageSize: body.pageSize ?? pageSize,
   };
 }
 
-/** CSV 出力用：条件一致の全件を Supabase 側でページング取得 */
+/** CSV 出力用：条件一致の全件をページング取得 */
 export async function fetchAllInventoryTransactions(
   filter: InventoryTransactionFilter
 ): Promise<InventoryTransaction[]> {

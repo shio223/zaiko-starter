@@ -319,6 +319,7 @@ export function matchMembersFromOcrText(
   ambiguities: { token: string; candidates: ScheduleMember[] }[];
   note: string;
 } {
+  // 社員マスタの有効メンバー全員を照合対象にする（固定リストなし）
   const active = members.filter((m) => m.is_active);
   if (active.length === 0 || !sectionText.trim()) {
     return {

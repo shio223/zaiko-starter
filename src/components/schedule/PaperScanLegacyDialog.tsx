@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "reac
 import type { LoggerMessage, Worker as OcrWorker } from "tesseract.js";
 import type { ScheduleOcrFormDraft } from "@/components/schedule/ScheduleFormDialog";
 import type { ScheduleMember } from "@/lib/types/schedule";
-import { compareMembers } from "@/lib/utils/schedule";
+import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
 import {
   parseScheduleOcrText,
   type ScheduleOcrDraft,
@@ -128,9 +128,7 @@ export function PaperScanLegacyDialog({
   /** 閉じた・画像を変えたあとに届いた古い読み取り結果を無視するための番号 */
   const runIdRef = useRef(0);
 
-  const selectableMembers = members
-    .filter((m) => m.is_active)
-    .sort(compareMembers);
+  const selectableMembers = getSelectableScheduleMembers(members);
 
   // 画像を差し替えたとき・閉じたときに、前のプレビュー URL を解放する
   useEffect(() => {

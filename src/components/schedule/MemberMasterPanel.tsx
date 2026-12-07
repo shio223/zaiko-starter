@@ -67,7 +67,8 @@ export function MemberMasterPanel() {
       setError("名前を入力してください。");
       return;
     }
-    if (nameExists(name) && !window.confirm(`「${name}」さんはすでに登録されています。もう1人追加しますか？`)) {
+    if (nameExists(name)) {
+      setError(`「${name}」さんはすでに登録されています。重複登録はできません。`);
       return;
     }
     const nextOrder = members.reduce((max, member) => Math.max(max, member.display_order), 0) + 10;
@@ -87,7 +88,8 @@ export function MemberMasterPanel() {
       setEditingId(null);
       return;
     }
-    if (nameExists(name, member.id) && !window.confirm(`「${name}」さんはすでに登録されています。この名前にしますか？`)) {
+    if (nameExists(name, member.id)) {
+      setError(`「${name}」さんはすでに登録されています。別の名前にしてください。`);
       return;
     }
     void run(async () => {
@@ -122,9 +124,9 @@ export function MemberMasterPanel() {
     <div className="mx-auto max-w-4xl">
       <h1 className="mb-2 text-3xl font-bold sm:text-4xl">社員マスタ</h1>
       <p className="mb-5 text-xl text-slate-700">
-        ここに登録した人が、予定の担当者の選択肢に出ます。
+        ここに登録した人が、休み希望・月間予定・今日の配置・検定／研修・突発対応など、すべての担当者選択リストに出ます。
         <br />
-        「非表示」にした人は選択肢に出なくなります（これまでの予定には名前が残ります）。
+        「非表示」にした人は選択肢に出なくなります（これまでの予定には名前が残ります）。同じ名前の重複登録はできません。
       </p>
 
       <div className="mb-5 flex flex-wrap items-stretch gap-3 rounded-2xl border-2 border-emerald-200 bg-white p-4">

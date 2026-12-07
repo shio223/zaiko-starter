@@ -8,7 +8,7 @@ import {
   type Schedule,
   type ScheduleMember,
 } from "@/lib/types/schedule";
-import { compareMembers } from "@/lib/utils/schedule";
+import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
 
 type MemberAssignDialogProps = {
   schedule: Schedule;
@@ -23,9 +23,7 @@ const BUTTON_CLASS =
   "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-5 text-xl font-bold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50";
 
 function placeLabel(schedule: Schedule): string {
-  return schedule.entry_type === "visit"
-    ? scheduleTitle(schedule)
-    : SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type];
+  return scheduleTitle(schedule);
 }
 
 /**
@@ -44,12 +42,9 @@ export function MemberAssignDialog({
   const [error, setError] = useState<string | null>(null);
   const isVisit = schedule.entry_type === "visit";
 
-  // 退職などで無効になった人でも、いま割り当てられていれば外せるように表示する
+  // 社員マスタの有効メンバー全員（非表示でもいま割り当てられていれば残す）
   const choices = useMemo(
-    () =>
-      members
-        .filter((m) => m.is_active || schedule.member_ids.includes(m.id))
-        .sort(compareMembers),
+    () => getSelectableScheduleMembers(members, schedule.member_ids),
     [members, schedule.member_ids]
   );
 

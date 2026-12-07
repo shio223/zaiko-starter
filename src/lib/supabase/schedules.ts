@@ -1,43 +1,29 @@
 /**
  * Supabase スケジュール管理テーブル操作
  *
- * テーブル: schedule_members / schedules / schedule_assignments（016）
- * 在庫系テーブル（products / inventory_transactions など）には触れない。
+ * 読み取り・主要更新は BFF 経由（端末認証／既存ログインをサーバーで検証）。
+ * 一部の補助プローブは移行期間のためブラウザクライアントを残す。
  */
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import type {
   Schedule,
   ScheduleInput,
   ScheduleMember,
 } from "@/lib/types/schedule";
 
-const MEMBERS_TABLE = "schedule_members";
-const SCHEDULES_TABLE = "schedules";
-const SAVE_SCHEDULE_RPC = "save_schedule";
-const SAVE_SCANNED_SCHEDULE_RPC = "save_scanned_schedule";
-const SET_SCHEDULE_RETURNED_RPC = "set_schedule_returned";
-
-const MEMBERS_SELECT = "id,name,display_order,is_active,created_at,updated_at";
-const SCHEDULES_SELECT_BASE =
-  "id,schedule_date,entry_type,customer_name,site_name,equipment_name,inspection_type," +
-  "start_time,end_time,notes,source_type,source_id,returned_at,created_at,updated_at," +
-  "schedule_assignments(member_id)";
-/** 022 適用後に増える列（赤文字メモ） */
-const SCHEDULES_SELECT_WITH_RED = `${SCHEDULES_SELECT_BASE},red_note`;
-
 export const SCHEDULE_TABLES_MISSING_MESSAGE =
   "スケジュール用のテーブルがまだ作成されていません。supabase/migrations/016_create_schedules.sql を Supabase に適用してください。";
 
-function getSupabaseClient() {
-  return createBrowserSupabaseClient();
-}
-
 export const ENTRY_TYPE_MISSING_MESSAGE =
-  "検定・研修を保存できませんでした。supabase/migrations/024_schedule_day_info.sql を Supabase に適用してください。";
+  "この予定区分を保存できませんでした。supabase/migrations/024_schedule_day_info.sql または 027_schedule_entry_type_other.sql を Supabase に適用してください。";
 
 function toScheduleError(error: { message: string; code?: string }): Error {
-  // 024 の適用前は、検定・研修の種類が制約で拒否される
-  if (error.code === "23514" && error.message.includes("schedules_entry_type_check")) {
+  // 024/027 の適用前は、新しい予定区分が制約で拒否される
+  if (
+    error.code === "23514" &&
+    (error.message.includes("schedules_entry_type_check") ||
+      error.message.includes("schedules_other_title_required"))
+  ) {
     return new Error(ENTRY_TYPE_MISSING_MESSAGE);
   }
   const missing =
@@ -66,18 +52,6 @@ type ScheduleRow = Omit<Schedule, "member_ids" | "start_time" | "end_time" | "re
 let redNoteColumn: boolean | null = null;
 let redNoteProbe: Promise<boolean> | null = null;
 
-function isMissingColumnError(error: { message: string; code?: string }, column: string): boolean {
-  return error.code === "42703" || error.code === "PGRST204" || error.message.includes(column);
-}
-
-function isMissingFunctionError(error: { message: string; code?: string }): boolean {
-  return (
-    error.code === "PGRST202" ||
-    error.code === "42883" ||
-    error.message.includes("Could not find the function")
-  );
-}
-
 /** 赤文字メモ（schedules.red_note）を保存できるか。022 適用前は false */
 export async function isRedNoteSupported(): Promise<boolean> {
   if (redNoteColumn !== null) {
@@ -85,12 +59,13 @@ export async function isRedNoteSupported(): Promise<boolean> {
   }
   if (!redNoteProbe) {
     redNoteProbe = (async () => {
-      const { error } = await getSupabaseClient().from(SCHEDULES_TABLE).select("red_note").limit(1);
-      if (error && !isMissingColumnError(error, "red_note")) {
-        redNoteProbe = null; // 通信エラーなどは判定せず、次回やり直す
-        throw toScheduleError(error);
+      const res = await authedFetch("/api/bff/schedules/capabilities");
+      const body = (await res.json()) as { redNoteSupported?: boolean; error?: string };
+      if (!res.ok) {
+        redNoteProbe = null;
+        throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      redNoteColumn = !error;
+      redNoteColumn = Boolean(body.redNoteSupported);
       return redNoteColumn;
     })();
   }
@@ -130,34 +105,37 @@ function toSchedule(row: ScheduleRow): Schedule {
 // 社員マスタ
 // ------------------------------------------------------------
 
+async function readBffJson<T>(res: Response): Promise<T> {
+  const data = (await res.json()) as T & { error?: string; code?: string };
+  if (!res.ok) {
+    throw toScheduleError({
+      message:
+        typeof (data as { error?: string }).error === "string"
+          ? (data as { error: string }).error
+          : `HTTP ${res.status}`,
+      code: (data as { code?: string }).code,
+    });
+  }
+  return data;
+}
+
 /** 表示順で取得（非表示の人も含む。過去の予定に名前を出すため） */
 export async function fetchScheduleMembers(): Promise<ScheduleMember[]> {
-  const { data, error } = await getSupabaseClient()
-    .from(MEMBERS_TABLE)
-    .select(MEMBERS_SELECT)
-    .order("display_order", { ascending: true })
-    .order("name", { ascending: true });
-
-  if (error) {
-    throw toScheduleError(error);
-  }
-  return (data ?? []) as ScheduleMember[];
+  const res = await authedFetch("/api/bff/schedule-members");
+  const body = await readBffJson<{ data: ScheduleMember[] }>(res);
+  return body.data ?? [];
 }
 
 export async function createScheduleMember(
   name: string,
   displayOrder: number
 ): Promise<ScheduleMember> {
-  const { data, error } = await getSupabaseClient()
-    .from(MEMBERS_TABLE)
-    .insert({ name: name.trim(), display_order: displayOrder, is_active: true })
-    .select(MEMBERS_SELECT)
-    .single();
-
-  if (error) {
-    throw toScheduleError(error);
-  }
-  return data as ScheduleMember;
+  const res = await authedFetch("/api/bff/schedule-members", {
+    method: "POST",
+    body: JSON.stringify({ name: name.trim(), display_order: displayOrder }),
+  });
+  const body = await readBffJson<{ data: ScheduleMember }>(res);
+  return body.data;
 }
 
 export async function updateScheduleMember(
@@ -165,14 +143,11 @@ export async function updateScheduleMember(
   patch: Partial<Pick<ScheduleMember, "name" | "display_order" | "is_active">>
 ): Promise<void> {
   const payload = patch.name === undefined ? patch : { ...patch, name: patch.name.trim() };
-  const { error } = await getSupabaseClient()
-    .from(MEMBERS_TABLE)
-    .update(payload)
-    .eq("id", id);
-
-  if (error) {
-    throw toScheduleError(error);
-  }
+  const res = await authedFetch(`/api/bff/schedule-members/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  await readBffJson<{ ok: boolean }>(res);
 }
 
 // ------------------------------------------------------------
@@ -184,28 +159,13 @@ export async function fetchSchedulesInRange(
   fromDate: string,
   toDate: string
 ): Promise<Schedule[]> {
-  const query = (select: string) =>
-    getSupabaseClient()
-      .from(SCHEDULES_TABLE)
-      .select(select)
-      .gte("schedule_date", fromDate)
-      .lte("schedule_date", toDate)
-      .order("schedule_date", { ascending: true })
-      .order("start_time", { ascending: true, nullsFirst: false })
-      .order("created_at", { ascending: true });
-
-  let { data, error } = await query(redNoteColumn === false ? SCHEDULES_SELECT_BASE : SCHEDULES_SELECT_WITH_RED);
-  if (error && redNoteColumn !== false && isMissingColumnError(error, "red_note")) {
-    redNoteColumn = false;
-    ({ data, error } = await query(SCHEDULES_SELECT_BASE));
-  } else if (!error && redNoteColumn === null) {
+  const params = new URLSearchParams({ from: fromDate, to: toDate });
+  const res = await authedFetch(`/api/bff/schedules?${params}`);
+  const body = await readBffJson<{ data: ScheduleRow[] }>(res);
+  if (redNoteColumn === null) {
     redNoteColumn = true;
   }
-
-  if (error) {
-    throw toScheduleError(error);
-  }
-  return ((data ?? []) as unknown as ScheduleRow[]).map(toSchedule);
+  return (body.data ?? []).map(toSchedule);
 }
 
 /** 保存する内容を、DB の対応状況（022 適用の有無）に合わせる */
@@ -226,16 +186,16 @@ export async function saveSchedule(
   input: ScheduleInput,
   id?: string
 ): Promise<string> {
-  const { data, error } = await getSupabaseClient().rpc(SAVE_SCHEDULE_RPC, {
-    p_id: id ?? null,
-    p_schedule: await toSchedulePayload(input),
-    p_member_ids: input.member_ids,
+  const res = await authedFetch("/api/bff/schedules/save", {
+    method: "POST",
+    body: JSON.stringify({
+      id: id ?? null,
+      schedule: await toSchedulePayload(input),
+      memberIds: input.member_ids,
+    }),
   });
-
-  if (error) {
-    throw toScheduleError(error);
-  }
-  return data as string;
+  const body = await readBffJson<{ id: string }>(res);
+  return body.id;
 }
 
 export type ScannedSaveResult = {
@@ -251,13 +211,25 @@ export type ScannedSaveResult = {
  * 同じ scanKey で再送しても（通信エラー後のやり直し・連打）、DB 側で予定は1件だけになる（022 適用後）。
  */
 export async function saveScannedSchedule(scanKey: string, input: ScheduleInput): Promise<ScannedSaveResult> {
-  const { data, error } = await getSupabaseClient().rpc(SAVE_SCANNED_SCHEDULE_RPC, {
-    p_scan_key: scanKey,
-    p_schedule: await toSchedulePayload(input),
-    p_member_ids: input.member_ids,
+  const res = await authedFetch("/api/bff/schedules/scanned", {
+    method: "POST",
+    body: JSON.stringify({
+      scanKey,
+      schedule: await toSchedulePayload(input),
+      memberIds: input.member_ids,
+    }),
   });
-  if (error) {
-    if (isMissingFunctionError(error)) {
+  const body = (await res.json()) as {
+    id?: string;
+    created?: boolean;
+    serverGuarded?: boolean;
+    error?: string;
+    code?: string;
+    missingFunction?: boolean;
+  };
+
+  if (!res.ok) {
+    if (body.missingFunction || res.status === 503) {
       // 022 適用前：通常の登録（画面側で二重登録を防ぐ）
       try {
         return { id: await saveSchedule(input), created: true, serverGuarded: false };
@@ -268,14 +240,17 @@ export async function saveScannedSchedule(scanKey: string, input: ScheduleInput)
         );
       }
     }
-    throw toScheduleError(error);
+    throw toScheduleError({ message: body.error ?? `HTTP ${res.status}`, code: body.code });
   }
-  const rows = (Array.isArray(data) ? data : [data]) as { saved_id: string; was_created: boolean }[];
-  const row = rows[0];
-  if (!row?.saved_id) {
+
+  if (!body.id) {
     throw new Error("予定の登録結果を確認できませんでした。予定一覧を確認してください。");
   }
-  return { id: row.saved_id, created: Boolean(row.was_created), serverGuarded: true };
+  return {
+    id: body.id,
+    created: Boolean(body.created),
+    serverGuarded: body.serverGuarded !== false,
+  };
 }
 
 /**
@@ -287,21 +262,12 @@ export async function setScheduleReturned(
   scheduleId: string,
   returned: boolean
 ): Promise<Pick<Schedule, "id" | "returned_at">> {
-  const { data, error } = await getSupabaseClient().rpc(SET_SCHEDULE_RETURNED_RPC, {
-    p_schedule_id: scheduleId,
-    p_returned: returned,
+  const res = await authedFetch("/api/bff/schedules/returned", {
+    method: "POST",
+    body: JSON.stringify({ scheduleId, returned }),
   });
-
-  if (error) {
-    throw toScheduleError(error);
-  }
-
-  // RETURNS TABLE は通常配列。環境によっては1件オブジェクトになることもある
-  const payload = data as
-    | Pick<Schedule, "id" | "returned_at">
-    | Pick<Schedule, "id" | "returned_at">[]
-    | null;
-  const row = Array.isArray(payload) ? payload[0] : payload;
+  const body = await readBffJson<{ data: Pick<Schedule, "id" | "returned_at"> | null }>(res);
+  const row = body.data;
   if (!row || row.id !== scheduleId) {
     throw new Error("帰社状態の更新結果を確認できませんでした。");
   }
@@ -313,12 +279,8 @@ export async function setScheduleReturned(
 
 /** 予定を削除（担当者の関連は ON DELETE CASCADE で消える） */
 export async function deleteSchedule(id: string): Promise<void> {
-  const { error } = await getSupabaseClient()
-    .from(SCHEDULES_TABLE)
-    .delete()
-    .eq("id", id);
-
-  if (error) {
-    throw toScheduleError(error);
-  }
+  const res = await authedFetch(`/api/bff/schedules/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  await readBffJson<{ ok: boolean }>(res);
 }

@@ -3,6 +3,7 @@
  * ブラウザタブのタイトルや日本語設定を定義
  */
 import type { Metadata } from "next";
+import { AppAuthGate } from "@/components/auth/AppAuthGate";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -17,7 +18,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ja">
-      <body>{children}</body>
+      <body>
+        <AppAuthGate>{children}</AppAuthGate>
+      </body>
     </html>
   );
 }

@@ -1,3 +1,7 @@
+"use client";
+
+import { AdminLogoTap } from "@/components/admin/AdminLogoTap";
+
 /** メインメニューのヘッダー部分（Access版のタイトルバー・ロゴ・オレンジ帯） */
 export function MainMenuHeader() {
   return (
@@ -10,10 +14,12 @@ export function MainMenuHeader() {
           <span className="menu-brand-starter">STARTER</span>
         </div>
         <div className="menu-brand-right">
-          <div className="menu-is-logo">
-            <span className="menu-is-icon">IS</span>
-            <span className="menu-is-text">SYSTEMS</span>
-          </div>
+          <AdminLogoTap>
+            <div className="menu-is-logo">
+              <span className="menu-is-icon">IS</span>
+              <span className="menu-is-text">SYSTEMS</span>
+            </div>
+          </AdminLogoTap>
         </div>
       </div>
 

@@ -19,6 +19,7 @@ const PLACE_TICKET_COLORS: Record<Exclude<ScheduleEntryType, "visit">, string> =
   off: "border-slate-300 bg-slate-100 text-slate-700",
   exam: "border-violet-300 bg-violet-100 text-violet-900",
   training: "border-sky-300 bg-sky-100 text-sky-900",
+  other: "border-amber-300 bg-amber-50 text-amber-950",
 };
 
 /** この幅（px）以上は、これまでと同じ大きさ（等倍）。これより狭いときは、カード全体を縮小する */
@@ -88,7 +89,9 @@ export function ScheduleTicket({ schedule, members, onOpen, width }: ScheduleTic
       >
         <div style={innerStyle} className="min-w-0">
           <div className={`text-[15px] font-bold ${PLACE_TEXT} ${clamp2}`}>
-            {SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}：{names || "—"}
+            {schedule.entry_type === "other"
+              ? `${scheduleTitle(schedule)}：${names || "—"}`
+              : `${SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}：${names || "—"}`}
           </div>
           {timeRange && <div className={`mt-0.5 text-[13px] text-slate-600 ${clamp1}`}>{timeRange}</div>}
         </div>

@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import { AccessPanel } from "@/components/ui/AccessPanel";
 import { AccessButton } from "@/components/ui/AccessButton";
 import { KeyenceManualInputDialog } from "@/components/keyence/KeyenceManualInputDialog";
@@ -279,10 +280,8 @@ export function KeyenceDataTransferPanel() {
           continue;
         }
         try {
-          const res = await fetch("/api/inventory/transactions", {
+          const res = await authedFetch("/api/inventory/transactions", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            credentials: "include",
             body: JSON.stringify({
               partNumber: row.part_number,
               transactionType: row.movement_type,

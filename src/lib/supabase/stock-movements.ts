@@ -1,29 +1,16 @@
 /**
- * 入出庫履歴・在庫更新
- *
- * 入庫/出庫の書き込みは認証付き API Route 経由（service_role → RPC）
+ * 入出庫履歴・在庫更新（BFF / 認証付き API 経由）
  */
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
-import {
-  STOCK_MOVEMENTS_SELECT,
-  STOCK_MOVEMENTS_TABLE,
-} from "@/lib/supabase/stock-movements-schema";
-import { PRODUCTS_TABLE } from "@/lib/supabase/products-schema";
-import { updateProduct } from "@/lib/supabase/client";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import type { InventoryTransaction } from "@/lib/types/inventory-transaction";
-import type { MovementType, StockMovement } from "@/lib/types/stock-movement";
-
-function getSupabaseClient() {
-  return createBrowserSupabaseClient();
-}
+import type { StockMovement } from "@/lib/types/stock-movement";
 
 function toStockMovement(row: InventoryTransaction): StockMovement {
   return {
     id: row.id,
     product_id: row.product_id,
     movement_type: row.transaction_type,
-    quantity:
-      row.transaction_type === "in" ? row.inbound_qty : row.outbound_qty,
+    quantity: row.transaction_type === "in" ? row.inbound_qty : row.outbound_qty,
     quantity_before: row.previous_stock,
     quantity_after: row.current_stock,
     part_number: row.part_number,
@@ -35,6 +22,18 @@ function toStockMovement(row: InventoryTransaction): StockMovement {
   };
 }
 
+async function readJson<T>(res: Response): Promise<T> {
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(
+      typeof (data as { error?: string }).error === "string"
+        ? (data as { error: string }).error
+        : `HTTP ${res.status}`
+    );
+  }
+  return data;
+}
+
 async function callInventoryTransactionApi(input: {
   productId?: string;
   partNumber?: string;
@@ -42,10 +41,8 @@ async function callInventoryTransactionApi(input: {
   quantity: number;
   comment?: string;
 }): Promise<InventoryTransaction> {
-  const res = await fetch("/api/inventory/transactions", {
+  const res = await authedFetch("/api/inventory/transactions", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify({
       productId: input.productId,
       partNumber: input.partNumber,
@@ -54,34 +51,17 @@ async function callInventoryTransactionApi(input: {
       comment: input.comment ?? "",
     }),
   });
-
-  const json = (await res.json()) as {
-    data?: InventoryTransaction;
-    error?: string;
-  };
-
-  if (!res.ok) {
-    throw new Error(json.error ?? "入出庫処理に失敗しました。");
-  }
-
+  const json = await readJson<{ data?: InventoryTransaction }>(res);
   if (!json.data) {
     throw new Error("入出庫処理に失敗しました。");
   }
-
   return json.data;
 }
 
 export async function fetchStockMovements(): Promise<StockMovement[]> {
-  const { data, error } = await getSupabaseClient()
-    .from(STOCK_MOVEMENTS_TABLE)
-    .select(STOCK_MOVEMENTS_SELECT)
-    .order("performed_at", { ascending: false });
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return (data ?? []) as unknown as StockMovement[];
+  const res = await authedFetch("/api/bff/stock-movements");
+  const body = await readJson<{ data: StockMovement[] }>(res);
+  return body.data ?? [];
 }
 
 type PerformStockMovementInput = {
@@ -96,22 +76,19 @@ export async function performStockMovement(
   input: PerformStockMovementInput
 ): Promise<StockMovement> {
   const { productId, movementType, quantity, memo = "" } = input;
-
   if (quantity <= 0) {
     throw new Error("数量は1以上で入力してください。");
   }
-
   const row = await callInventoryTransactionApi({
     productId,
     transactionType: movementType,
     quantity,
     comment: memo.trim(),
   });
-
   return toStockMovement(row);
 }
 
-/** 棚卸確定時の在庫調整（第2段階では従来経路のまま） */
+/** 棚卸確定時の在庫調整 */
 export async function recordInventoryAdjustment(input: {
   productId: string;
   quantityBefore: number;
@@ -121,30 +98,11 @@ export async function recordInventoryAdjustment(input: {
   shelfNumber: string;
   memo?: string;
 }): Promise<void> {
-  const delta = Math.abs(input.quantityAfter - input.quantityBefore);
-  if (delta === 0) {
-    return;
-  }
-
-  await updateProduct(input.productId, { quantity: input.quantityAfter });
-
-  const { error } = await getSupabaseClient()
-    .from(STOCK_MOVEMENTS_TABLE)
-    .insert({
-      product_id: input.productId,
-      movement_type: "adjust" as MovementType,
-      quantity: delta,
-      quantity_before: input.quantityBefore,
-      quantity_after: input.quantityAfter,
-      part_number: input.partNumber,
-      product_name: input.productName,
-      shelf_number: input.shelfNumber,
-      memo: input.memo?.trim() ?? "棚卸調整",
-    });
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  const res = await authedFetch("/api/bff/stock-movements", {
+    method: "POST",
+    body: JSON.stringify({ action: "record-adjust", ...input }),
+  });
+  await readJson<{ ok?: boolean }>(res);
 }
 
 /** KEYENCE取込：品番で入出庫 */
@@ -158,35 +116,23 @@ export async function performStockMovementByPartNumber(input: {
   if (!trimmed) {
     throw new Error("品番が空です。");
   }
-
   const row = await callInventoryTransactionApi({
     partNumber: trimmed,
     transactionType: input.movementType,
     quantity: input.quantity,
     comment: input.memo?.trim() ?? "",
   });
-
   return toStockMovement(row);
 }
 
 /** 品番存在確認（KEYENCE取込用・読取のみ） */
-export async function findProductIdByPartNumber(
-  partNumber: string
-): Promise<string | null> {
+export async function findProductIdByPartNumber(partNumber: string): Promise<string | null> {
   const trimmed = partNumber.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  const { data, error } = await getSupabaseClient()
-    .from(PRODUCTS_TABLE)
-    .select("id")
-    .eq("part_number", trimmed)
-    .limit(1);
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return data?.[0]?.id ?? null;
+  if (!trimmed) return null;
+  const res = await authedFetch("/api/bff/stock-movements", {
+    method: "POST",
+    body: JSON.stringify({ action: "find-product-id", partNumber: trimmed }),
+  });
+  const body = await readJson<{ id: string | null }>(res);
+  return body.id ?? null;
 }
