@@ -15,8 +15,8 @@ export default function RegistrationClaimPage() {
 
   return (
     <main
-      className="flex min-h-dvh items-center justify-center px-4 text-center text-[#475569]"
-      style={{ minHeight: "100dvh" }}
+      className="flex min-h-screen-safe items-center justify-center px-4 text-center text-[#475569]"
+      style={{ minHeight: "100vh" }}
     >
       <div>
         <p className="text-base font-bold">登録用 QR は廃止されました。</p>

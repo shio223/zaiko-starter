@@ -1,8 +1,11 @@
-@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
 /*
  * Zaiko STARTER Web版 グローバルスタイル
  * Access版の見た目を再現（グレー背景・黄色テーブル・立体ボタン）
+ * Tailwind CSS 3.4 + Edge 83 互換を前提
  */
 
 :root {
@@ -32,12 +35,24 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
+  /* Edge 83 は dvh 非対応 → vh を先に書く */
+  min-height: 100vh;
   min-height: 100dvh;
   font-family: "MS UI Gothic", "Meiryo", "Hiragino Kaku Gothic ProN", sans-serif;
   font-size: 14px;
   /* Tailwind Preflight 後も必ず塗りつぶす（透明だと黒抜けに見える） */
   background-color: var(--bg-gray) !important;
   color: #000;
+}
+
+/* ビューポート高さ（vh 先行 + dvh）。Edge 83 でも高さが潰えない */
+.min-h-screen-safe {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.max-h-screen-safe {
+  max-height: 100vh;
+  max-height: 100dvh;
 }
 
 /*

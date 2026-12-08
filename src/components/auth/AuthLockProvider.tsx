@@ -126,9 +126,9 @@ export function AuthLockProvider({ children }: { children: ReactNode }) {
   if (!ready) {
     return (
       <div
-        className="flex min-h-dvh items-center justify-center text-lg"
+        className="flex min-h-screen-safe items-center justify-center text-lg"
         style={{
-          minHeight: "100dvh",
+          minHeight: "100vh",
           background:
             "radial-gradient(ellipse at 50% 42%, #fffefa 0%, #fcf9f2 55%, #f5efe1 100%)",
           color: "#5a4e3f",
@@ -142,7 +142,7 @@ export function AuthLockProvider({ children }: { children: ReactNode }) {
   if (statusError) {
     return (
       <div
-        className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center"
+        className="flex min-h-screen-safe flex-col items-center justify-center gap-3 px-4 text-center"
         style={{
           background:
             "radial-gradient(ellipse at 50% 42%, #fffefa 0%, #fcf9f2 55%, #f5efe1 100%)",

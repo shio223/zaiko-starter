@@ -126,7 +126,7 @@ export function EmergencyDialog({
       }}
     >
       <div
-        className="flex max-h-[100dvh] w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl"
+        className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="border-b-4 border-orange-400 bg-orange-50 px-5 py-4 sm:rounded-t-2xl">

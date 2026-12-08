@@ -4,6 +4,7 @@
  */
 import type { Metadata } from "next";
 import { AppAuthGate } from "@/components/auth/AppAuthGate";
+import { LegacyBrowserCompat } from "@/components/compat/LegacyBrowserCompat";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -19,6 +20,7 @@ export default function RootLayout({
   return (
     <html lang="ja">
       <body>
+        <LegacyBrowserCompat />
         <AppAuthGate>{children}</AppAuthGate>
       </body>
     </html>

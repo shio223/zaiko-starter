@@ -43,10 +43,10 @@ export default function AdminLoginPage() {
 
   return (
     <main
-      className="flex min-h-dvh items-center justify-center px-4 py-8"
+      className="flex min-h-screen-safe items-center justify-center px-4 py-8"
       style={{
         fontFamily: FONT,
-        minHeight: "100dvh",
+        minHeight: "100vh",
         background: "linear-gradient(180deg, #f4f7fb 0%, #e8eef6 100%)",
       }}
     >
