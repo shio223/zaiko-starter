@@ -269,7 +269,7 @@ export function ScheduleFormDialog({
       aria-modal="true"
       aria-labelledby="schedule-dialog-title"
     >
-      <div className="flex max-h-[100dvh] w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl">
+      <div className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <h2 id="schedule-dialog-title" className="text-2xl font-bold sm:text-3xl">
             {editing ? "予定を見る・直す" : "予定を追加"}

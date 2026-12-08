@@ -881,7 +881,7 @@ export function PaperScanDialog({
       }}
     >
       <div
-        className="flex max-h-[100dvh] w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-6xl sm:rounded-2xl"
+        className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-6xl sm:rounded-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">

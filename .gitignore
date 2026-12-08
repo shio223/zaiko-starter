@@ -62,3 +62,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local visual comparison artifacts
+tmp-shots/

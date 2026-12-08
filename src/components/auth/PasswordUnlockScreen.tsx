@@ -59,10 +59,10 @@ export function PasswordUnlockScreen({ onUnlocked }: PasswordUnlockScreenProps) 
 
   return (
     <main
-      className="flex min-h-dvh w-full flex-col items-center justify-center px-4 py-8"
+      className="flex min-h-screen-safe w-full flex-col items-center justify-center px-4 py-8"
       style={{
         fontFamily: LOCK_FONT,
-        minHeight: "100dvh",
+        minHeight: "100vh",
         background:
           "radial-gradient(ellipse at 50% 42%, #fffefa 0%, #fcf9f2 55%, #f5efe1 100%)",
         color: "#3f382f",

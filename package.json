@@ -9,6 +9,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "verify:edge83-css": "node scripts/verify-edge83-css.mjs",
     "verify:ocr": "node scripts/verify-ocr-parse.mjs",
     "export:mdb": "python3 scripts/export_mdb_products.py",
     "import:products:dry-run": "node scripts/import_products_to_supabase.mjs",
@@ -26,17 +27,26 @@
     "sharp": "^0.35.5",
     "tesseract.js": "^7.0.0"
   },
+  "browserslist": [
+    "chrome >= 83",
+    "edge >= 83",
+    "firefox >= 78",
+    "safari >= 13",
+    "ios >= 13",
+    "not dead"
+  ],
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.0",
-    "@tailwindcss/postcss": "^4.0.14",
     "@types/jsbarcode": "^3.11.4",
     "@types/node": "^22.13.10",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.12",
     "@types/react-dom": "^19.0.4",
+    "autoprefixer": "^10.7.1",
     "eslint": "^9.22.0",
     "eslint-config-next": "^15.5.29",
-    "tailwindcss": "^4.0.14",
+    "postcss": "^8.5.34",
+    "tailwindcss": "^3.4.17",
     "typescript": "^5.8.2"
   }
 }

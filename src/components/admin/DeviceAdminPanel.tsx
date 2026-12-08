@@ -162,8 +162,8 @@ export function DeviceAdminPanel() {
   if (!ready) {
     return (
       <div
-        className="flex min-h-dvh items-center justify-center text-[#475569]"
-        style={{ minHeight: "100dvh", background: "#f8fafc" }}
+        className="flex min-h-screen-safe items-center justify-center text-[#475569]"
+        style={{ minHeight: "100vh", background: "#f8fafc" }}
       >
         読み込み中…
       </div>
@@ -172,8 +172,8 @@ export function DeviceAdminPanel() {
 
   return (
     <main
-      className="mx-auto min-h-dvh max-w-5xl px-3 py-4 sm:px-6"
-      style={{ fontFamily: "sans-serif", minHeight: "100dvh", background: "#f8fafc" }}
+      className="mx-auto min-h-screen-safe max-w-5xl px-3 py-4 sm:px-6"
+      style={{ fontFamily: "sans-serif", minHeight: "100vh", background: "#f8fafc" }}
     >
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#cbd5e1] pb-3">
         <div className="flex items-center gap-3">

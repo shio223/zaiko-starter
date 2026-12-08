@@ -137,6 +137,11 @@ export function CameraCapture({ onDone, onCancel, onUseNativeCamera }: CameraCap
       setFrame({ w: Math.floor(videoSize.w * scale), h: Math.floor(videoSize.h * scale) });
     };
     fit();
+    if (typeof ResizeObserver === "undefined") {
+      fit();
+      window.addEventListener("resize", fit);
+      return () => window.removeEventListener("resize", fit);
+    }
     const observer = new ResizeObserver(fit);
     observer.observe(area);
     return () => observer.disconnect();

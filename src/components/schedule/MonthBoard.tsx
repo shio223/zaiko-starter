@@ -131,6 +131,11 @@ export function MonthBoard() {
     }
     const measure = () => setAvailableWidth(element.clientWidth);
     measure();
+    if (typeof ResizeObserver === "undefined") {
+      measure();
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
