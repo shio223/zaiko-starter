@@ -21,42 +21,48 @@ type LockPhase =
   | "returning"
   | "unlocked";
 
-type VehicleConfig = {
+type VehicleLayout = {
   id: VehicleId;
-  src: string;
   /** 見た目の幅（ステージ幅に対する %） */
-  visualWidth: string;
-  /** 操作判定の幅・高さ（見た目より広く、端末でも掴みやすい） */
-  hitWidth: string;
-  hitHeight: string;
+  visualWidthPct: number;
+  visualMinPx: number;
+  /** 操作判定の幅・高さ（% + 下限 px。CSS max() は使わない） */
+  hitWidthPct: number;
+  hitHeightPct: number;
+  hitMinPx: number;
   initial: Point;
-  /** 初期の左右向き（true = 右向き） */
   initialFacingRight: boolean;
 };
 
-/** 初期配置は現状の試作品と同じ位置を維持（画像パスは assetBase から組み立てる） */
-const VEHICLE_LAYOUT: Omit<VehicleConfig, "src">[] = [
+/** 初期配置・見た目比率は現行デザインを維持（正解座標はサーバー側） */
+const VEHICLE_LAYOUT: VehicleLayout[] = [
   {
     id: "forklift",
-    visualWidth: "max(44px, 7.6%)",
-    hitWidth: "max(56px, 10%)",
-    hitHeight: "max(56px, 18%)",
+    visualWidthPct: 7.6,
+    visualMinPx: 44,
+    hitWidthPct: 10,
+    hitHeightPct: 18,
+    hitMinPx: 56,
     initial: { x: 0.42, y: 0.615 },
     initialFacingRight: false,
   },
   {
     id: "delivery",
-    visualWidth: "max(48px, 8.8%)",
-    hitWidth: "max(56px, 12%)",
-    hitHeight: "max(56px, 12%)",
+    visualWidthPct: 8.8,
+    visualMinPx: 48,
+    hitWidthPct: 12,
+    hitHeightPct: 12,
+    hitMinPx: 56,
     initial: { x: 0.728, y: 0.648 },
     initialFacingRight: false,
   },
   {
     id: "kei",
-    visualWidth: "max(28px, 3.3%)",
-    hitWidth: "max(56px, 8%)",
-    hitHeight: "max(56px, 14%)",
+    visualWidthPct: 3.3,
+    visualMinPx: 28,
+    hitWidthPct: 8,
+    hitHeightPct: 14,
+    hitMinPx: 56,
     initial: { x: 0.844, y: 0.292 },
     initialFacingRight: false,
   },
@@ -75,6 +81,11 @@ const BOUNDS = {
   minY: 0.1,
   maxY: 0.88,
 } as const;
+
+const STAGE_ASPECT = 2; // width / height
+const STAGE_CHROME_RESERVE_PX = 185;
+const STAGE_MAX_WIDTH_PX = 1140;
+const STAGE_MIN_WIDTH_PX = 280;
 
 const TAP_MOVE_THRESHOLD_PX = 8;
 const DRIVE_DURATION_MS = 420;
@@ -109,6 +120,49 @@ function initialFacing(): Record<VehicleId, boolean> {
   };
 }
 
+function supportsPointerEvents(): boolean {
+  return typeof window !== "undefined" && "PointerEvent" in window;
+}
+
+function supportsDvh(): boolean {
+  try {
+    return typeof CSS !== "undefined" && CSS.supports("height", "100dvh");
+  } catch {
+    return false;
+  }
+}
+
+function viewportSize(): { width: number; height: number } {
+  const width =
+    window.innerWidth ||
+    document.documentElement.clientWidth ||
+    document.body.clientWidth ||
+    1024;
+  const height =
+    window.innerHeight ||
+    document.documentElement.clientHeight ||
+    document.body.clientHeight ||
+    768;
+  return { width, height };
+}
+
+/** CSS min()/max()/dvh/aspect-ratio に依存しないステージ寸法 */
+function computeStageSize(): { width: number; height: number } {
+  const { width: vw, height: vh } = viewportSize();
+  // 左右 padding（px-2 / sm:px-5）分を差し引く
+  const byViewport = vw - 40;
+  const byHeight = (vh - STAGE_CHROME_RESERVE_PX) * STAGE_ASPECT;
+  const width = Math.max(
+    STAGE_MIN_WIDTH_PX,
+    Math.min(byViewport, STAGE_MAX_WIDTH_PX, byHeight)
+  );
+  const height = width / STAGE_ASPECT;
+  return {
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
 type ForkliftLockPrototypeProps = {
   /** 画像配信ベースURL（登録済み端末用） */
   assetBase?: string;
@@ -122,9 +176,20 @@ type ForkliftLockPrototypeProps = {
   productionMode?: boolean;
 };
 
+type DragState = {
+  vehicleId: VehicleId;
+  pointerId: number | null;
+  startClientX: number;
+  startClientY: number;
+  grabOffsetX: number;
+  grabOffsetY: number;
+  moved: boolean;
+};
+
 /**
  * ロック画面（フェーズ2デザインを維持）
  * - 3台とも同じ操作で移動できるが、正解はサーバー側で車両＋座標を判定
+ * - 古い Edge 向けにステージ寸法と入力イベントをフォールバック
  */
 export function ForkliftLockPrototype({
   assetBase = "/api/proto-lock/asset",
@@ -135,26 +200,31 @@ export function ForkliftLockPrototype({
 }: ForkliftLockPrototypeProps = {}) {
   const stageRef = useRef<HTMLDivElement>(null);
   const animFrameRef = useRef<number | null>(null);
-  const dragStateRef = useRef<{
-    vehicleId: VehicleId;
-    pointerId: number;
-    startClientX: number;
-    startClientY: number;
-    grabOffsetX: number;
-    grabOffsetY: number;
-    moved: boolean;
-  } | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
+  const usePointerRef = useRef(true);
 
+  const [stageSize, setStageSize] = useState({ width: 640, height: 320 });
+  const [viewportMinHeight, setViewportMinHeight] = useState("100vh");
   const [positions, setPositions] = useState<Record<VehicleId, Point>>(initialPositions);
   const positionsRef = useRef(positions);
   const [facingRight, setFacingRight] = useState<Record<VehicleId, boolean>>(initialFacing);
   const [phase, setPhase] = useState<LockPhase>("idle");
+  const phaseRef = useRef(phase);
   const [activeId, setActiveId] = useState<VehicleId | null>(null);
+  const activeIdRef = useRef<VehicleId | null>(null);
   const [bobOffsetPx, setBobOffsetPx] = useState(0);
   const [feedback, setFeedback] = useState<{
     kind: "hint" | "wrong" | "error";
     text: string;
   } | null>(null);
+
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
 
   const updateVehiclePos = useCallback((id: VehicleId, next: Point) => {
     positionsRef.current = { ...positionsRef.current, [id]: next };
@@ -170,6 +240,32 @@ export function ForkliftLockPrototype({
   }, []);
 
   useEffect(() => stopAnimation, [stopAnimation]);
+
+  const refreshStageSize = useCallback(() => {
+    setStageSize(computeStageSize());
+  }, []);
+
+  useEffect(() => {
+    usePointerRef.current = supportsPointerEvents();
+    setViewportMinHeight(supportsDvh() ? "100dvh" : "100vh");
+    refreshStageSize();
+
+    const onResize = () => refreshStageSize();
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => refreshStageSize());
+      ro.observe(document.documentElement);
+    }
+
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+      ro?.disconnect();
+    };
+  }, [refreshStageSize]);
 
   const clientToNormalized = useCallback((clientX: number, clientY: number): Point | null => {
     const stage = stageRef.current;
@@ -241,9 +337,6 @@ export function ForkliftLockPrototype({
         });
 
         if (!res.ok && res.status !== 200) {
-          if (res.status >= 500) {
-            throw new Error(`HTTP ${res.status}`);
-          }
           throw new Error(`HTTP ${res.status}`);
         }
 
@@ -260,7 +353,6 @@ export function ForkliftLockPrototype({
           setActiveId(null);
           setFeedback(null);
           if (data.unlockToken && onUnlocked) {
-            // 短時間メッセージを見せてから業務画面へ
             const token = data.unlockToken;
             window.setTimeout(() => onUnlocked(token), 900);
           }
@@ -274,7 +366,6 @@ export function ForkliftLockPrototype({
           return;
         }
 
-        // 車両違い／位置違いは同じ文言。動かした車両だけ初期位置へ戻す
         setFeedback({
           kind: "wrong",
           text: data.message ?? data.error ?? WRONG_MESSAGE,
@@ -301,122 +392,224 @@ export function ForkliftLockPrototype({
     [animateVehicleTo, onRequiresPassword, onUnlocked, unlockUrl]
   );
 
-  const beginPointerOnVehicle = (
+  const endDragListenersRef = useRef<(() => void) | null>(null);
+
+  const detachDragListeners = useCallback(() => {
+    endDragListenersRef.current?.();
+    endDragListenersRef.current = null;
+  }, []);
+
+  const applyDragMove = useCallback(
+    (clientX: number, clientY: number) => {
+      const drag = dragStateRef.current;
+      if (!drag) return;
+
+      const dist = Math.hypot(clientX - drag.startClientX, clientY - drag.startClientY);
+      if (!drag.moved && dist > TAP_MOVE_THRESHOLD_PX) {
+        drag.moved = true;
+        setPhase("dragging");
+        setFeedback(null);
+      }
+      if (!drag.moved) return;
+
+      const pointerNorm = clientToNormalized(clientX, clientY);
+      if (!pointerNorm) return;
+
+      const next: Point = {
+        x: clamp(pointerNorm.x + drag.grabOffsetX, BOUNDS.minX, BOUNDS.maxX),
+        y: clamp(pointerNorm.y + drag.grabOffsetY, BOUNDS.minY, BOUNDS.maxY),
+      };
+
+      const dx = next.x - positionsRef.current[drag.vehicleId].x;
+      if (Math.abs(dx) > 0.002) {
+        setFacingRight((prev) => ({ ...prev, [drag.vehicleId]: dx > 0 }));
+      }
+      updateVehiclePos(drag.vehicleId, next);
+    },
+    [clientToNormalized, updateVehiclePos]
+  );
+
+  const finishDrag = useCallback(
+    (cancelled: boolean) => {
+      const drag = dragStateRef.current;
+      if (!drag) return;
+      dragStateRef.current = null;
+      detachDragListeners();
+
+      if (cancelled) {
+        setActiveId(null);
+        setPhase("idle");
+        return;
+      }
+
+      if (drag.moved) {
+        void verifyMove(drag.vehicleId, positionsRef.current[drag.vehicleId]);
+        return;
+      }
+
+      if (phaseRef.current === "selected" && activeIdRef.current === drag.vehicleId) {
+        setActiveId(null);
+        setPhase("idle");
+        setFeedback(null);
+      } else {
+        setActiveId(drag.vehicleId);
+        setPhase("selected");
+        setFeedback({
+          kind: "hint",
+          text: "移動する場所をタップしてください。",
+        });
+      }
+    },
+    [detachDragListeners, verifyMove]
+  );
+
+  const attachDragListeners = useCallback(() => {
+    detachDragListeners();
+    const usePointer = usePointerRef.current;
+
+    if (usePointer) {
+      const onMove = (event: PointerEvent) => {
+        const drag = dragStateRef.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        event.preventDefault();
+        applyDragMove(event.clientX, event.clientY);
+      };
+      const onUp = (event: PointerEvent) => {
+        const drag = dragStateRef.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        finishDrag(false);
+      };
+      const onCancel = (event: PointerEvent) => {
+        const drag = dragStateRef.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        finishDrag(true);
+      };
+      window.addEventListener("pointermove", onMove, { passive: false });
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+      endDragListenersRef.current = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+      };
+      return;
+    }
+
+    const onMove = (event: MouseEvent) => {
+      if (!dragStateRef.current) return;
+      event.preventDefault();
+      applyDragMove(event.clientX, event.clientY);
+    };
+    const onUp = () => finishDrag(false);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    endDragListenersRef.current = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [applyDragMove, detachDragListeners, finishDrag]);
+
+  useEffect(() => () => detachDragListeners(), [detachDragListeners]);
+
+  const beginDragOnVehicle = useCallback(
+    (
+      id: VehicleId,
+      clientX: number,
+      clientY: number,
+      pointerId: number | null,
+      target?: HTMLElement | null
+    ) => {
+      const currentPhase = phaseRef.current;
+      if (
+        currentPhase === "driving" ||
+        currentPhase === "checking" ||
+        currentPhase === "returning" ||
+        currentPhase === "unlocked"
+      ) {
+        return;
+      }
+
+      const pointerNorm = clientToNormalized(clientX, clientY);
+      const current = positionsRef.current[id];
+
+      dragStateRef.current = {
+        vehicleId: id,
+        pointerId,
+        startClientX: clientX,
+        startClientY: clientY,
+        grabOffsetX: pointerNorm ? current.x - pointerNorm.x : 0,
+        grabOffsetY: pointerNorm ? current.y - pointerNorm.y : 0,
+        moved: false,
+      };
+      setActiveId(id);
+
+      if (
+        pointerId !== null &&
+        target &&
+        typeof target.setPointerCapture === "function"
+      ) {
+        try {
+          target.setPointerCapture(pointerId);
+        } catch {
+          // 古い環境では capture 失敗があり得る。window リスナーで継続する
+        }
+      }
+
+      attachDragListeners();
+    },
+    [attachDragListeners, clientToNormalized]
+  );
+
+  const handleVehiclePointerDown = (
     id: VehicleId,
     event: React.PointerEvent<HTMLButtonElement>
   ) => {
-    if (
-      phase === "driving" ||
-      phase === "checking" ||
-      phase === "returning" ||
-      phase === "unlocked"
-    ) {
-      return;
-    }
-    if (event.button !== 0 && event.pointerType === "mouse") {
-      return;
-    }
-
+    if (!usePointerRef.current) return;
+    if (event.button !== 0 && event.pointerType === "mouse") return;
     event.stopPropagation();
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-
-    const pointerNorm = clientToNormalized(event.clientX, event.clientY);
-    const current = positionsRef.current[id];
-
-    dragStateRef.current = {
-      vehicleId: id,
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      grabOffsetX: pointerNorm ? current.x - pointerNorm.x : 0,
-      grabOffsetY: pointerNorm ? current.y - pointerNorm.y : 0,
-      moved: false,
-    };
-    setActiveId(id);
+    beginDragOnVehicle(id, event.clientX, event.clientY, event.pointerId, event.currentTarget);
   };
 
-  const handleVehiclePointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const drag = dragStateRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-
-    event.preventDefault();
-    const dist = Math.hypot(
-      event.clientX - drag.startClientX,
-      event.clientY - drag.startClientY
-    );
-
-    if (!drag.moved && dist > TAP_MOVE_THRESHOLD_PX) {
-      drag.moved = true;
-      setPhase("dragging");
-      setFeedback(null);
-    }
-
-    if (!drag.moved) return;
-
-    const pointerNorm = clientToNormalized(event.clientX, event.clientY);
-    if (!pointerNorm) return;
-
-    const next: Point = {
-      x: clamp(pointerNorm.x + drag.grabOffsetX, BOUNDS.minX, BOUNDS.maxX),
-      y: clamp(pointerNorm.y + drag.grabOffsetY, BOUNDS.minY, BOUNDS.maxY),
-    };
-
-    const dx = next.x - positionsRef.current[drag.vehicleId].x;
-    if (Math.abs(dx) > 0.002) {
-      setFacingRight((prev) => ({ ...prev, [drag.vehicleId]: dx > 0 }));
-    }
-    updateVehiclePos(drag.vehicleId, next);
-  };
-
-  const finishVehiclePointer = (
-    event: React.PointerEvent<HTMLButtonElement>,
-    cancelled: boolean
+  const handleVehicleMouseDown = (
+    id: VehicleId,
+    event: React.MouseEvent<HTMLButtonElement>
   ) => {
-    const drag = dragStateRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    dragStateRef.current = null;
-
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-
-    if (cancelled) {
-      setActiveId(null);
-      setPhase("idle");
-      return;
-    }
-
-    if (drag.moved) {
-      void verifyMove(drag.vehicleId, positionsRef.current[drag.vehicleId]);
-      return;
-    }
-
-    // タップ：同じ車両なら選択解除、別車両ならその車両を選択
-    if (phase === "selected" && activeId === drag.vehicleId) {
-      setActiveId(null);
-      setPhase("idle");
-      setFeedback(null);
-    } else {
-      setActiveId(drag.vehicleId);
-      setPhase("selected");
-      setFeedback({
-        kind: "hint",
-        text: "移動する場所をタップしてください。",
-      });
-    }
+    if (usePointerRef.current) return;
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    beginDragOnVehicle(id, event.clientX, event.clientY, null, event.currentTarget);
   };
 
   /** 選択中に建物上をタップ → 短い走行アニメのあと判定 */
   const handleStagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (phase !== "selected" || !activeId) return;
+    if (!usePointerRef.current) return;
+    if (phaseRef.current !== "selected" || !activeIdRef.current) return;
     if (event.button !== 0 && event.pointerType === "mouse") return;
+    if ((event.target as HTMLElement | null)?.closest?.("button")) return;
 
-    // 車両ボタン上のタップは車両側で処理済み
     const dest = clientToNormalized(event.clientX, event.clientY);
     if (!dest) return;
 
-    const movingId = activeId;
+    const movingId = activeIdRef.current;
+    setPhase("driving");
+    setFeedback(null);
+    animateVehicleTo(movingId, dest, DRIVE_DURATION_MS, true, () => {
+      void verifyMove(movingId, dest);
+    });
+  };
+
+  const handleStageMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (usePointerRef.current) return;
+    if (phaseRef.current !== "selected" || !activeIdRef.current) return;
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement | null)?.closest?.("button")) return;
+
+    const dest = clientToNormalized(event.clientX, event.clientY);
+    if (!dest) return;
+
+    const movingId = activeIdRef.current;
     setPhase("driving");
     setFeedback(null);
     animateVehicleTo(movingId, dest, DRIVE_DURATION_MS, true, () => {
@@ -427,6 +620,7 @@ export function ForkliftLockPrototype({
   const handleReset = () => {
     stopAnimation();
     dragStateRef.current = null;
+    detachDragListeners();
     const next = initialPositions();
     positionsRef.current = next;
     setPositions(next);
@@ -437,18 +631,14 @@ export function ForkliftLockPrototype({
   };
 
   const isBusy = phase === "driving" || phase === "checking" || phase === "returning";
-  const vehicles: VehicleConfig[] = VEHICLE_LAYOUT.map((layout) => ({
-    ...layout,
-    src: `${assetBase}/${VEHICLE_FILES[layout.id]}`,
-  }));
 
   return (
     <main
-      className="relative flex min-h-dvh w-full flex-col items-center justify-between overflow-x-hidden select-none"
+      className="relative flex w-full flex-col items-center justify-between overflow-x-hidden select-none"
       style={{
         fontFamily: LOCK_FONT,
         overscrollBehavior: "contain",
-        minHeight: "100dvh",
+        minHeight: viewportMinHeight,
         background:
           "radial-gradient(ellipse at 50% 42%, #fffefa 0%, #fcf9f2 55%, #f5efe1 100%)",
         color: "#3f382f",
@@ -456,7 +646,6 @@ export function ForkliftLockPrototype({
     >
       {productionMode && (
         <div className="absolute right-3 top-3 z-20 opacity-80">
-          {/* 隠し入口用ロゴ。車両配置は変更しない */}
           <AdminLogoTap>
             <CompanyLogoMark compact />
           </AdminLogoTap>
@@ -478,10 +667,12 @@ export function ForkliftLockPrototype({
         <div
           ref={stageRef}
           onPointerDown={handleStagePointerDown}
-          className="relative aspect-[2/1] touch-none"
+          onMouseDown={handleStageMouseDown}
+          className="relative"
           style={{
-            width: "min(calc(100vw - 12px), 1140px, calc((100dvh - 185px) * 2))",
-            minWidth: "280px",
+            width: stageSize.width,
+            height: stageSize.height,
+            touchAction: "none",
             cursor: phase === "selected" ? "pointer" : "default",
           }}
         >
@@ -490,8 +681,14 @@ export function ForkliftLockPrototype({
             src={`${assetBase}/building.png`}
             alt="会社の建物"
             draggable={false}
-            className="pointer-events-none h-full w-full select-none object-fill"
-            style={{ mixBlendMode: "multiply" }}
+            onLoad={refreshStageSize}
+            className="pointer-events-none absolute inset-0 select-none"
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "fill",
+              mixBlendMode: "multiply",
+            }}
           />
 
           {/* パレット（装飾のみ・操作不可） */}
@@ -511,8 +708,7 @@ export function ForkliftLockPrototype({
             }}
           />
 
-          {/* 操作可能な車両3台（見た目・操作演出は統一。名称は画面に出さない） */}
-          {vehicles.map((vehicle) => {
+          {VEHICLE_LAYOUT.map((vehicle) => {
             const pos = positions[vehicle.id];
             const selected = phase === "selected" && activeId === vehicle.id;
             const dragging = phase === "dragging" && activeId === vehicle.id;
@@ -520,8 +716,21 @@ export function ForkliftLockPrototype({
               (phase === "driving" || phase === "returning" || phase === "checking") &&
               activeId === vehicle.id;
             const bob = driving || dragging ? bobOffsetPx : 0;
-            // 操作中の車両を前面に。重なり時は掴んでいる方を優先
             const zIndex = activeId === vehicle.id ? 24 : 20;
+            const src = `${assetBase}/${VEHICLE_FILES[vehicle.id]}`;
+            // 旧 CSS max(minPx, pct%) と同等（pct はヒット領域基準＝従来の包含ブロック）
+            const hitW = Math.max(
+              vehicle.hitMinPx,
+              (vehicle.hitWidthPct / 100) * stageSize.width
+            );
+            const hitH = Math.max(
+              vehicle.hitMinPx,
+              (vehicle.hitHeightPct / 100) * stageSize.height
+            );
+            const visualW = Math.max(
+              vehicle.visualMinPx,
+              (vehicle.visualWidthPct / 100) * hitW
+            );
 
             return (
               <button
@@ -530,16 +739,14 @@ export function ForkliftLockPrototype({
                 aria-label="車両"
                 aria-pressed={selected}
                 disabled={phase === "unlocked"}
-                onPointerDown={(e) => beginPointerOnVehicle(vehicle.id, e)}
-                onPointerMove={handleVehiclePointerMove}
-                onPointerUp={(e) => finishVehiclePointer(e, false)}
-                onPointerCancel={(e) => finishVehiclePointer(e, true)}
+                onPointerDown={(e) => handleVehiclePointerDown(vehicle.id, e)}
+                onMouseDown={(e) => handleVehicleMouseDown(vehicle.id, e)}
                 className="absolute flex items-center justify-center rounded-full bg-transparent p-0 focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400/70"
                 style={{
                   left: `${pos.x * 100}%`,
                   top: `${pos.y * 100}%`,
-                  width: vehicle.hitWidth,
-                  height: vehicle.hitHeight,
+                  width: hitW,
+                  height: hitH,
                   transform: `translate(-50%, -50%) translateY(${bob}px)`,
                   touchAction: "none",
                   cursor: dragging ? "grabbing" : isBusy ? "wait" : "grab",
@@ -564,13 +771,13 @@ export function ForkliftLockPrototype({
 
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={vehicle.src}
+                  src={src}
                   alt=""
                   aria-hidden="true"
                   draggable={false}
                   className="pointer-events-none relative select-none"
                   style={{
-                    width: vehicle.visualWidth,
+                    width: visualW,
                     height: "auto",
                     opacity: 0.96,
                     transform: `${facingRight[vehicle.id] ? "scaleX(-1)" : "scaleX(1)"} ${
@@ -596,9 +803,11 @@ export function ForkliftLockPrototype({
               <p className="text-xl font-bold leading-relaxed text-[#3a4a35] sm:text-3xl">
                 今日も一日よろしくお願いします。
               </p>
-              <p className="mt-2 text-sm text-[#6b6256] sm:text-base">
-                （試作品のため業務画面へは移動しません）
-              </p>
+              {!productionMode && (
+                <p className="mt-2 text-sm text-[#6b6256] sm:text-base">
+                  （試作品のため業務画面へは移動しません）
+                </p>
+              )}
               <button
                 type="button"
                 onClick={handleReset}
@@ -639,7 +848,7 @@ export function ForkliftLockPrototype({
         </div>
       </section>
 
-      <footer className="flex w-full items-center justify-center gap-4 px-4 pb-3 pt-1 text-xs text-[#918574] [@media(max-height:500px)]:pb-1">
+      <footer className="flex w-full items-center justify-center gap-4 px-4 pb-3 pt-1 text-xs text-[#918470] [@media(max-height:500px)]:pb-1">
         {!productionMode && (
           <span>フェーズ2 ローカル試作品（仮判定・業務データ未接続）</span>
         )}
