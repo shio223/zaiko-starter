@@ -10,6 +10,7 @@
     "start": "next start",
     "lint": "next lint",
     "verify:edge83-css": "node scripts/verify-edge83-css.mjs",
+    "verify:readonly-smoke": "node scripts/verify-readonly-smoke.mjs",
     "verify:ocr": "node scripts/verify-ocr-parse.mjs",
     "export:mdb": "python3 scripts/export_mdb_products.py",
     "import:products:dry-run": "node scripts/import_products_to_supabase.mjs",
