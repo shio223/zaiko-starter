@@ -1,11 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AdminLogoTap, CompanyLogoMark } from "@/components/admin/AdminLogoTap";
 import type { DeviceType, OwnershipType } from "@/lib/device-auth/types";
 
 const LOCK_FONT =
   '"Hiragino Maru Gothic ProN", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif';
+
+type ExtensionInfo = {
+  extension: string;
+  displayName: string | null;
+  kind: "fixed" | "free_name";
+};
 
 export type DeviceRegistrationInitialValues = {
   ownershipType?: OwnershipType;
@@ -20,6 +26,10 @@ type DeviceRegistrationScreenProps = {
   initialValues?: DeviceRegistrationInitialValues;
 };
 
+function digitsOnly(value: string): string {
+  return value.replace(/[^\d]/g, "");
+}
+
 export function DeviceRegistrationScreen({
   onRegistered,
   initialValues,
@@ -30,6 +40,7 @@ export function DeviceRegistrationScreen({
   const [externalLineNumber, setExternalLineNumber] = useState(
     initialValues?.externalLineNumber ?? ""
   );
+  const [personalDisplayName, setPersonalDisplayName] = useState("");
   const [deviceType, setDeviceType] = useState<DeviceType>(
     initialValues?.deviceType ?? "smartphone"
   );
@@ -37,8 +48,42 @@ export function DeviceRegistrationScreen({
   const [registrationCode, setRegistrationCode] = useState(
     initialValues?.registrationCode ?? ""
   );
+  const [extensions, setExtensions] = useState<ExtensionInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/auth/device/extensions", {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { extensions?: ExtensionInfo[] };
+        if (!cancelled) setExtensions(data.extensions ?? []);
+      } catch {
+        // マスタ取得失敗時はサーバー側検証に任せる
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const lineDigits = useMemo(
+    () => digitsOnly(externalLineNumber),
+    [externalLineNumber]
+  );
+
+  const matched = useMemo(
+    () => extensions.find((e) => e.extension === lineDigits) ?? null,
+    [extensions, lineDigits]
+  );
+
+  const isFreeName = matched?.kind === "free_name";
+  const autoName = matched && matched.kind === "fixed" ? matched.displayName : null;
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -55,7 +100,11 @@ export function DeviceRegistrationScreen({
         body: JSON.stringify({
           ownershipType,
           externalLineNumber:
-            ownershipType === "personal" ? externalLineNumber : undefined,
+            ownershipType === "personal" ? lineDigits : undefined,
+          personalDisplayName:
+            ownershipType === "personal" && isFreeName
+              ? personalDisplayName
+              : undefined,
           deviceType,
           deviceLabel: ownershipType === "shared" ? deviceLabel : undefined,
           registrationCode,
@@ -129,19 +178,48 @@ export function DeviceRegistrationScreen({
           </fieldset>
 
           {ownershipType === "personal" ? (
-            <label className="flex flex-col gap-1 text-base font-bold">
-              外線番号
-              <input
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                value={externalLineNumber}
-                onChange={(e) => setExternalLineNumber(e.target.value)}
-                disabled={submitting}
-                className="min-h-12 rounded-xl border-2 border-[#d5cbb8] bg-white px-3 text-lg font-normal"
-                required
-              />
-            </label>
+            <>
+              <label className="flex flex-col gap-1 text-base font-bold">
+                内線番号
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={externalLineNumber}
+                  onChange={(e) => setExternalLineNumber(digitsOnly(e.target.value))}
+                  disabled={submitting}
+                  className="min-h-12 rounded-xl border-2 border-[#d5cbb8] bg-white px-3 text-lg font-normal"
+                  required
+                />
+              </label>
+              <p className="text-sm font-bold text-[#6b5e4e]">
+                内線番号がない方は 55 を入力してください。
+              </p>
+              {autoName && (
+                <p className="rounded-xl border border-[#d5cbb8] bg-[#fffdf8] px-3 py-3 text-base font-bold">
+                  氏名: {autoName}
+                </p>
+              )}
+              {isFreeName && (
+                <label className="flex flex-col gap-1 text-base font-bold">
+                  氏名（必須）
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={personalDisplayName}
+                    onChange={(e) => setPersonalDisplayName(e.target.value)}
+                    disabled={submitting}
+                    className="min-h-12 rounded-xl border-2 border-[#d5cbb8] bg-white px-3 text-lg font-normal"
+                    required
+                  />
+                </label>
+              )}
+              {lineDigits && !matched && (
+                <p className="text-sm font-bold text-[#9f3a38]">
+                  この内線番号は登録マスタにありません。
+                </p>
+              )}
+            </>
           ) : (
             <label className="flex flex-col gap-1 text-base font-bold">
               端末の管理用名称
@@ -179,7 +257,7 @@ export function DeviceRegistrationScreen({
               type="text"
               autoComplete="one-time-code"
               value={registrationCode}
-              onChange={(e) => setRegistrationCode(e.target.value.toUpperCase())}
+              onChange={(e) => setRegistrationCode(e.target.value)}
               disabled={submitting}
               className="min-h-12 rounded-xl border-2 border-[#d5cbb8] bg-white px-3 text-lg font-normal tracking-widest"
               required

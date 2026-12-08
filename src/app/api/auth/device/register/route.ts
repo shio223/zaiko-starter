@@ -14,6 +14,7 @@ import type { DeviceType, OwnershipType } from "@/lib/device-auth/types";
 type Body = {
   ownershipType?: string;
   externalLineNumber?: string;
+  personalDisplayName?: string;
   deviceType?: string;
   deviceLabel?: string;
   registrationCode?: string;
@@ -56,6 +57,7 @@ export async function POST(request: Request) {
   const result = await registerDevice({
     ownershipType,
     externalLineNumber: body.externalLineNumber,
+    personalDisplayName: body.personalDisplayName,
     deviceType,
     deviceLabel: body.deviceLabel,
     registrationCode: body.registrationCode ?? "",

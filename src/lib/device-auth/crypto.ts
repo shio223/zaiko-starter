@@ -33,6 +33,11 @@ export function safeEqualHex(a: string, b: string): boolean {
   }
 }
 
+/** 平文秘密の比較（長さを揃えてから timingSafeEqual） */
+export function safeEqualSecret(a: string, b: string): boolean {
+  return safeEqualHex(hashSecret(a), hashSecret(b));
+}
+
 export function normalizeExternalLine(value: string): string {
   // 全角数字→半角、前後空白除去。桁数制限は設けない（要件）
   return value

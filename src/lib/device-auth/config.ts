@@ -50,6 +50,22 @@ export function getRegistrationCodeTtlMinutes(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 5;
 }
 
+/**
+ * 全員共通の登録用認証コード（サーバー専用）。
+ * フロント／Git に平文を書かない。未設定なら登録不可。
+ */
+export function getSharedRegistrationCode(): string {
+  const value = (process.env.DEVICE_REGISTRATION_SHARED_CODE ?? "").trim();
+  if (!value) {
+    throw new Error("DEVICE_REGISTRATION_SHARED_CODE is not configured");
+  }
+  return value;
+}
+
+export function isSharedRegistrationCodeConfigured(): boolean {
+  return Boolean((process.env.DEVICE_REGISTRATION_SHARED_CODE ?? "").trim());
+}
+
 export function getDeviceRegistrationDays(): number {
   const raw = Number(process.env.DEVICE_REGISTRATION_DAYS ?? "90");
   return Number.isFinite(raw) && raw > 0 ? raw : 90;

@@ -8,6 +8,7 @@ type DeviceRow = {
   id: string;
   ownershipType: "personal" | "shared";
   externalLineNumber: string | null;
+  registeredDisplayName: string;
   deviceLabel: string;
   deviceType: string;
   status: "active" | "revoked";
@@ -44,13 +45,6 @@ export function DeviceAdminPanel() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [devices, setDevices] = useState<DeviceRow[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [issueOpen, setIssueOpen] = useState(false);
-  const [issued, setIssued] = useState<{
-    id: string;
-    code: string;
-    expiresAt: string;
-    claimPath: string;
-  } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -109,7 +103,11 @@ export function DeviceAdminPanel() {
   };
 
   const revoke = async (id: string) => {
-    if (!window.confirm("この端末の登録を解除しますか？\n解除後は業務データにアクセスできなくなります。")) {
+    if (
+      !window.confirm(
+        "この端末の登録を解除しますか？\n解除後は業務データにアクセスできなくなります。"
+      )
+    ) {
       return;
     }
     setBusyId(id);
@@ -208,29 +206,10 @@ export function DeviceAdminPanel() {
         </section>
       )}
 
-      <div className="mb-4">
-        <button
-          type="button"
-          className="min-h-12 w-full rounded-xl bg-[#1e40af] text-base font-bold text-white sm:w-auto sm:px-6"
-          onClick={() => {
-            setIssued(null);
-            setIssueOpen(true);
-          }}
-        >
-          ＋ 新規端末登録
-        </button>
-      </div>
-
-      {issueOpen && (
-        <IssueCodePanel
-          issued={issued}
-          onIssued={setIssued}
-          onClose={() => {
-            setIssueOpen(false);
-            setIssued(null);
-          }}
-        />
-      )}
+      <p className="mb-4 rounded-xl border border-[#cbd5e1] bg-white px-3 py-3 text-sm text-[#334155]">
+        新規端末の登録は各端末の初回画面から行います。共通の登録用認証コードを入力してください（都度発行・QR
+        は廃止済み）。不正な端末は下の一覧から登録解除できます。
+      </p>
 
       <section className="flex flex-col gap-3">
         {devices.length === 0 ? (
@@ -241,7 +220,12 @@ export function DeviceAdminPanel() {
           devices.map((d) => {
             const title =
               d.ownershipType === "personal"
-                ? d.externalLineNumber ?? "（外線なし）"
+                ? [
+                    d.externalLineNumber ? `内線 ${d.externalLineNumber}` : null,
+                    d.registeredDisplayName || d.deviceLabel || null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ／ ") || "（未設定）"
                 : d.deviceLabel || "（名称なし）";
             return (
               <article
@@ -263,9 +247,7 @@ export function DeviceAdminPanel() {
                   <div>最終利用: {formatDt(d.lastUsedAt)}</div>
                   <div>有効期限: {formatDt(d.expiresAt)}</div>
                   <div>連続失敗: {d.failedUnlockAttempts} 回</div>
-                  <div>
-                    パスワード待ち: {d.requiresPassword ? "はい" : "いいえ"}
-                  </div>
+                  <div>パスワード待ち: {d.requiresPassword ? "はい" : "いいえ"}</div>
                 </dl>
                 {d.status === "active" && (
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -340,196 +322,5 @@ function StatusBadge({
     <span className="rounded-full bg-[#dcfce7] px-3 py-1 text-xs font-bold text-[#166534]">
       有効
     </span>
-  );
-}
-
-function IssueCodePanel({
-  issued,
-  onIssued,
-  onClose,
-}: {
-  issued: { id: string; code: string; expiresAt: string; claimPath: string } | null;
-  onIssued: (v: { id: string; code: string; expiresAt: string; claimPath: string }) => void;
-  onClose: () => void;
-}) {
-  const [ownershipType, setOwnershipType] = useState<"personal" | "shared">("personal");
-  const [externalLineNumber, setExternalLineNumber] = useState("");
-  const [deviceLabel, setDeviceLabel] = useState("");
-  const [deviceType, setDeviceType] = useState("smartphone");
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSubmitting(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/admin/registration-codes", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ownershipType,
-          externalLineNumber:
-            ownershipType === "personal" ? externalLineNumber : undefined,
-          deviceLabel: ownershipType === "shared" ? deviceLabel : undefined,
-          deviceType,
-        }),
-      });
-      const data = (await res.json()) as {
-        error?: string;
-        id?: string;
-        code?: string;
-        expiresAt?: string;
-        claimPath?: string;
-      };
-      if (!res.ok || !data.id || !data.code || !data.expiresAt || !data.claimPath) {
-        setError(data.error ?? "発行に失敗しました。");
-        setSubmitting(false);
-        return;
-      }
-      onIssued({
-        id: data.id,
-        code: data.code,
-        expiresAt: data.expiresAt,
-        claimPath: data.claimPath,
-      });
-      setSubmitting(false);
-    } catch {
-      setError("通信エラーが発生しました。");
-      setSubmitting(false);
-    }
-  };
-
-  const revokeCode = async () => {
-    if (!issued) return;
-    await fetch(`/api/admin/registration-codes?id=${encodeURIComponent(issued.id)}`, {
-      method: "DELETE",
-      credentials: "include",
-    });
-    onClose();
-  };
-
-  const copyCode = async () => {
-    if (!issued) return;
-    try {
-      await navigator.clipboard.writeText(issued.code);
-    } catch {
-      // ignore
-    }
-  };
-
-  return (
-    <section className="mb-4 rounded-xl border border-[#93c5fd] bg-[#eff6ff] p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-lg font-bold text-[#1e3a5f]">新規端末登録</h2>
-        <button type="button" className="text-sm font-bold text-[#334155]" onClick={onClose}>
-          閉じる
-        </button>
-      </div>
-
-      {!issued ? (
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <fieldset className="flex flex-col gap-1">
-            <legend className="text-sm font-bold">利用区分</legend>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
-                checked={ownershipType === "personal"}
-                onChange={() => setOwnershipType("personal")}
-              />
-              個人端末
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
-                checked={ownershipType === "shared"}
-                onChange={() => setOwnershipType("shared")}
-              />
-              共用端末
-            </label>
-          </fieldset>
-          {ownershipType === "personal" ? (
-            <label className="flex flex-col gap-1 text-sm font-bold">
-              外線番号
-              <input
-                className="min-h-11 rounded-lg border border-[#cbd5e1] px-3 font-normal"
-                value={externalLineNumber}
-                onChange={(e) => setExternalLineNumber(e.target.value)}
-                required
-              />
-            </label>
-          ) : (
-            <label className="flex flex-col gap-1 text-sm font-bold">
-              共用端末名称
-              <input
-                className="min-h-11 rounded-lg border border-[#cbd5e1] px-3 font-normal"
-                value={deviceLabel}
-                onChange={(e) => setDeviceLabel(e.target.value)}
-                required
-              />
-            </label>
-          )}
-          <label className="flex flex-col gap-1 text-sm font-bold">
-            端末の種類
-            <select
-              className="min-h-11 rounded-lg border border-[#cbd5e1] px-3 font-normal"
-              value={deviceType}
-              onChange={(e) => setDeviceType(e.target.value)}
-            >
-              <option value="smartphone">スマートフォン</option>
-              <option value="tablet">タブレット</option>
-              <option value="pc">パソコン</option>
-              <option value="other">その他</option>
-            </select>
-          </label>
-          {error && <p className="text-sm font-bold text-[#b91c1c]">{error}</p>}
-          <button
-            type="submit"
-            disabled={submitting}
-            className="min-h-11 rounded-lg bg-[#1e40af] font-bold text-white disabled:opacity-60"
-          >
-            {submitting ? "発行中…" : "登録コードを発行"}
-          </button>
-        </form>
-      ) : (
-        <div className="flex flex-col items-center gap-3">
-          <p className="text-sm text-[#334155]">登録用認証コード（有効期限 5 分・一回限り）</p>
-          <p className="font-mono text-3xl font-bold tracking-widest text-[#0f172a]">
-            {issued.code}
-          </p>
-          <p className="text-xs text-[#64748b]">
-            有効期限: {formatDt(issued.expiresAt)}
-          </p>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={`/api/admin/registration-codes/qr?claimId=${encodeURIComponent(issued.id)}`}
-            alt="登録用QRコード"
-            width={220}
-            height={220}
-            className="rounded-lg border border-[#cbd5e1] bg-white p-2"
-          />
-          <p className="max-w-sm text-center text-xs text-[#64748b]">
-            QR は登録画面を開くためのものです。業務画面の解除には使えません。
-          </p>
-          <div className="flex flex-wrap justify-center gap-2">
-            <button
-              type="button"
-              className="min-h-10 rounded-lg bg-[#0f766e] px-4 text-sm font-bold text-white"
-              onClick={() => void copyCode()}
-            >
-              コードをコピー
-            </button>
-            <button
-              type="button"
-              className="min-h-10 rounded-lg border border-[#dc2626] px-4 text-sm font-bold text-[#b91c1c]"
-              onClick={() => void revokeCode()}
-            >
-              発行済みコードを無効化
-            </button>
-          </div>
-        </div>
-      )}
-    </section>
   );
 }

@@ -35,6 +35,7 @@ export async function GET(request: Request) {
         id: d.id,
         ownershipType: d.ownership_type,
         externalLineNumber: d.external_line_number,
+        registeredDisplayName: d.registered_display_name ?? "",
         deviceLabel: d.device_label,
         deviceType: d.device_type,
         status: d.status,

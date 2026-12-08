@@ -73,6 +73,7 @@ export const memoryDeviceStore = {
       token_hash: input.token_hash,
       ownership_type: input.ownership_type,
       external_line_number: input.external_line_number,
+      registered_display_name: input.registered_display_name ?? "",
       device_type: input.device_type,
       device_label: input.device_label,
       status: input.status ?? "active",

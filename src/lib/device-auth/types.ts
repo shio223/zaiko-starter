@@ -7,6 +7,8 @@ export type RegisteredDevice = {
   token_hash: string;
   ownership_type: OwnershipType;
   external_line_number: string | null;
+  /** 個人端末の登録時氏名（内線マスタまたは55手入力）。既存行は空文字可 */
+  registered_display_name?: string;
   device_type: DeviceType;
   device_label: string;
   status: DeviceStatus;

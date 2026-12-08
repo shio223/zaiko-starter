@@ -7,9 +7,11 @@ import {
   getRegistrationCodeTtlMinutes,
   getRegistrationLockMinutes,
   getRegistrationMaxAttempts,
+  getSharedRegistrationCode,
   getUnlockAbsoluteHours,
   getUnlockIdleMinutes,
   getUnlockMaxAttempts,
+  isSharedRegistrationCodeConfigured,
   UNLOCK_HEADER_NAME,
 } from "@/lib/device-auth/config";
 import {
@@ -17,7 +19,12 @@ import {
   hashSecret,
   normalizeExternalLine,
   randomToken,
+  safeEqualSecret,
 } from "@/lib/device-auth/crypto";
+import {
+  normalizeExtensionInput,
+  resolveExtensionEntry,
+} from "@/lib/device-auth/extension-directory";
 import { getDeviceStore } from "@/lib/device-auth/store";
 import type {
   DeviceType,
@@ -46,6 +53,8 @@ function addHours(date: Date, hours: number): Date {
 export type RegisterDeviceInput = {
   ownershipType: OwnershipType;
   externalLineNumber?: string;
+  /** 内線 55（free_name）のとき必須。fixed ではサーバーがマスタ名を使う */
+  personalDisplayName?: string;
   deviceType: DeviceType;
   deviceLabel?: string;
   registrationCode: string;
@@ -181,12 +190,13 @@ export async function registerDevice(
   input: RegisterDeviceInput
 ): Promise<RegisterDeviceResult> {
   const store = getDeviceStore();
-  const codeNorm = input.registrationCode.trim().toUpperCase();
+  const codePlain = input.registrationCode.trim();
   const line =
     input.ownershipType === "personal"
-      ? normalizeExternalLine(input.externalLineNumber ?? "")
+      ? normalizeExtensionInput(input.externalLineNumber ?? "")
       : null;
   const label = (input.deviceLabel ?? "").trim();
+  const freeName = (input.personalDisplayName ?? "").trim();
 
   if (input.ownershipType === "personal" && !line) {
     return { ok: false, code: "invalid", message: "入力内容を確認してください。" };
@@ -194,8 +204,16 @@ export async function registerDevice(
   if (input.ownershipType === "shared" && !label) {
     return { ok: false, code: "invalid", message: "入力内容を確認してください。" };
   }
-  if (!codeNorm) {
+  if (!codePlain) {
     return { ok: false, code: "invalid", message: "入力内容を確認してください。" };
+  }
+
+  if (!isSharedRegistrationCodeConfigured()) {
+    return {
+      ok: false,
+      code: "invalid",
+      message: "認証の設定が完了していません。",
+    };
   }
 
   const ipRate = await checkAndBumpRate(
@@ -228,8 +246,18 @@ export async function registerDevice(
     }
   }
 
-  const open = await store.findOpenCodeByHash(hashSecret(codeNorm));
-  if (!open) {
+  let expectedCode: string;
+  try {
+    expectedCode = getSharedRegistrationCode();
+  } catch {
+    return {
+      ok: false,
+      code: "invalid",
+      message: "認証の設定が完了していません。",
+    };
+  }
+
+  if (!safeEqualSecret(codePlain, expectedCode)) {
     return {
       ok: false,
       code: "invalid",
@@ -237,31 +265,32 @@ export async function registerDevice(
     };
   }
 
-  if (new Date(open.expires_at).getTime() < Date.now()) {
-    return {
-      ok: false,
-      code: "expired",
-      message: "登録コードまたは入力内容を確認してください。",
-    };
-  }
+  let registeredDisplayName = "";
+  let deviceLabel = label;
 
-  if (open.ownership_type !== input.ownershipType) {
-    return {
-      ok: false,
-      code: "invalid",
-      message: "登録コードまたは入力内容を確認してください。",
-    };
-  }
-
-  if (
-    open.ownership_type === "personal" &&
-    normalizeExternalLine(open.external_line_number ?? "") !== line
-  ) {
-    return {
-      ok: false,
-      code: "invalid",
-      message: "登録コードまたは入力内容を確認してください。",
-    };
+  if (input.ownershipType === "personal") {
+    const entry = await resolveExtensionEntry(line!);
+    if (!entry || !entry.isActive) {
+      return {
+        ok: false,
+        code: "invalid",
+        message: "登録されていない内線番号です。番号を確認してください。",
+      };
+    }
+    if (entry.kind === "free_name") {
+      if (!freeName) {
+        return {
+          ok: false,
+          code: "invalid",
+          message: "氏名を入力してください。",
+        };
+      }
+      registeredDisplayName = freeName;
+      deviceLabel = freeName;
+    } else {
+      registeredDisplayName = entry.displayName;
+      deviceLabel = entry.displayName;
+    }
   }
 
   const deviceToken = randomToken(32);
@@ -271,36 +300,23 @@ export async function registerDevice(
     token_hash: hashSecret(deviceToken),
     ownership_type: input.ownershipType,
     external_line_number: line,
+    registered_display_name: registeredDisplayName,
     device_type: input.deviceType,
-    device_label:
-      input.ownershipType === "shared" ? label : open.device_label || label,
-    registered_by: open.created_by,
+    device_label: deviceLabel,
+    registered_by: null,
     expires_at: expiresAt.toISOString(),
   });
 
-  const consumed = await store.consumeCode(open.id, device.id);
-  if (!consumed) {
-    // 同時使用で負けた場合: 作った端末を即失効
-    await store.updateDevice(device.id, {
-      status: "revoked",
-      revoked_at: new Date().toISOString(),
-      revoked_reason: "registration_race",
-    });
-    return {
-      ok: false,
-      code: "conflict",
-      message: "登録コードまたは入力内容を確認してください。",
-    };
-  }
-
   await store.addAudit({
     event_type: "device_registered",
-    actor_user_id: open.created_by,
+    actor_user_id: null,
     device_id: device.id,
     external_line_number: line,
     detail: {
       ownership_type: device.ownership_type,
       device_type: device.device_type,
+      registration_mode: "shared_code",
+      registered_display_name: registeredDisplayName || null,
     },
   });
 
