@@ -5,12 +5,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { DeviceRegistrationScreen } from "@/components/auth/DeviceRegistrationScreen";
 import { PasswordUnlockScreen } from "@/components/auth/PasswordUnlockScreen";
 import { ForkliftLockPrototype } from "@/components/proto/ForkliftLockPrototype";
+import { publishUnlockToken } from "@/lib/api/authed-fetch";
 
 type AuthLockContextValue = {
   unlockToken: string | null;
@@ -35,18 +37,61 @@ type StatusResponse = {
   requiresPassword?: boolean;
 };
 
+type AuthLockProviderProps = {
+  children: ReactNode;
+  /**
+   * 移行期間: 旧ログイン（is_app_user）でロックをスキップする。
+   * AppAuthGate 側で Provider を付け外しせず prop で切り、解除トークン状態の消失を防ぐ。
+   */
+  legacyBypass?: boolean;
+};
+
 /**
  * 端末登録・ロック解除ゲート
  * - 解除トークンはメモリのみ（Cookie / localStorage に保存しない）
  * - 再読み込み・新しいタブでは必ず再ロック
  * - 5回不正解後はサーバー管理の requiresPassword で ID・パスワード画面へ
  */
-export function AuthLockProvider({ children }: { children: ReactNode }) {
+export function AuthLockProvider({
+  children,
+  legacyBypass = false,
+}: AuthLockProviderProps) {
   const [ready, setReady] = useState(false);
   const [registered, setRegistered] = useState(false);
   const [requiresPassword, setRequiresPassword] = useState(false);
   const [unlockToken, setUnlockToken] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const mountCountRef = useRef(0);
+
+  useEffect(() => {
+    mountCountRef.current += 1;
+    if (process.env.NODE_ENV === "development") {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has("lockDebug")) {
+          console.info(
+            "[AuthLockProvider] mount",
+            mountCountRef.current,
+            "(token/auth secrets not logged)"
+          );
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return () => {
+      if (process.env.NODE_ENV === "development") {
+        try {
+          const params = new URLSearchParams(window.location.search);
+          if (params.has("lockDebug")) {
+            console.info("[AuthLockProvider] unmount", mountCountRef.current);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     const controller = new AbortController();
@@ -91,6 +136,7 @@ export function AuthLockProvider({ children }: { children: ReactNode }) {
 
     const handler = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        publishUnlockToken(null);
         setUnlockToken(null);
       }
     };
@@ -102,8 +148,16 @@ export function AuthLockProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshStatus]);
 
+  /** 業務 API が参照できるよう、state 更新前にトークンを公開する */
+  const acceptUnlockToken = useCallback((token: string) => {
+    publishUnlockToken(token);
+    setRequiresPassword(false);
+    setUnlockToken(token);
+  }, []);
+
   const lockNow = useCallback(async () => {
     const token = unlockToken;
+    publishUnlockToken(null);
     setUnlockToken(null);
     try {
       await fetch("/api/auth/device/lock", {
@@ -122,6 +176,12 @@ export function AuthLockProvider({ children }: { children: ReactNode }) {
     lockNow,
     isUnlocked: Boolean(unlockToken),
   };
+
+  if (legacyBypass) {
+    return (
+      <AuthLockContext.Provider value={value}>{children}</AuthLockContext.Provider>
+    );
+  }
 
   if (!ready) {
     return (
@@ -166,6 +226,7 @@ export function AuthLockProvider({ children }: { children: ReactNode }) {
       <AuthLockContext.Provider value={value}>
         <DeviceRegistrationScreen
           onRegistered={() => {
+            publishUnlockToken(null);
             setRegistered(true);
             setUnlockToken(null);
           }}
@@ -177,12 +238,7 @@ export function AuthLockProvider({ children }: { children: ReactNode }) {
   if (!unlockToken && requiresPassword) {
     return (
       <AuthLockContext.Provider value={value}>
-        <PasswordUnlockScreen
-          onUnlocked={(token) => {
-            setRequiresPassword(false);
-            setUnlockToken(token);
-          }}
-        />
+        <PasswordUnlockScreen onUnlocked={acceptUnlockToken} />
       </AuthLockContext.Provider>
     );
   }
@@ -194,10 +250,7 @@ export function AuthLockProvider({ children }: { children: ReactNode }) {
           assetBase="/api/auth/device/asset"
           unlockUrl="/api/auth/device/unlock"
           productionMode
-          onUnlocked={(token) => {
-            setRequiresPassword(false);
-            setUnlockToken(token);
-          }}
+          onUnlocked={acceptUnlockToken}
           onRequiresPassword={() => {
             setRequiresPassword(true);
           }}

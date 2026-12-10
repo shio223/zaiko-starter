@@ -445,12 +445,21 @@ export function ForkliftLockPrototype({
         }
 
         if (data.matched === true) {
+          if (!data.unlockToken) {
+            setPhase("idle");
+            setActiveId(null);
+            setFeedback({
+              kind: "error",
+              text: "解除には成功しましたが、続行に必要な情報を受け取れませんでした。再読み込みしてもう一度お試しください。",
+            });
+            return;
+          }
           setPhase("unlocked");
           setActiveId(null);
           setFeedback(null);
-          if (data.unlockToken && onUnlocked) {
-            const token = data.unlockToken;
-            window.setTimeout(() => onUnlocked(token), 900);
+          // 遅延せずトークンを親へ渡す（業務 API 公開は acceptUnlockToken / UnlockTokenBridge 側）
+          if (onUnlocked) {
+            onUnlocked(data.unlockToken);
           }
           return;
         }
@@ -1055,17 +1064,19 @@ export function ForkliftLockPrototype({
                 今日も一日よろしくお願いします。
               </p>
               {!productionMode && (
-                <p className="mt-2 text-sm text-[#6b6256] sm:text-base">
-                  （試作品のため業務画面へは移動しません）
-                </p>
+                <>
+                  <p className="mt-2 text-sm text-[#6b6256] sm:text-base">
+                    （試作品のため業務画面へは移動しません）
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="mt-4 rounded-full bg-[#6d8764] px-6 py-2.5 text-base font-bold text-white shadow-sm transition hover:bg-[#5c7454] active:scale-95"
+                  >
+                    もう一度試す
+                  </button>
+                </>
               )}
-              <button
-                type="button"
-                onClick={handleReset}
-                className="mt-4 rounded-full bg-[#6d8764] px-6 py-2.5 text-base font-bold text-white shadow-sm transition hover:bg-[#5c7454] active:scale-95"
-              >
-                もう一度試す
-              </button>
             </div>
           )}
         </div>

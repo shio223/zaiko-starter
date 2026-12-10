@@ -1,9 +1,14 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { AuthLockProvider, useAuthLock } from "@/components/auth/AuthLockProvider";
-import { setUnlockTokenProvider } from "@/lib/api/authed-fetch";
+import { publishUnlockToken } from "@/lib/api/authed-fetch";
 import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
@@ -17,13 +22,31 @@ function isRegistrationClaimPath(pathname: string): boolean {
   return pathname.startsWith("/r/");
 }
 
-function UnlockTokenBridge({ children }: { children: ReactNode }) {
+/**
+ * 解除トークンを業務 API 向けに公開してから children をマウントする。
+ * useEffect 順による 401 競合を避けるため useLayoutEffect + ゲートを使う（render 中の副作用はしない）。
+ */
+function UnlockTokenBridge({
+  children,
+  legacyBypass,
+}: {
+  children: ReactNode;
+  legacyBypass: boolean;
+}) {
   const { unlockToken, lockNow } = useAuthLock();
+  const [apiReady, setApiReady] = useState(false);
 
-  useEffect(() => {
-    setUnlockTokenProvider(() => unlockToken);
-    return () => setUnlockTokenProvider(() => null);
-  }, [unlockToken]);
+  useLayoutEffect(() => {
+    publishUnlockToken(unlockToken);
+    setApiReady(Boolean(unlockToken) || legacyBypass);
+  }, [unlockToken, legacyBypass]);
+
+  useLayoutEffect(() => {
+    return () => {
+      publishUnlockToken(null);
+      setApiReady(false);
+    };
+  }, []);
 
   useEffect(() => {
     const onAuthRequired = () => {
@@ -32,6 +55,31 @@ function UnlockTokenBridge({ children }: { children: ReactNode }) {
     window.addEventListener("zaiko:auth-required", onAuthRequired);
     return () => window.removeEventListener("zaiko:auth-required", onAuthRequired);
   }, [lockNow]);
+
+  if (legacyBypass) {
+    return <>{children}</>;
+  }
+
+  // トークン公開が layout で終わるまで業務画面（children）を出さない
+  if (unlockToken && !apiReady) {
+    return (
+      <div
+        className="flex min-h-screen-safe items-center justify-center text-lg"
+        style={{
+          minHeight: "100vh",
+          background:
+            "radial-gradient(ellipse at 50% 42%, #fffefa 0%, #fcf9f2 55%, #f5efe1 100%)",
+          color: "#5a4e3f",
+        }}
+      >
+        読み込み中…
+      </div>
+    );
+  }
+
+  if (!unlockToken) {
+    return null;
+  }
 
   return <>{children}</>;
 }
@@ -53,6 +101,8 @@ export function AppAuthGate({ children }: { children: ReactNode }) {
     PUBLIC_PATHS.has(pathname) ||
     isAdminPath(pathname) ||
     isRegistrationClaimPath(pathname);
+
+  const legacyBypass = legacyChecked && legacySession;
 
   useEffect(() => {
     // 管理者・公開パスでは旧ログイン確認を走らせない（不要な再描画を避ける）
@@ -132,15 +182,10 @@ export function AppAuthGate({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  // 旧ログイン確認中でも、端末登録ゲートを表示して固着を防ぐ
-  // （旧ログインが確認できたら後からバイパスへ切替）
-  if (legacyChecked && legacySession) {
-    return <>{children}</>;
-  }
-
+  // Provider を付け外ししない（解除トークンの消失・意図しない再マウントを防ぐ）
   return (
-    <AuthLockProvider>
-      <UnlockTokenBridge>{children}</UnlockTokenBridge>
+    <AuthLockProvider legacyBypass={legacyBypass}>
+      <UnlockTokenBridge legacyBypass={legacyBypass}>{children}</UnlockTokenBridge>
     </AuthLockProvider>
   );
 }
