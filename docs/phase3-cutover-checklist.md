@@ -18,12 +18,13 @@
 3. 管理者1名だけ `role='admin'` に更新
 4. （全員端末登録後）`020_restrict_anon_access.sql`
 
-## 環境変数（Vercel: 両プロジェクト）
+## 環境変数（Vercel: 正式本番 `zaiko-starter` のみ）
 
 - `DEVICE_AUTH_PEPPER`
 - `FORKLIFT_TARGET_*`
 - 任意: TTL / 試行回数系
 - **`DEVICE_AUTH_DEV_STORE` は設定しない**
+- 本番URL運用: `docs/production-single-url.md`
 
 ## 併用期間の迂回経路
 

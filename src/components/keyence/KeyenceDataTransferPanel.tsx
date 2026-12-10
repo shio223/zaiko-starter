@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authedFetch } from "@/lib/api/authed-fetch";
@@ -10,7 +11,7 @@ import {
   KeyenceBridgeError,
   receiveFromKeyenceBridge,
 } from "@/lib/keyence/bridge-client";
-import { isSupabaseConfigured } from "@/lib/supabase/client";
+import { fetchProducts, isSupabaseConfigured } from "@/lib/supabase/client";
 import { parseKeyenceLogText } from "@/lib/utils/keyence-parser";
 import {
   applyKeyenceImport,
@@ -26,9 +27,19 @@ import {
   type KeyenceApplyResult,
   type KeyenceImportRow,
   type KeyenceImportStep,
+  type KeyenceMovementType,
   type KeyenceRowIssue,
   type KeyenceValidationResult,
 } from "@/lib/types/keyence-import";
+
+/** ZXing を含むカメラUIは開いたときだけ読み込む（Edge83 既存画面への影響を避ける） */
+const KeyenceCameraScanDialog = dynamic(
+  () =>
+    import("@/components/keyence/KeyenceCameraScanDialog").then(
+      (m) => m.KeyenceCameraScanDialog
+    ),
+  { ssr: false }
+);
 
 function getRowIssues(
   rowId: string,
@@ -68,6 +79,11 @@ export function KeyenceDataTransferPanel() {
   );
   const [error, setError] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
+  const [showCamera, setShowCamera] = useState(false);
+  /** 品番 → 現在庫（プレビューの予定在庫表示用。確定前の表示のみ） */
+  const [stockByPart, setStockByPart] = useState<Record<string, number>>({});
+  /** 確定済み手動／カメラ行（再確定時の二重登録防止） */
+  const appliedManualIdsRef = useRef<Set<string>>(new Set());
 
   const resetState = useCallback(() => {
     setStep("ready");
@@ -80,6 +96,8 @@ export function KeyenceDataTransferPanel() {
     setValidation(null);
     setApplyResult(null);
     setError(null);
+    setStockByPart({});
+    appliedManualIdsRef.current = new Set();
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
@@ -91,10 +109,18 @@ export function KeyenceDataTransferPanel() {
       hash: string,
       alreadyImported: boolean
     ) => {
-      const result = await validateKeyenceRows(targetRows, {
-        fileContentHash: hash,
-        alreadyImported,
-      });
+      const [result, products] = await Promise.all([
+        validateKeyenceRows(targetRows, {
+          fileContentHash: hash,
+          alreadyImported,
+        }),
+        fetchProducts().catch(() => []),
+      ]);
+      const stock: Record<string, number> = {};
+      for (const p of products) {
+        stock[p.part_number] = p.quantity;
+      }
+      setStockByPart(stock);
       setValidation(result);
       setRows(result.rows);
       setStep("preview");
@@ -195,6 +221,16 @@ export function KeyenceDataTransferPanel() {
     }
   };
 
+  const ensureSessionMeta = async (label: string) => {
+    setFileName(fileName ?? label);
+    if (!fileContentHash) {
+      const hash = await hashKeyenceFileContent(`${label}:${Date.now()}`);
+      setFileContentHash(hash);
+      return hash;
+    }
+    return fileContentHash;
+  };
+
   const handleManualAdd = async (
     input: Pick<
       KeyenceImportRow,
@@ -209,40 +245,112 @@ export function KeyenceDataTransferPanel() {
     const manualRow = createManualKeyenceRow(input);
     const nextRows = [...rows, manualRow];
     setShowManual(false);
-    setFileName(fileName ?? "手動入力");
-    const hash = fileContentHash ?? (await hashKeyenceFileContent(`manual:${Date.now()}`));
-    if (!fileContentHash) {
-      setFileContentHash(hash);
+    const hash = await ensureSessionMeta("手動入力");
+    await runValidation(nextRows, hash, validation?.alreadyImported ?? false);
+  };
+
+  const handleCameraAdd = async (
+    input: Pick<
+      KeyenceImportRow,
+      | "part_number"
+      | "product_name"
+      | "shelf_code"
+      | "movement_type"
+      | "quantity"
+      | "memo"
+    >
+  ) => {
+    const cameraRow = createManualKeyenceRow(input);
+    const nextRows = [...rows, cameraRow];
+    const hash = await ensureSessionMeta("カメラ読取");
+    await runValidation(nextRows, hash, validation?.alreadyImported ?? false);
+  };
+
+  const updateManualRow = async (
+    rowId: string,
+    patch: {
+      movement_type?: KeyenceMovementType;
+      quantity?: number;
     }
+  ) => {
+    const nextRows = rows.map((row) => {
+      if (row.id !== rowId || row.source !== "manual") return row;
+      const movement_type = patch.movement_type ?? row.movement_type;
+      const quantity = patch.quantity ?? row.quantity;
+      const mode =
+        movement_type === "in" ? 1 : movement_type === "out" ? 2 : row.mode;
+      return { ...row, movement_type, quantity, mode };
+    });
+    const hash =
+      fileContentHash ?? (await hashKeyenceFileContent(`edit:${Date.now()}`));
+    if (!fileContentHash) setFileContentHash(hash);
+    await runValidation(nextRows, hash, validation?.alreadyImported ?? false);
+  };
+
+  const deleteManualRow = async (rowId: string) => {
+    const nextRows = rows.filter((row) => row.id !== rowId);
+    appliedManualIdsRef.current.delete(rowId);
+    if (nextRows.length === 0) {
+      setRows([]);
+      setValidation(null);
+      setStep("ready");
+      setStatusMessage(READY_MESSAGE);
+      return;
+    }
+    const hash =
+      fileContentHash ?? (await hashKeyenceFileContent(`del:${Date.now()}`));
+    if (!fileContentHash) setFileContentHash(hash);
     await runValidation(nextRows, hash, validation?.alreadyImported ?? false);
   };
 
   const handleConfirmApply = async () => {
-    if (!validation) return;
+    if (!validation || step === "applying") return;
 
-    if (validation.alreadyImported) {
+    if (validation.alreadyImported && fileContent) {
       setError(KEYENCE_DUPLICATE_FILE_MESSAGE);
       return;
     }
 
-    if (!fileContent || !fileContentHash || !fileName) {
-      setError("取込対象のファイルがありません。先にファイルを取り込んでください。");
+    const hasFile = Boolean(fileContent && fileContentHash && fileName);
+    const hasManualPending = rows.some(
+      (r) =>
+        r.source === "manual" &&
+        !appliedManualIdsRef.current.has(r.id) &&
+        (r.mode === 1 || r.mode === 2)
+    );
+
+    if (!hasFile && !hasManualPending) {
+      setError("反映できるデータがありません。");
       return;
     }
 
-    if (validation.validCount === 0 && validation.mode3Count === 0) {
+    // 確定直前に最新マスタで再検証
+    const hash =
+      fileContentHash ?? (await hashKeyenceFileContent(`confirm:${Date.now()}`));
+    const fresh = await runValidation(
+      rows,
+      hash,
+      hasFile ? await isKeyenceFileAlreadyImported(hash) : false
+    );
+
+    if (fresh.alreadyImported && hasFile) {
+      setError(KEYENCE_DUPLICATE_FILE_MESSAGE);
+      return;
+    }
+
+    if (fresh.validCount === 0 && fresh.mode3Count === 0 && !hasManualPending) {
       const proceed = window.confirm(
         "在庫反映できる行がありません。未登録の保存と監査ログのみ行います。よろしいですか？"
       );
       if (!proceed) return;
-    } else if (validation.unregisteredCount > 0 || validation.mode3Count > 0) {
+    } else if (fresh.unregisteredCount > 0 || fresh.mode3Count > 0) {
       const proceed = window.confirm(
-        `有効 ${validation.validCount} 件を在庫へ反映します。\n未登録 ${validation.unregisteredCount} 件 / 棚卸スキップ ${validation.mode3Count} 件は在庫変更しません。\nよろしいですか？`
+        `有効 ${fresh.validCount} 件を在庫へ反映します。\n未登録 ${fresh.unregisteredCount} 件 / 棚卸スキップ ${fresh.mode3Count} 件は在庫変更しません。\nよろしいですか？`
       );
       if (!proceed) return;
     } else {
       const proceed = window.confirm(
-        `${validation.validCount} 件を在庫へ反映します。よろしいですか？`
+        `${fresh.validCount} 件を在庫へ反映します。よろしいですか？`
       );
       if (!proceed) return;
     }
@@ -252,28 +360,40 @@ export function KeyenceDataTransferPanel() {
       setStatusMessage("Supabaseへ反映中...");
       setError(null);
 
-      const result = await applyKeyenceImport({
-        fileName,
-        fileContent,
-        fileContentHash,
-      });
+      let result: KeyenceApplyResult = {
+        success: 0,
+        unregistered: 0,
+        mode3Skipped: 0,
+        failed: 0,
+        skippedOther: 0,
+        errors: [],
+      };
 
-      if (result.rejectedDuplicate) {
-        setApplyResult(result);
-        setStep("preview");
-        setError(KEYENCE_DUPLICATE_FILE_MESSAGE);
-        setStatusMessage(KEYENCE_DUPLICATE_FILE_MESSAGE);
-        return;
+      if (hasFile && fileContent && fileContentHash && fileName) {
+        result = await applyKeyenceImport({
+          fileName,
+          fileContent,
+          fileContentHash,
+        });
+
+        if (result.rejectedDuplicate) {
+          setApplyResult(result);
+          setStep("preview");
+          setError(KEYENCE_DUPLICATE_FILE_MESSAGE);
+          setStatusMessage(KEYENCE_DUPLICATE_FILE_MESSAGE);
+          return;
+        }
       }
 
-      // プレビュー上の手動入力行（ファイル外）は個別に入出庫APIへ
+      // プレビュー上の手動／カメラ行は個別に入出庫APIへ（成功済みIDは再送しない）
       const errorRowIds = new Set(
-        validation.issues
+        fresh.issues
           .filter((i) => i.level === "error")
           .map((i) => i.rowId)
       );
-      for (const row of rows) {
+      for (const row of fresh.rows) {
         if (row.source !== "manual") continue;
+        if (appliedManualIdsRef.current.has(row.id)) continue;
         if (errorRowIds.has(row.id)) continue;
         if (row.mode !== 1 && row.mode !== 2) continue;
         if (!row.part_number || !row.movement_type || row.quantity == null) {
@@ -298,6 +418,7 @@ export function KeyenceDataTransferPanel() {
             );
           } else {
             result.success += 1;
+            appliedManualIdsRef.current.add(row.id);
           }
         } catch (manualErr) {
           result.failed += 1;
@@ -325,8 +446,18 @@ export function KeyenceDataTransferPanel() {
   const issues = validation?.issues ?? [];
   const confirmDisabled =
     !validation ||
-    validation.alreadyImported ||
-    (!fileContent && validation.validCount === 0);
+    step === "applying" ||
+    (Boolean(fileContent) && validation.alreadyImported) ||
+    (validation.validCount === 0 &&
+      !rows.some(
+        (r) =>
+          r.source === "manual" &&
+          !appliedManualIdsRef.current.has(r.id) &&
+          (r.mode === 1 || r.mode === 2) &&
+          r.part_number &&
+          r.movement_type &&
+          r.quantity != null
+      ));
 
   return (
     <>
@@ -362,8 +493,12 @@ export function KeyenceDataTransferPanel() {
           <AccessButton variant="orange" onClick={() => router.push("/")}>
             閉じる
           </AccessButton>
-          <AccessButton variant="blue" onClick={downloadKeyenceResultTemplate}>
-            仮テンプレート
+          <AccessButton
+            variant="blue"
+            onClick={() => setShowCamera(true)}
+            disabled={busy}
+          >
+            カメラで読み取り
           </AccessButton>
           {(step === "preview" || step === "done") && (
             <AccessButton variant="orange" onClick={resetState} disabled={busy}>
@@ -372,10 +507,19 @@ export function KeyenceDataTransferPanel() {
           )}
         </div>
         <p className="text-xs mb-3 text-gray-700">
-          ※ 受信しただけでは在庫は変わりません。内容を確認して「確定して反映」を押したときに反映されます。
+          ※ 受信・読取しただけでは在庫は変わりません。内容を確認して「確定して反映」を押したときに反映されます。
           <br />
           ※ うまく受信できない場合は「ファイルから取り込み」で、
           {"C:\\BT_WEB_RECV\\RECEIVED"} に保存されたファイルを選んで取り込めます。
+          <br />
+          <button
+            type="button"
+            className="underline text-blue-800"
+            onClick={downloadKeyenceResultTemplate}
+          >
+            仮テンプレートをダウンロード
+          </button>
+          （ファイル取込の動作確認用サンプル）
         </p>
 
         <input
@@ -443,8 +587,11 @@ export function KeyenceDataTransferPanel() {
                   <th>棚番</th>
                   <th>区分</th>
                   <th>数量</th>
+                  <th>現在庫</th>
+                  <th>予定在庫</th>
                   <th>備考</th>
                   <th>状態</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -454,6 +601,30 @@ export function KeyenceDataTransferPanel() {
                   const hasWarning = rowIssues.some(
                     (i) => i.level === "warning" || i.level === "info"
                   );
+                  const current =
+                    row.part_number in stockByPart
+                      ? stockByPart[row.part_number]
+                      : null;
+                  const projected =
+                    current == null
+                      ? null
+                      : (() => {
+                          let qty = current;
+                          for (const r of rows) {
+                            if (r.part_number !== row.part_number) continue;
+                            if (r.mode === 3) continue;
+                            if (r.quantity == null || r.quantity <= 0) continue;
+                            if (r.movement_type === "in") qty += r.quantity;
+                            else if (r.movement_type === "out") qty -= r.quantity;
+                            if (r.id === row.id) return qty;
+                          }
+                          return qty;
+                        })();
+                  const canEdit =
+                    row.source === "manual" &&
+                    step === "preview" &&
+                    !busy &&
+                    !appliedManualIdsRef.current.has(row.id);
 
                   return (
                     <tr
@@ -467,20 +638,83 @@ export function KeyenceDataTransferPanel() {
                       }
                     >
                       <td>{row.lineNumber || "手動"}</td>
-                      <td>{row.part_number}</td>
+                      <td className="break-all">{row.part_number}</td>
                       <td>{row.product_name}</td>
                       <td>{row.shelf_code}</td>
-                      <td>{movementLabel(row)}</td>
-                      <td className="text-right">{row.quantity ?? "-"}</td>
+                      <td>
+                        {canEdit ? (
+                          <select
+                            className="access-input"
+                            value={row.movement_type ?? "in"}
+                            onChange={(e) =>
+                              void updateManualRow(row.id, {
+                                movement_type: e.target
+                                  .value as KeyenceMovementType,
+                              })
+                            }
+                            aria-label="区分"
+                          >
+                            <option value="in">入庫</option>
+                            <option value="out">出庫</option>
+                          </select>
+                        ) : (
+                          movementLabel(row)
+                        )}
+                      </td>
+                      <td className="text-right">
+                        {canEdit ? (
+                          <input
+                            type="number"
+                            min={1}
+                            className="access-input w-16 text-right"
+                            defaultValue={row.quantity ?? 1}
+                            key={`${row.id}-${row.quantity}`}
+                            onBlur={(e) => {
+                              const next = Number(e.target.value);
+                              if (
+                                !Number.isFinite(next) ||
+                                next === row.quantity
+                              ) {
+                                return;
+                              }
+                              void updateManualRow(row.id, { quantity: next });
+                            }}
+                            aria-label="数量"
+                          />
+                        ) : (
+                          (row.quantity ?? "-")
+                        )}
+                      </td>
+                      <td className="text-right">
+                        {current == null ? "-" : current}
+                      </td>
+                      <td className="text-right">
+                        {projected == null ? "-" : projected}
+                      </td>
                       <td>
                         {row.staff_code
                           ? `担当:${row.staff_code}`
                           : row.memo}
                       </td>
                       <td className="text-xs">
-                        {rowIssues.length === 0
-                          ? "OK"
-                          : rowIssues.map((i) => i.message).join(" / ")}
+                        {appliedManualIdsRef.current.has(row.id)
+                          ? "反映済"
+                          : rowIssues.length === 0
+                            ? "OK"
+                            : rowIssues.map((i) => i.message).join(" / ")}
+                      </td>
+                      <td>
+                        {canEdit ? (
+                          <AccessButton
+                            variant="orange"
+                            className="text-xs"
+                            onClick={() => void deleteManualRow(row.id)}
+                          >
+                            削除
+                          </AccessButton>
+                        ) : (
+                          "-"
+                        )}
                       </td>
                     </tr>
                   );
@@ -516,6 +750,20 @@ export function KeyenceDataTransferPanel() {
         <KeyenceManualInputDialog
           onAdd={handleManualAdd}
           onCancel={() => setShowManual(false)}
+        />
+      )}
+
+      {showCamera && (
+        <KeyenceCameraScanDialog
+          existingRows={rows}
+          onAdd={(payload) => {
+            void handleCameraAdd(payload);
+          }}
+          onClose={() => setShowCamera(false)}
+          onRequestManual={() => {
+            setShowCamera(false);
+            setShowManual(true);
+          }}
         />
       )}
     </>

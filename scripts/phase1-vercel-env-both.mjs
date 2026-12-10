@@ -1,7 +1,11 @@
 /**
- * 両プロジェクト Production に必要な env を投入（再デプロイなし）
+ * 正式本番（zaiko-starter）Production に必要な env を投入（再デプロイなし）
  *
  *   node scripts/phase1-vercel-env-both.mjs
+ *
+ * 2026-12: 本番URL単一化により対象は zaiko-starter のみ。
+ * zaiko-starter-blau は Git 切断済み・公開停止は実機確認後。
+ * 詳細: docs/production-single-url.md
  *
  * 認証: Vercel CLI ログイン、または VERCEL_TOKEN /
  *   ~/Documents/zaiko-starter-backups/phase1-work/vercel-token
@@ -15,7 +19,7 @@ import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 
 const WORK = join(homedir(), "Documents/zaiko-starter-backups/phase1-work");
-const PROJECTS = ["zaiko-starter", "zaiko-starter-blau"];
+const PROJECTS = ["zaiko-starter"];
 const KEYS = [
   "SUPABASE_SERVICE_ROLE_KEY",
   "DEVICE_AUTH_PEPPER",

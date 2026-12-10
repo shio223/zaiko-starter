@@ -6,9 +6,9 @@
 
 番号順の機械適用はしない。詳細は `docs/phase6-production-cutover-runbook.md`。
 
-1. **バックアップ**（両 Vercel の現行デプロイ控取・env 控取・Supabase PITR/export）
-2. **Supabase 同一／独立を判定**（両 Vercel の `NEXT_PUBLIC_SUPABASE_URL`）。同一なら検証だけの更新状態で 020/028 禁止
-3. **アプリ（BFF 完了版）を両本番 Vercel に先にデプロイ**（検証のみ更新では不十分）
+1. **バックアップ**（正式本番 `zaiko-starter` の現行デプロイ控取・env 控取・Supabase PITR/export）
+2. **Supabase 接続先を確認**（`NEXT_PUBLIC_SUPABASE_URL`）。本番は1プロジェクト（`docs/production-single-url.md`）
+3. **アプリ（BFF 完了版）を正式本番 `zaiko-starter` に先にデプロイ**（検証のみ更新では不十分）
 4. **025（端末認証・管理者）** … **必須・020より前可**（019前提）。直後に `app_allowed_users.role='admin'` を明示設定
 5. **026** … **適用済み**（再実行不要）
 6. **非公開 Storage へロック素材** … **ロック実機テストより前**

@@ -4,6 +4,10 @@
 
 対象アプリ: Zaiko STARTER（在庫・スケジュール）。古物ノートは対象外。
 
+**本番URL（2026-12 単一化）:** `https://zaiko-starter.vercel.app` のみ。  
+`zaiko-starter-blau` は廃止予定（Git 切断済み・公開停止は実機確認後）。運用詳細: `docs/production-single-url.md`。  
+本文中の「両 Vercel」は歴史的記述です。新規作業は **zaiko-starter のみ** を対象にしてください。
+
 ---
 
 ## 0. 前提・依存関係（SQL）
@@ -149,18 +153,18 @@ SELECT user_id, role FROM public.app_allowed_users WHERE role = 'admin';
 
 ---
 
-## 2. 2つの Vercel プロジェクトへの対応
+## 2. 正式本番 Vercel（zaiko-starter）への対応
 
-想定: **本番向けが2プロジェクト**（例: 用途違いの本番 URL）。加えて検証／プレビューがある場合も同様に扱う。
+**対象は `zaiko-starter` のみ。** `zaiko-starter-blau` は新規デプロイ対象外（`docs/production-single-url.md`）。
 
 | 順序 | 操作 |
 |---|---|
-| 2-1 | §0-A で同一 DB か独立 DB かを確定済みであること |
+| 2-1 | 本番 DB（`NEXT_PUBLIC_SUPABASE_URL`）を確認済みであること |
 | 2-2 | 検証用（あれば）にフェーズ5 BFF 完了版をデプロイ |
 | 2-3 | 検証用にサーバー env を設定（§3）。`DEVICE_AUTH_DEV_STORE` は付けない |
-| 2-4 | **本番向け Vercel プロジェクト両方**へ同じ BFF 完了版をデプロイ（まだ旧ログイン併用） |
-| 2-5 | 本番向け両方へ env を段階投入（§3）。`DEVICE_AUTH_DISABLE_LEGACY_BYPASS` は最後 |
-| 2-6 | 両方で BFF 経由の商品・入出庫・スケジュールが動くことを確認 |
+| 2-4 | **zaiko-starter** へ BFF 完了版をデプロイ（まだ旧ログイン併用） |
+| 2-5 | zaiko-starter へ env を段階投入（§3）。`DEVICE_AUTH_DISABLE_LEGACY_BYPASS` は最後 |
+| 2-6 | 正式URLで BFF 経由の商品・入出庫・スケジュールが動くことを確認 |
 | 2-7 | **ここまで完了するまで 020 / 028 は実行しない** |
 
 本番を止めないため、デプロイ直後は **旧 `/login` 併用**（`DEVICE_AUTH_DISABLE_LEGACY_BYPASS` 未設定）で業務継続可能。
@@ -169,7 +173,7 @@ SELECT user_id, role FROM public.app_allowed_users WHERE role = 'admin';
 
 ## 3. Vercel 環境変数の設定順
 
-両プロジェクト共通。**`NEXT_PUBLIC_` に秘密を載せない。**
+**zaiko-starter Production。**`NEXT_PUBLIC_` に秘密を載せない。
 
 | 順 | 変数 | いつ |
 |---|---|---|

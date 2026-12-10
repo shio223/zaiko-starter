@@ -825,6 +825,65 @@ body {
   max-width: 420px;
 }
 
+/* カメラ読取: スマホ縦向きで大きく操作しやすいパネル */
+.keyence-camera-overlay {
+  align-items: stretch;
+  padding: 8px;
+}
+
+.keyence-camera-panel {
+  max-width: 560px;
+  max-height: 100%;
+  overflow-y: auto;
+  margin: auto;
+}
+
+.keyence-camera-viewport {
+  position: relative;
+  width: 100%;
+  background: #111;
+  border: 2px solid #333;
+  border-radius: 4px;
+  overflow: hidden;
+  min-height: 52vh;
+}
+
+.keyence-camera-video {
+  display: block;
+  width: 100%;
+  height: 52vh;
+  object-fit: cover;
+  background: #000;
+}
+
+.keyence-camera-frame {
+  pointer-events: none;
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 28%;
+  bottom: 28%;
+  border: 2px solid rgba(255, 220, 0, 0.9);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.25);
+}
+
+.keyence-camera-actions {
+  flex-wrap: wrap;
+}
+
+.keyence-camera-actions .btn-access {
+  min-height: 44px;
+  flex: 1 1 auto;
+}
+
+@media (max-width: 640px) {
+  .keyence-camera-viewport,
+  .keyence-camera-video {
+    min-height: 58vh;
+    height: 58vh;
+  }
+}
+
 .dialog-actions {
   display: flex;
   gap: 8px;

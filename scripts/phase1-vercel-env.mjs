@@ -1,14 +1,16 @@
 /**
- * 工程①: 両 Vercel Production に端末認証用 env を投入（再デプロイはしない）
+ * 正式本番 Vercel（zaiko-starter）Production に端末認証用 env を投入（再デプロイはしない）
  *
  * 前提: `npx vercel login` 済み
  *
  * 使い方:
- *   node scripts/phase1-vercel-env.mjs --projects <projA>,<projB>
+ *   node scripts/phase1-vercel-env.mjs
+ *   node scripts/phase1-vercel-env.mjs --projects zaiko-starter
  *
  * 値は .env.local から読む（DEVICE_AUTH_PEPPER / FORKLIFT_* / SERVICE_ROLE）。
  * DEV 用フラグは投入しない。LEGACY_BYPASS も投入しない。
  * 秘密は標準出力に出さない。
+ * 詳細: docs/production-single-url.md
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
@@ -136,9 +138,9 @@ async function main() {
       [
         "Vercel CLI 未ログインのため自動投入できません。",
         "1) npx vercel login",
-        "2) node scripts/phase1-vercel-env.mjs --projects <projA>,<projB>",
+        "2) node scripts/phase1-vercel-env.mjs --projects zaiko-starter",
         "",
-        "または Dashboard で両プロジェクト Production に手動追加:",
+        "または Dashboard で zaiko-starter Production に手動追加:",
         ...required.map((k) => `- ${k}`),
         "入れない: DEVICE_AUTH_DISABLE_LEGACY_BYPASS, DEVICE_AUTH_DEV_*",
         "再デプロイは工程②",
@@ -153,17 +155,12 @@ async function main() {
   }
 
   if (projects.length === 0) {
-    log("need_projects", {
-      message:
-        "両プロジェクト名を --projects a,b で指定してください（vercel project ls で確認）",
-    });
-    process.exitCode = 2;
-    return;
+    projects = ["zaiko-starter"];
   }
 
   log("note", {
     message:
-      "vercel env add はリンク中プロジェクト向けです。2プロジェクトはそれぞれ link が必要な場合があります。",
+      "正式本番は zaiko-starter のみ。docs/production-single-url.md を参照。",
     projects,
     keys: required,
     skipped: ["DEVICE_AUTH_DISABLE_LEGACY_BYPASS", "DEVICE_AUTH_DEV_*"],

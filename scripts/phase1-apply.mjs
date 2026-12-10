@@ -398,8 +398,8 @@ async function main() {
   writeFileSync(
     envNote,
     [
-      "Vercel Production に設定（両プロジェクト同一 pepper/座標）",
-      "- SUPABASE_SERVICE_ROLE_KEY  (blau で未設定なら必須)",
+      "Vercel Production に設定（正式本番 zaiko-starter のみ）",
+      "- SUPABASE_SERVICE_ROLE_KEY  (BFF に必須)",
       "- DEVICE_AUTH_PEPPER         (.env.local と同じ本番用を用意。DEV用と混同しない)",
       "- FORKLIFT_TARGET_X/Y/RX/RY",
       "入れない: DEVICE_AUTH_DISABLE_LEGACY_BYPASS, DEVICE_AUTH_DEV_*",

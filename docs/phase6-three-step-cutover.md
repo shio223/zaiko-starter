@@ -2,11 +2,14 @@
 
 完了済みは繰り返さない: バックアップ / 025 precheck / 同一 Supabase / Vercel `c0bcf44` 控取。
 
+**本番URL（2026-12 単一化）:** `https://zaiko-starter.vercel.app` のみ。  
+blau は Git 切断済み・公開停止は実機確認後。詳細は `docs/production-single-url.md`。
+
 | 工程 | 内容 | ゲート |
 |---|---|---|
-| **①** | DB・環境準備（025・027・管理者・lock Storage・両 Vercel env） | **本工程の承認後のみ実行** |
-| **②** | commit / push / 両 Vercel 反映 / 既存＋新機能確認 | ①完了＋②承認後。**020/028 はまだ禁止** |
-| **③** | 020・028・端末登録・旧迂回停止 | 両 Vercel の BFF 動作確認後のみ 020/028。端末登録完了前に旧迂回を止めない |
+| **①** | DB・環境準備（025・027・管理者・lock Storage・**zaiko-starter** env） | **本工程の承認後のみ実行** |
+| **②** | commit / push / **zaiko-starter** 反映 / 既存＋新機能確認 | ①完了＋②承認後。**020/028 はまだ禁止** |
+| **③** | 020・028・端末登録・旧迂回停止 | **zaiko-starter** の BFF 動作確認後のみ 020/028。端末登録完了前に旧迂回を止めない |
 
 ロールバック確保: `public.dump` / Auth / Storage バックアップ、Vercel を `c0bcf44` へ戻す、`supabase/rollback/025|027|028`。
 
@@ -14,7 +17,7 @@
 
 ## ① DB・環境準備 — 最短手順（承認後）
 
-**やること:** 025 → 一括確認 → 管理者1名 → 027 → 一括確認 → lock-assets 配置 → 両 Vercel に必須 env（再デプロイは②で可）  
+**やること:** 025 → 一括確認 → 管理者1名 → 027 → 一括確認 → lock-assets 配置 → **zaiko-starter** に必須 env（再デプロイは②で可）  
 **やらない:** 020 / 028 / commit / push / 本番コード入替 / `DEVICE_AUTH_DISABLE_LEGACY_BYPASS`
 
 ### 手動操作（あなた）= 4 回だけ
@@ -22,9 +25,9 @@
 1. SQL Editor で **パック A**（025 本体）を実行  
 2. SQL Editor で **パック B**（確認＋管理者。UUID を1箇所だけ書き換え）を実行  
 3. SQL Editor で **パック C**（027 本体＋確認）を実行  
-4. Dashboard で **lock-assets** 作成＋5ファイル upload、および **両 Vercel の Environment Variables** を投入  
+4. Dashboard で **lock-assets** 作成＋5ファイル upload、および **zaiko-starter** の Environment Variables を投入  
 
-（pepper / 座標 / blau の SERVICE_ROLE は手元で用意。チャットに貼らない）
+（pepper / 座標 / SERVICE_ROLE は手元で用意。チャットに貼らない）
 
 ### パック A — 025 本体
 
@@ -99,17 +102,17 @@ ORDER BY entry_type;
 ※現行の `/api/auth/device/asset` は **`data/lock-assets` のみ読取**（gitignoreのため Vercel には乗らない）。  
 ①で Storage に置くのは正しい準備。**②のコード反映前に** asset API を service_role で `lock-assets` から読む短い修正が必要（未コミット実装の延長。①承認と同時または②直前に実施）。Storage 未配線のまま②するとロック画像が 404 になる。
 
-### 両 Vercel 環境変数（①で入れる・再デプロイは②）
+### zaiko-starter 環境変数（①で入れる・再デプロイは②）
 
-両プロジェクト Production に追加／不足補完。**`DEVICE_AUTH_DISABLE_LEGACY_BYPASS` は入れない。**  
+正式本番 **zaiko-starter** Production に追加／不足補完。**`DEVICE_AUTH_DISABLE_LEGACY_BYPASS` は入れない。**  
 `DEVICE_AUTH_DEV_*` は入れない。
 
 | 変数 | 備考 |
 |---|---|
-| `SUPABASE_SERVICE_ROLE_KEY` | **blau 側で未設定なら必須**（BFF に必要） |
-| `DEVICE_AUTH_PEPPER` | 32文字以上の新規ランダム（両プロジェクトで**同一値**） |
+| `SUPABASE_SERVICE_ROLE_KEY` | BFF に必須（正式URL側で維持） |
+| `DEVICE_AUTH_PEPPER` | 32文字以上のランダム（既存値を勝手に変えない） |
 | `FORKLIFT_TARGET_X/Y/RX/RY` | 本番座標（example の仮値を使わない） |
-| 既存 `NEXT_PUBLIC_SUPABASE_*` | 維持（同一プロジェクト） |
+| 既存 `NEXT_PUBLIC_SUPABASE_*` | 維持 |
 
 任意（省略時はコード既定値）: `DEVICE_REGISTRATION_*` / `UNLOCK_*` / `PASSWORD_UNLOCK_*`
 
@@ -121,7 +124,7 @@ ORDER BY entry_type;
 - [ ] 025 適用成功（パック B で3テーブル＋`is_app_admin`＋admin 1名）  
 - [ ] 027 適用成功（制約に `other`）  
 - [ ] `lock-assets` に5ファイル  
-- [ ] 両 Vercel に pepper / FORKLIFT_* /（blau）SERVICE_ROLE 設定済み  
+- [ ] **zaiko-starter** に pepper / FORKLIFT_* / SERVICE_ROLE 設定済み  
 - [ ] 020・028・LEGACY_BYPASS・commit/push **未実施**
 
 承認メッセージ例: 「①を実行してよい」→ 実行 → 「①完了」報告 → ②の承認待ち。
@@ -130,5 +133,5 @@ ORDER BY entry_type;
 
 ## ②③（予告のみ・まだ実行しない）
 
-**②** commit/push → 両 Vercel が新コード＋env で Production → 在庫/予定/KEYENCE/OCR/管理者/ロックの確認。旧 `/login` 併用のまま。  
-**③** 両 Vercel BFF 確認後に 020→028 → 端末登録 → 最後に `DEVICE_AUTH_DISABLE_LEGACY_BYPASS=1`。
+**②** commit/push → **zaiko-starter** が新コード＋env で Production → 在庫/予定/KEYENCE/OCR/管理者/ロックの確認。旧 `/login` 併用のまま。  
+**③** zaiko-starter の BFF 確認後に 020→028 → 端末登録 → 最後に `DEVICE_AUTH_DISABLE_LEGACY_BYPASS=1`。
