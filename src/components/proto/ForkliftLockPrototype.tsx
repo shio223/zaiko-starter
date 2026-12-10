@@ -179,11 +179,31 @@ type ForkliftLockPrototypeProps = {
 type DragState = {
   vehicleId: VehicleId;
   pointerId: number | null;
+  pointerType: string;
   startClientX: number;
   startClientY: number;
   grabOffsetX: number;
   grabOffsetY: number;
   moved: boolean;
+  /** finish 再入・二重 verify 防止 */
+  finishing: boolean;
+  /** setPointerCapture 成功時は true（window フォールバック不要） */
+  captureActive: boolean;
+};
+
+type LockDebugSnapshot = {
+  pointerType: string;
+  grabOffsetX: number;
+  grabOffsetY: number;
+  endX: number;
+  endY: number;
+  sentX: number;
+  sentY: number;
+  endSentMatch: boolean;
+  stage: { left: number; top: number; width: number; height: number } | null;
+  apiMatched: boolean | null;
+  apiStatus: string;
+  note: string;
 };
 
 /**
@@ -202,6 +222,8 @@ export function ForkliftLockPrototype({
   const animFrameRef = useRef<number | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
   const usePointerRef = useRef(true);
+  const verifyInFlightRef = useRef(false);
+  const endDragListenersRef = useRef<(() => void) | null>(null);
 
   const [stageSize, setStageSize] = useState({ width: 640, height: 320 });
   const [viewportMinHeight, setViewportMinHeight] = useState("100vh");
@@ -217,6 +239,9 @@ export function ForkliftLockPrototype({
     kind: "hint" | "wrong" | "error";
     text: string;
   } | null>(null);
+  /** 開発環境かつ ?lockDebug=1 のときだけ有効（本番バンドルでは常に false） */
+  const [lockDebugEnabled, setLockDebugEnabled] = useState(false);
+  const [lockDebug, setLockDebug] = useState<LockDebugSnapshot | null>(null);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -225,6 +250,32 @@ export function ForkliftLockPrototype({
   useEffect(() => {
     activeIdRef.current = activeId;
   }, [activeId]);
+
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "development") {
+      setLockDebugEnabled(false);
+      return;
+    }
+    try {
+      const params = new URLSearchParams(window.location.search);
+      setLockDebugEnabled(params.has("lockDebug"));
+    } catch {
+      setLockDebugEnabled(false);
+    }
+  }, []);
+
+  const readStageRect = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return null;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      left: Math.round(rect.left * 100) / 100,
+      top: Math.round(rect.top * 100) / 100,
+      width: Math.round(rect.width * 100) / 100,
+      height: Math.round(rect.height * 100) / 100,
+    };
+  }, []);
 
   const updateVehiclePos = useCallback((id: VehicleId, next: Point) => {
     positionsRef.current = { ...positionsRef.current, [id]: next };
@@ -323,9 +374,36 @@ export function ForkliftLockPrototype({
 
   /** サーバー側で車両種別＋座標を判定（理由は返さない） */
   const verifyMove = useCallback(
-    async (id: VehicleId, target: Point) => {
+    async (id: VehicleId, target: Point, debugMeta?: Partial<LockDebugSnapshot>) => {
+      if (verifyInFlightRef.current) return;
+      verifyInFlightRef.current = true;
       setPhase("checking");
       setFeedback(null);
+
+      const sent = {
+        x: Math.round(target.x * 100000) / 100000,
+        y: Math.round(target.y * 100000) / 100000,
+      };
+
+      if (process.env.NODE_ENV === "development" && lockDebugEnabled) {
+        setLockDebug((prev) => ({
+          pointerType: debugMeta?.pointerType ?? prev?.pointerType ?? "",
+          grabOffsetX: debugMeta?.grabOffsetX ?? prev?.grabOffsetX ?? 0,
+          grabOffsetY: debugMeta?.grabOffsetY ?? prev?.grabOffsetY ?? 0,
+          endX: debugMeta?.endX ?? sent.x,
+          endY: debugMeta?.endY ?? sent.y,
+          sentX: sent.x,
+          sentY: sent.y,
+          endSentMatch:
+            debugMeta?.endSentMatch ??
+            (Math.abs((debugMeta?.endX ?? sent.x) - sent.x) < 1e-9 &&
+              Math.abs((debugMeta?.endY ?? sent.y) - sent.y) < 1e-9),
+          stage: debugMeta?.stage ?? readStageRect(),
+          apiMatched: null,
+          apiStatus: "pending",
+          note: debugMeta?.note ?? "verify",
+        }));
+      }
 
       try {
         const res = await fetch(unlockUrl, {
@@ -347,6 +425,24 @@ export function ForkliftLockPrototype({
           error?: string;
           requiresPassword?: boolean;
         };
+
+        if (process.env.NODE_ENV === "development" && lockDebugEnabled) {
+          setLockDebug((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  sentX: sent.x,
+                  sentY: sent.y,
+                  apiMatched: data.matched === true,
+                  apiStatus: data.requiresPassword
+                    ? "requiresPassword"
+                    : data.matched === true
+                      ? "matched"
+                      : "unmatched",
+                }
+              : prev
+          );
+        }
 
         if (data.matched === true) {
           setPhase("unlocked");
@@ -381,20 +477,32 @@ export function ForkliftLockPrototype({
           setPhase("idle");
         });
       } catch {
+        if (process.env.NODE_ENV === "development" && lockDebugEnabled) {
+          setLockDebug((prev) =>
+            prev ? { ...prev, apiMatched: false, apiStatus: "error" } : prev
+          );
+        }
         setFeedback({
           kind: "error",
           text: "通信エラーが発生しました。時間をおいてもう一度お試しください。",
         });
         setActiveId(null);
         setPhase("idle");
+      } finally {
+        verifyInFlightRef.current = false;
       }
     },
-    [animateVehicleTo, onRequiresPassword, onUnlocked, unlockUrl]
+    [
+      animateVehicleTo,
+      lockDebugEnabled,
+      onRequiresPassword,
+      onUnlocked,
+      readStageRect,
+      unlockUrl,
+    ]
   );
 
-  const endDragListenersRef = useRef<(() => void) | null>(null);
-
-  const detachDragListeners = useCallback(() => {
+  const detachWindowDragListeners = useCallback(() => {
     endDragListenersRef.current?.();
     endDragListenersRef.current = null;
   }, []);
@@ -402,7 +510,7 @@ export function ForkliftLockPrototype({
   const applyDragMove = useCallback(
     (clientX: number, clientY: number) => {
       const drag = dragStateRef.current;
-      if (!drag) return;
+      if (!drag || drag.finishing) return;
 
       const dist = Math.hypot(clientX - drag.startClientX, clientY - drag.startClientY);
       if (!drag.moved && dist > TAP_MOVE_THRESHOLD_PX) {
@@ -430,11 +538,22 @@ export function ForkliftLockPrototype({
   );
 
   const finishDrag = useCallback(
-    (cancelled: boolean) => {
+    (cancelled: boolean, clientX?: number, clientY?: number) => {
       const drag = dragStateRef.current;
-      if (!drag) return;
+      if (!drag || drag.finishing) return;
+      drag.finishing = true;
+
+      // pointerup / mouseup の最終座標を必ず反映してから判定する
+      if (!cancelled && clientX !== undefined && clientY !== undefined) {
+        applyDragMove(clientX, clientY);
+      }
+
+      const endPos = { ...positionsRef.current[drag.vehicleId] };
+      const endX = Math.round(endPos.x * 100000) / 100000;
+      const endY = Math.round(endPos.y * 100000) / 100000;
+
       dragStateRef.current = null;
-      detachDragListeners();
+      detachWindowDragListeners();
 
       if (cancelled) {
         setActiveId(null);
@@ -443,7 +562,18 @@ export function ForkliftLockPrototype({
       }
 
       if (drag.moved) {
-        void verifyMove(drag.vehicleId, positionsRef.current[drag.vehicleId]);
+        void verifyMove(drag.vehicleId, endPos, {
+          pointerType: drag.pointerType,
+          grabOffsetX: Math.round(drag.grabOffsetX * 100000) / 100000,
+          grabOffsetY: Math.round(drag.grabOffsetY * 100000) / 100000,
+          endX,
+          endY,
+          sentX: endX,
+          sentY: endY,
+          endSentMatch: true,
+          stage: readStageRect(),
+          note: "drag-end",
+        });
         return;
       }
 
@@ -460,56 +590,68 @@ export function ForkliftLockPrototype({
         });
       }
     },
-    [detachDragListeners, verifyMove]
+    [applyDragMove, detachWindowDragListeners, readStageRect, verifyMove]
   );
 
-  const attachDragListeners = useCallback(() => {
-    detachDragListeners();
-    const usePointer = usePointerRef.current;
+  /** capture 失敗時のみ window にフォールバック（二重購読しない） */
+  const attachWindowFallbackListeners = useCallback(
+    (mode: "pointer" | "mouse", pointerId: number | null) => {
+      detachWindowDragListeners();
 
-    if (usePointer) {
-      const onMove = (event: PointerEvent) => {
+      if (mode === "pointer") {
+        const onMove = (event: PointerEvent) => {
+          const drag = dragStateRef.current;
+          if (!drag || drag.captureActive || drag.finishing) return;
+          if (drag.pointerId !== event.pointerId) return;
+          event.preventDefault();
+          applyDragMove(event.clientX, event.clientY);
+        };
+        const onUp = (event: PointerEvent) => {
+          const drag = dragStateRef.current;
+          if (!drag || drag.captureActive || drag.finishing) return;
+          if (drag.pointerId !== event.pointerId) return;
+          finishDrag(false, event.clientX, event.clientY);
+        };
+        const onCancel = (event: PointerEvent) => {
+          const drag = dragStateRef.current;
+          if (!drag || drag.captureActive || drag.finishing) return;
+          if (drag.pointerId !== event.pointerId) return;
+          finishDrag(true);
+        };
+        window.addEventListener("pointermove", onMove, { passive: false });
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onCancel);
+        endDragListenersRef.current = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onCancel);
+        };
+        void pointerId;
+        return;
+      }
+
+      const onMove = (event: MouseEvent) => {
         const drag = dragStateRef.current;
-        if (!drag || drag.pointerId !== event.pointerId) return;
+        if (!drag || drag.finishing) return;
         event.preventDefault();
         applyDragMove(event.clientX, event.clientY);
       };
-      const onUp = (event: PointerEvent) => {
+      const onUp = (event: MouseEvent) => {
         const drag = dragStateRef.current;
-        if (!drag || drag.pointerId !== event.pointerId) return;
-        finishDrag(false);
+        if (!drag || drag.finishing) return;
+        finishDrag(false, event.clientX, event.clientY);
       };
-      const onCancel = (event: PointerEvent) => {
-        const drag = dragStateRef.current;
-        if (!drag || drag.pointerId !== event.pointerId) return;
-        finishDrag(true);
-      };
-      window.addEventListener("pointermove", onMove, { passive: false });
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
       endDragListenersRef.current = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
       };
-      return;
-    }
+    },
+    [applyDragMove, detachWindowDragListeners, finishDrag]
+  );
 
-    const onMove = (event: MouseEvent) => {
-      if (!dragStateRef.current) return;
-      event.preventDefault();
-      applyDragMove(event.clientX, event.clientY);
-    };
-    const onUp = () => finishDrag(false);
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    endDragListenersRef.current = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-  }, [applyDragMove, detachDragListeners, finishDrag]);
-
-  useEffect(() => () => detachDragListeners(), [detachDragListeners]);
+  useEffect(() => () => detachWindowDragListeners(), [detachWindowDragListeners]);
 
   const beginDragOnVehicle = useCallback(
     (
@@ -517,6 +659,7 @@ export function ForkliftLockPrototype({
       clientX: number,
       clientY: number,
       pointerId: number | null,
+      pointerType: string,
       target?: HTMLElement | null
     ) => {
       const currentPhase = phaseRef.current;
@@ -528,21 +671,13 @@ export function ForkliftLockPrototype({
       ) {
         return;
       }
+      // 既存ドラッグ中の再開始を拒否（二重開始防止）
+      if (dragStateRef.current && !dragStateRef.current.finishing) return;
 
       const pointerNorm = clientToNormalized(clientX, clientY);
       const current = positionsRef.current[id];
 
-      dragStateRef.current = {
-        vehicleId: id,
-        pointerId,
-        startClientX: clientX,
-        startClientY: clientY,
-        grabOffsetX: pointerNorm ? current.x - pointerNorm.x : 0,
-        grabOffsetY: pointerNorm ? current.y - pointerNorm.y : 0,
-        moved: false,
-      };
-      setActiveId(id);
-
+      let captureActive = false;
       if (
         pointerId !== null &&
         target &&
@@ -550,14 +685,41 @@ export function ForkliftLockPrototype({
       ) {
         try {
           target.setPointerCapture(pointerId);
+          captureActive =
+            typeof target.hasPointerCapture === "function"
+              ? target.hasPointerCapture(pointerId)
+              : true;
         } catch {
-          // 古い環境では capture 失敗があり得る。window リスナーで継続する
+          captureActive = false;
         }
       }
 
-      attachDragListeners();
+      dragStateRef.current = {
+        vehicleId: id,
+        pointerId,
+        pointerType,
+        startClientX: clientX,
+        startClientY: clientY,
+        grabOffsetX: pointerNorm ? current.x - pointerNorm.x : 0,
+        grabOffsetY: pointerNorm ? current.y - pointerNorm.y : 0,
+        moved: false,
+        finishing: false,
+        captureActive,
+      };
+      setActiveId(id);
+
+      // Pointer capture 成功時はボタン上の React ハンドラが主経路。
+      // 失敗時／Mouse のみ環境は window フォールバック。
+      if (!captureActive) {
+        attachWindowFallbackListeners(
+          pointerId !== null ? "pointer" : "mouse",
+          pointerId
+        );
+      } else {
+        detachWindowDragListeners();
+      }
     },
-    [attachDragListeners, clientToNormalized]
+    [attachWindowFallbackListeners, clientToNormalized, detachWindowDragListeners]
   );
 
   const handleVehiclePointerDown = (
@@ -568,18 +730,78 @@ export function ForkliftLockPrototype({
     if (event.button !== 0 && event.pointerType === "mouse") return;
     event.stopPropagation();
     event.preventDefault();
-    beginDragOnVehicle(id, event.clientX, event.clientY, event.pointerId, event.currentTarget);
+    beginDragOnVehicle(
+      id,
+      event.clientX,
+      event.clientY,
+      event.pointerId,
+      event.pointerType || "pointer",
+      event.currentTarget
+    );
+  };
+
+  const handleVehiclePointerMove = (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (!usePointerRef.current) return;
+    const drag = dragStateRef.current;
+    if (!drag || drag.finishing) return;
+    if (drag.pointerId !== event.pointerId) return;
+    // capture 成功時のみボタン経路を使う（失敗時は window 側）
+    if (!drag.captureActive) return;
+    event.preventDefault();
+    applyDragMove(event.clientX, event.clientY);
+  };
+
+  const handleVehiclePointerUp = (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (!usePointerRef.current) return;
+    const drag = dragStateRef.current;
+    if (!drag || drag.finishing) return;
+    if (drag.pointerId !== event.pointerId) return;
+    if (!drag.captureActive) return;
+    if (
+      typeof event.currentTarget.releasePointerCapture === "function" &&
+      typeof event.currentTarget.hasPointerCapture === "function" &&
+      event.currentTarget.hasPointerCapture(event.pointerId)
+    ) {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    finishDrag(false, event.clientX, event.clientY);
+  };
+
+  const handleVehiclePointerCancel = (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (!usePointerRef.current) return;
+    const drag = dragStateRef.current;
+    if (!drag || drag.finishing) return;
+    if (drag.pointerId !== event.pointerId) return;
+    finishDrag(true);
   };
 
   const handleVehicleMouseDown = (
     id: VehicleId,
     event: React.MouseEvent<HTMLButtonElement>
   ) => {
+    // Pointer Events 対応環境では mouse 互換イベントを無視（二重開始防止）
     if (usePointerRef.current) return;
     if (event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
-    beginDragOnVehicle(id, event.clientX, event.clientY, null, event.currentTarget);
+    beginDragOnVehicle(
+      id,
+      event.clientX,
+      event.clientY,
+      null,
+      "mouse",
+      event.currentTarget
+    );
   };
 
   /** 選択中に建物上をタップ → 短い走行アニメのあと判定 */
@@ -593,10 +815,23 @@ export function ForkliftLockPrototype({
     if (!dest) return;
 
     const movingId = activeIdRef.current;
+    const pointerType = event.pointerType || "pointer";
     setPhase("driving");
     setFeedback(null);
     animateVehicleTo(movingId, dest, DRIVE_DURATION_MS, true, () => {
-      void verifyMove(movingId, dest);
+      const end = { ...dest };
+      void verifyMove(movingId, end, {
+        pointerType,
+        grabOffsetX: 0,
+        grabOffsetY: 0,
+        endX: Math.round(end.x * 100000) / 100000,
+        endY: Math.round(end.y * 100000) / 100000,
+        sentX: Math.round(end.x * 100000) / 100000,
+        sentY: Math.round(end.y * 100000) / 100000,
+        endSentMatch: true,
+        stage: readStageRect(),
+        note: "stage-tap",
+      });
     });
   };
 
@@ -613,14 +848,27 @@ export function ForkliftLockPrototype({
     setPhase("driving");
     setFeedback(null);
     animateVehicleTo(movingId, dest, DRIVE_DURATION_MS, true, () => {
-      void verifyMove(movingId, dest);
+      const end = { ...dest };
+      void verifyMove(movingId, end, {
+        pointerType: "mouse",
+        grabOffsetX: 0,
+        grabOffsetY: 0,
+        endX: Math.round(end.x * 100000) / 100000,
+        endY: Math.round(end.y * 100000) / 100000,
+        sentX: Math.round(end.x * 100000) / 100000,
+        sentY: Math.round(end.y * 100000) / 100000,
+        endSentMatch: true,
+        stage: readStageRect(),
+        note: "stage-tap-mouse",
+      });
     });
   };
 
   const handleReset = () => {
     stopAnimation();
     dragStateRef.current = null;
-    detachDragListeners();
+    verifyInFlightRef.current = false;
+    detachWindowDragListeners();
     const next = initialPositions();
     positionsRef.current = next;
     setPositions(next);
@@ -740,6 +988,9 @@ export function ForkliftLockPrototype({
                 aria-pressed={selected}
                 disabled={phase === "unlocked"}
                 onPointerDown={(e) => handleVehiclePointerDown(vehicle.id, e)}
+                onPointerMove={handleVehiclePointerMove}
+                onPointerUp={handleVehiclePointerUp}
+                onPointerCancel={handleVehiclePointerCancel}
                 onMouseDown={(e) => handleVehicleMouseDown(vehicle.id, e)}
                 className="absolute flex items-center justify-center rounded-full bg-transparent p-0 focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400/70"
                 style={{
@@ -860,6 +1111,36 @@ export function ForkliftLockPrototype({
           位置を戻す
         </button>
       </footer>
+
+      {process.env.NODE_ENV === "development" && lockDebugEnabled && lockDebug && (
+        <aside
+          aria-label="lock debug"
+          className="pointer-events-none fixed bottom-2 left-2 z-50 max-w-[min(100vw-16px,360px)] rounded border border-[#c4b8a4] bg-[#fffdf8]/95 p-2 font-mono text-[10px] leading-relaxed text-[#3f382f] shadow"
+        >
+          <div>pointerType: {lockDebug.pointerType}</div>
+          <div>
+            grabOffset: {lockDebug.grabOffsetX}, {lockDebug.grabOffsetY}
+          </div>
+          <div>
+            end: {lockDebug.endX}, {lockDebug.endY}
+          </div>
+          <div>
+            sent: {lockDebug.sentX}, {lockDebug.sentY}
+          </div>
+          <div>end==sent: {String(lockDebug.endSentMatch)}</div>
+          <div>
+            stage:{" "}
+            {lockDebug.stage
+              ? `${lockDebug.stage.width}x${lockDebug.stage.height}@${lockDebug.stage.left},${lockDebug.stage.top}`
+              : "null"}
+          </div>
+          <div>
+            api: {lockDebug.apiStatus}
+            {lockDebug.apiMatched === null ? "" : ` matched=${String(lockDebug.apiMatched)}`}
+          </div>
+          <div>note: {lockDebug.note}</div>
+        </aside>
+      )}
     </main>
   );
 }
