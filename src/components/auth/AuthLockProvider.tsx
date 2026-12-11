@@ -23,12 +23,14 @@ type AuthLockContextValue = {
   unlockToken: string | null;
   lockNow: () => Promise<void>;
   isUnlocked: boolean;
+  scheduleDisplay: boolean;
 };
 
 const AuthLockContext = createContext<AuthLockContextValue>({
   unlockToken: null,
   lockNow: async () => undefined,
   isUnlocked: false,
+  scheduleDisplay: false,
 });
 
 export function useAuthLock(): AuthLockContextValue {
@@ -44,6 +46,7 @@ type StatusResponse = {
   absoluteExpiresAt?: string | null;
   unlockedOn?: string | null;
   reason?: string | null;
+  scheduleDisplay?: boolean;
 };
 
 type AuthLockProviderProps = {
@@ -73,6 +76,7 @@ export function AuthLockProvider({
   const [idleExpiresAt, setIdleExpiresAt] = useState<string | null>(null);
   const [absoluteExpiresAt, setAbsoluteExpiresAt] = useState<string | null>(null);
   const [unlockedOn, setUnlockedOn] = useState<string | null>(null);
+  const [scheduleDisplay, setScheduleDisplay] = useState(false);
   const mountCountRef = useRef(0);
   const lastActivitySentRef = useRef(0);
   const unlockTokenRef = useRef<string | null>(null);
@@ -127,7 +131,14 @@ export function AuthLockProvider({
       const data = (await res.json()) as StatusResponse;
       setRegistered(Boolean(data.registered));
       setRequiresPassword(Boolean(data.requiresPassword));
-      if (data.unlocked) {
+      setScheduleDisplay(Boolean(data.scheduleDisplay));
+      if (data.scheduleDisplay && data.registered) {
+        setUnlockToken((current) => current ?? COOKIE_UNLOCK_MARKER);
+        setIdleExpiresAt(null);
+        setAbsoluteExpiresAt(null);
+        setUnlockedOn(null);
+        publishUnlockToken(COOKIE_UNLOCK_MARKER);
+      } else if (data.unlocked) {
         setUnlockToken((current) => current ?? COOKIE_UNLOCK_MARKER);
         setIdleExpiresAt(data.idleExpiresAt ?? null);
         setAbsoluteExpiresAt(data.absoluteExpiresAt ?? null);
@@ -135,6 +146,9 @@ export function AuthLockProvider({
       } else if (unlockTokenRef.current) {
         publishUnlockToken(null);
         setUnlockToken(null);
+        setScheduleDisplay(false);
+      } else {
+        setScheduleDisplay(false);
       }
       setStatusError(null);
       setReady(true);
@@ -179,7 +193,7 @@ export function AuthLockProvider({
   }, [refreshStatus]);
 
   useEffect(() => {
-    if (!unlockToken) return;
+    if (!unlockToken || scheduleDisplay) return;
 
     const sendActivity = () => {
       const now = Date.now();
@@ -250,7 +264,7 @@ export function AuthLockProvider({
       window.clearInterval(timer);
       window.clearInterval(statusTimer);
     };
-  }, [unlockToken, idleExpiresAt, absoluteExpiresAt, unlockedOn, refreshStatus]);
+  }, [unlockToken, idleExpiresAt, absoluteExpiresAt, unlockedOn, refreshStatus, scheduleDisplay]);
 
   /** 業務 API が参照できるよう、state 更新前にトークンを公開する */
   const acceptUnlockToken = useCallback((token: string) => {
@@ -289,6 +303,7 @@ export function AuthLockProvider({
     unlockToken,
     lockNow,
     isUnlocked: Boolean(unlockToken),
+    scheduleDisplay,
   };
 
   if (legacyBypass) {

@@ -17,6 +17,7 @@ type DeviceRow = {
   expiresAt: string;
   failedUnlockAttempts: number;
   requiresPassword: boolean;
+  scheduleDisplay?: boolean;
 };
 
 type Summary = {
@@ -141,6 +142,22 @@ export function DeviceAdminPanel() {
     await load();
   };
 
+  const setScheduleDisplay = async (id: string, enabled: boolean) => {
+    setBusyId(id);
+    const res = await fetch(`/api/admin/devices/${id}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduleDisplay: enabled }),
+    });
+    setBusyId(null);
+    if (!res.ok) {
+      setError(enabled ? "閲覧専用端末の指定に失敗しました。" : "閲覧専用指定の解除に失敗しました。");
+      return;
+    }
+    await load();
+  };
+
   const rename = async (id: string, current: string) => {
     const next = window.prompt("管理用名称", current);
     if (next === null) return;
@@ -248,6 +265,7 @@ export function DeviceAdminPanel() {
                   <div>有効期限: {formatDt(d.expiresAt)}</div>
                   <div>連続失敗: {d.failedUnlockAttempts} 回</div>
                   <div>パスワード待ち: {d.requiresPassword ? "はい" : "いいえ"}</div>
+                  <div>閲覧専用: {d.scheduleDisplay ? "はい" : "いいえ"}</div>
                 </dl>
                 {d.status === "active" && (
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -258,6 +276,14 @@ export function DeviceAdminPanel() {
                       onClick={() => void rename(d.id, d.deviceLabel || title)}
                     >
                       名称変更
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === d.id}
+                      className="min-h-10 rounded-lg border border-[#1d4ed8] bg-[#eff6ff] px-3 text-sm font-bold text-[#1e3a8a]"
+                      onClick={() => void setScheduleDisplay(d.id, !d.scheduleDisplay)}
+                    >
+                      {d.scheduleDisplay ? "閲覧専用を解除" : "閲覧専用にする"}
                     </button>
                     {d.requiresPassword && (
                       <button

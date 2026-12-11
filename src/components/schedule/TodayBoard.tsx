@@ -40,6 +40,11 @@ import {
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { visitLabelClass } from "@/lib/utils/schedule-colors";
 import {
+  dayOffConflictsWithSchedule,
+  dayOffPeriodLabel,
+  normalizeDayOffPeriod,
+} from "@/lib/schedule/day-off-period";
+import {
   compareMembers,
   compareSchedulesForDisplay,
   membersOfSchedule,
@@ -156,12 +161,14 @@ export function TodayBoard() {
   const { members, memberById, schedules, loading, error, reload } = useScheduleData(date, date);
   const {
     dayOffByDate,
+    dayOffPeriodByDate,
     noteByDate,
     supported: dayInfoSupported,
     error: dayInfoError,
     reload: reloadDayInfo,
   } = useScheduleDayInfo(date, date);
   const dayOffIds = useMemo(() => dayOffByDate.get(date) ?? [], [dayOffByDate, date]);
+  const dayOffPeriods = useMemo(() => dayOffPeriodByDate.get(date) ?? {}, [dayOffPeriodByDate, date]);
   const dayNote = noteByDate.get(date) ?? "";
   const [dayOffOpen, setDayOffOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -218,9 +225,10 @@ export function TodayBoard() {
 
   // 休み・検定・研修・事務所・作業予定に配置されている人、休み希望の人は「予定が入っていない人」に出さない
   const unplacedMembers = useMemo(() => {
-    const placed = new Set([...daySchedules.flatMap((s) => s.member_ids), ...dayOffIds]);
+    const fullDayOffIds = dayOffIds.filter((id) => normalizeDayOffPeriod(dayOffPeriods[id]) === "all_day");
+    const placed = new Set([...daySchedules.flatMap((s) => s.member_ids), ...fullDayOffIds]);
     return members.filter((m) => m.is_active && !placed.has(m.id)).sort(compareMembers);
-  }, [daySchedules, dayOffIds, members]);
+  }, [daySchedules, dayOffIds, dayOffPeriods, members]);
 
   /**
    * 表示する行。休み希望者は「休み」欄に重ねて表示する（予定には書き込まない）。
@@ -244,14 +252,19 @@ export function TodayBoard() {
         continue;
       }
       const places = daySchedules
-        .filter((s) => s.entry_type !== "off" && s.member_ids.includes(id))
+        .filter(
+          (s) =>
+            s.entry_type !== "off" &&
+            s.member_ids.includes(id) &&
+            dayOffConflictsWithSchedule(dayOffPeriods[id], s)
+        )
         .map((s) => scheduleTitle(s));
       if (places.length > 0) {
         result.push({ member, places });
       }
     }
     return result.sort((a, b) => compareMembers(a.member, b.member));
-  }, [dayOffIds, daySchedules, memberById]);
+  }, [dayOffIds, dayOffPeriods, daySchedules, memberById]);
   const conflictIds = useMemo(() => new Set(dayOffConflicts.map((c) => c.member.id)), [dayOffConflicts]);
 
   const goToDate = (nextDate: string) => {
@@ -513,6 +526,7 @@ export function TodayBoard() {
                   schedule={schedule}
                   members={rowMembers}
                   requestedIds={isOff ? dayOffSet : EMPTY_ID_SET}
+                  dayOffPeriods={dayOffPeriods}
                   warnIds={isOff ? EMPTY_ID_SET : conflictIds}
                   readOnly={readOnly}
                   onOpen={() => {
@@ -587,6 +601,7 @@ export function TodayBoard() {
         <DayOffDialog
           date={date}
           memberIds={dayOffIds}
+          periods={dayOffPeriods}
           members={members}
           onClose={closeDayOff}
           onChanged={handleDayInfoChanged}
@@ -628,6 +643,7 @@ type PlaceRowProps = {
   members: ScheduleMember[];
   /** 休み希望の人（名前に「希望」の印を付ける） */
   requestedIds: ReadonlySet<string>;
+  dayOffPeriods?: Record<string, string>;
   /** 休み希望なのにこの行にも割り当てられている人（警告の印を付ける） */
   warnIds: ReadonlySet<string>;
   /** 「休み」の行から、休み希望の編集を開く */
@@ -658,6 +674,7 @@ const PlaceRow = memo(function PlaceRow({
   schedule,
   members,
   requestedIds,
+  dayOffPeriods = {},
   warnIds,
   onEditDayOff,
   onOpen,
@@ -707,7 +724,7 @@ const PlaceRow = memo(function PlaceRow({
               <>
                 <span className="break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl">
                   {schedule.is_tentative && (
-                    <span className="mr-1 inline-block rounded bg-slate-600 px-1.5 py-0.5 align-middle text-sm font-bold text-white sm:text-base">
+                    <span className="mr-1 inline-block rounded border border-orange-400 bg-amber-100 px-1.5 py-0.5 align-middle text-sm font-bold text-orange-800 sm:text-base">
                       仮
                     </span>
                   )}
@@ -725,11 +742,11 @@ const PlaceRow = memo(function PlaceRow({
                   PLACE_CHIP_COLORS[schedule.entry_type]
                 }`}
               >
-                {schedule.is_tentative && (
-                  <span className="mr-1 inline-block rounded bg-white/90 px-1.5 py-0.5 align-middle text-sm font-bold text-slate-700">
-                    仮
-                  </span>
-                )}
+                  {schedule.is_tentative && (
+                    <span className="mr-1 inline-block rounded border border-orange-400 bg-amber-100 px-1.5 py-0.5 align-middle text-sm font-bold text-orange-800">
+                      仮
+                    </span>
+                  )}
                 {scheduleTitle(schedule)}
               </span>
             )}
@@ -751,6 +768,9 @@ const PlaceRow = memo(function PlaceRow({
                   key={member.id}
                   member={member}
                   holidayRequest={requestedIds.has(member.id)}
+                  periodLabel={
+                    requestedIds.has(member.id) ? dayOffPeriodLabel(dayOffPeriods[member.id]) : undefined
+                  }
                   badge={
                     requestedIds.has(member.id)
                       ? { label: "希望", tone: "request" }

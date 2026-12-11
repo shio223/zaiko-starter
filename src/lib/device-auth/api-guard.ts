@@ -15,6 +15,7 @@ import {
   resolveUnlockCredential,
 } from "@/lib/device-auth/service";
 import type { RegisteredDevice } from "@/lib/device-auth/types";
+import { isScheduleDisplayDevice } from "@/lib/device-auth/schedule-display";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
@@ -87,6 +88,15 @@ async function resolveAdmin(request?: Request): Promise<AuthorizedAdmin | null> 
   } catch {
     return null;
   }
+}
+
+/** 閲覧専用端末。登録が有効なら、解除セッションがなくても判定できる */
+export async function resolveScheduleDisplayDevice(
+  request: Request
+): Promise<RegisteredDevice | null> {
+  const device = await resolveDeviceFromToken(readDeviceCookie(request));
+  if (!device || !isScheduleDisplayDevice(device)) return null;
+  return device;
 }
 
 /** 業務 API: 解除済み端末のみ（管理者セッションは流用しない） */

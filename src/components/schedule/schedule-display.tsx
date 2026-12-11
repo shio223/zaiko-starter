@@ -9,12 +9,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useAuthLock } from "@/components/auth/AuthLockProvider";
 
 type ConnectionState = "online" | "offline" | "reconnecting";
 
 type ScheduleDisplayValue = {
   alwaysOn: boolean;
   readOnly: boolean;
+  lockedDisplay: boolean;
   lastUpdatedAt: number | null;
   connection: ConnectionState;
   enterAlwaysOn: () => void;
@@ -26,6 +28,7 @@ type ScheduleDisplayValue = {
 const ScheduleDisplayContext = createContext<ScheduleDisplayValue>({
   alwaysOn: false,
   readOnly: false,
+  lockedDisplay: false,
   lastUpdatedAt: null,
   connection: "online",
   enterAlwaysOn: () => undefined,
@@ -39,6 +42,7 @@ export function useScheduleDisplay(): ScheduleDisplayValue {
 }
 
 export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
+  const { scheduleDisplay } = useAuthLock();
   const [alwaysOn, setAlwaysOn] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [connection, setConnectionState] = useState<ConnectionState>("online");
@@ -77,6 +81,7 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const exitAlwaysOn = useCallback(() => {
+    if (scheduleDisplay) return;
     setAlwaysOn(false);
     const doc = document as Document & {
       webkitExitFullscreen?: () => void;
@@ -94,7 +99,7 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
     if (window.location.pathname === "/schedule") {
       window.history.replaceState(null, "", "/schedule");
     }
-  }, []);
+  }, [scheduleDisplay]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -102,6 +107,10 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
       setAlwaysOn(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (scheduleDisplay) setAlwaysOn(true);
+  }, [scheduleDisplay]);
 
   useEffect(() => {
     if (!alwaysOn) return;
@@ -141,8 +150,9 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<ScheduleDisplayValue>(
     () => ({
-      alwaysOn,
-      readOnly: alwaysOn,
+      alwaysOn: alwaysOn || scheduleDisplay,
+      readOnly: alwaysOn || scheduleDisplay,
+      lockedDisplay: scheduleDisplay,
       lastUpdatedAt,
       connection,
       enterAlwaysOn,
@@ -150,7 +160,7 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
       markUpdated,
       setConnection,
     }),
-    [alwaysOn, lastUpdatedAt, connection, enterAlwaysOn, exitAlwaysOn, markUpdated, setConnection]
+    [alwaysOn, scheduleDisplay, lastUpdatedAt, connection, enterAlwaysOn, exitAlwaysOn, markUpdated, setConnection]
   );
 
   return <ScheduleDisplayContext.Provider value={value}>{children}</ScheduleDisplayContext.Provider>;

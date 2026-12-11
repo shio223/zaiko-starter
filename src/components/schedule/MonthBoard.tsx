@@ -24,6 +24,7 @@ import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
+import { formatDayOffName } from "@/lib/schedule/day-off-period";
 import {
   addMonths,
   datesOfMonth,
@@ -113,6 +114,7 @@ export function MonthBoard() {
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
   const {
     dayOffByDate,
+    dayOffPeriodByDate,
     noteByDate,
     supported: dayInfoSupported,
     error: dayInfoError,
@@ -249,6 +251,7 @@ export function MonthBoard() {
               schedules={schedulesByDate.get(date) ?? []}
               memberById={memberById}
               dayOffIds={dayOffByDate.get(date) ?? []}
+              dayOffPeriods={dayOffPeriodByDate.get(date) ?? {}}
               note={noteByDate.get(date) ?? ""}
               availableWidth={availableWidth}
               onOpen={(schedule) => setDialog({ schedule, date })}
@@ -275,6 +278,7 @@ export function MonthBoard() {
           key={dayOffDate}
           date={dayOffDate}
           memberIds={dayOffByDate.get(dayOffDate) ?? []}
+          periods={dayOffPeriodByDate.get(dayOffDate) ?? {}}
           members={members}
           onClose={closeDayOff}
           onChanged={handleDayInfoChanged}
@@ -312,6 +316,7 @@ type DayRowProps = {
   memberById: Map<string, ScheduleMember>;
   /** この日の休み希望者の社員ID */
   dayOffIds: string[];
+  dayOffPeriods: Record<string, string>;
   /** この日の共通備考（無ければ空文字） */
   note: string;
   availableWidth: number | null;
@@ -327,6 +332,7 @@ const DayRow = memo(function DayRow({
   schedules,
   memberById,
   dayOffIds,
+  dayOffPeriods,
   note,
   availableWidth,
   onOpen,
@@ -386,12 +392,12 @@ const DayRow = memo(function DayRow({
             <button
               type="button"
               onClick={onEditDayOff}
-              aria-label={`休み希望：${dayOffMembers.map((m) => m.name).join("、")}`}
+              aria-label={`休み希望：${dayOffMembers.map((m) => formatDayOffName(m.name, dayOffPeriods[m.id])).join("、")}`}
               className="block w-full rounded px-0.5 text-center hover:bg-white/60 active:bg-white/80"
             >
               {shownDayOff.map((member) => (
                 <span key={member.id} className="block break-words text-[13px] font-bold leading-tight text-orange-800">
-                  {member.name}
+                  {formatDayOffName(member.name, dayOffPeriods[member.id])}
                 </span>
               ))}
               {hiddenDayOff > 0 && (

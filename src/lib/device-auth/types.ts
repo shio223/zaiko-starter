@@ -22,6 +22,8 @@ export type RegisteredDevice = {
   revoked_by: string | null;
   revoked_reason: string;
   updated_at: string;
+  /** standard=通常端末 / schedule_display=スケジュール閲覧専用。未設定は通常端末 */
+  access_mode?: "standard" | "schedule_display" | string | null;
 };
 
 export type RegistrationCode = {

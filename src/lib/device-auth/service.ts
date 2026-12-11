@@ -833,6 +833,28 @@ export async function listRegisteredDevices(): Promise<RegisteredDevice[]> {
   return getDeviceStore().listDevices();
 }
 
+export async function setDeviceScheduleDisplay(input: {
+  deviceId: string;
+  enabled: boolean;
+  actorUserId: string;
+}): Promise<RegisteredDevice | null> {
+  const store = getDeviceStore();
+  const device = await store.getDevice(input.deviceId);
+  if (!device || device.status !== "active") return null;
+
+  const updated = await store.updateDevice(input.deviceId, {
+    access_mode: input.enabled ? "schedule_display" : "standard",
+  });
+  await store.addAudit({
+    event_type: input.enabled ? "device_schedule_display_on" : "device_schedule_display_off",
+    actor_user_id: input.actorUserId,
+    device_id: input.deviceId,
+    external_line_number: device.external_line_number,
+    detail: { accessMode: input.enabled ? "schedule_display" : "standard" },
+  });
+  return updated;
+}
+
 export async function updateDeviceLabel(input: {
   deviceId: string;
   deviceLabel: string;

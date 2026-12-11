@@ -11,6 +11,7 @@ import {
   resolveDeviceFromToken,
   resolveUnlockCredential,
 } from "@/lib/device-auth/service";
+import { isScheduleDisplayDevice } from "@/lib/device-auth/schedule-display";
 
 export async function GET(request: Request) {
   const legacyBypassAllowed = !isLegacyLoginBypassDisabled();
@@ -45,10 +46,11 @@ export async function GET(request: Request) {
     );
   }
 
+  const scheduleDisplay = isScheduleDisplayDevice(device);
   const resolved = await resolveUnlockCredential(request);
   const matched =
     resolved.inspection.ok && resolved.inspection.device.id === device.id;
-  const unlocked = Boolean(matched);
+  const unlocked = scheduleDisplay ? true : Boolean(matched);
 
   return NextResponse.json(
     {
@@ -57,6 +59,7 @@ export async function GET(request: Request) {
       unlocked,
       requiresPassword: deviceRequiresPasswordUnlock(device),
       ownershipType: device.ownership_type,
+      scheduleDisplay,
       deviceType: device.device_type,
       expiresAt: device.expires_at,
       legacyBypassAllowed,

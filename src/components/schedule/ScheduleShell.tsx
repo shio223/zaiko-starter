@@ -89,13 +89,15 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
           <span className="text-lg font-bold text-slate-800">今日の配置</span>
           <span className="text-base text-slate-700">最終更新 {formatUpdatedAt(display.lastUpdatedAt)}</span>
           <span className="text-base font-bold text-slate-800">{connectionLabel(display.connection)}</span>
-          <button
-            type="button"
-            onClick={display.exitAlwaysOn}
-            className="ml-auto min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
-          >
-            常時表示を終了
-          </button>
+          {!display.lockedDisplay && (
+            <button
+              type="button"
+              onClick={display.exitAlwaysOn}
+              className="ml-auto min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
+            >
+              常時表示を終了
+            </button>
+          )}
         </div>
         <main className="px-2 py-2 sm:px-4">{children}</main>
       </div>

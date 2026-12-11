@@ -6,11 +6,20 @@ import {
   resolveUnlockCredential,
   touchUnlockIdle,
 } from "@/lib/device-auth/service";
+import { isScheduleDisplayDevice } from "@/lib/device-auth/schedule-display";
 
 /** 実際の操作があったときだけ無操作期限を延長する */
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "不正なリクエストです。" }, { status: 403 });
+  }
+
+  const registered = await resolveDeviceFromToken(getDeviceTokenFromRequest(request));
+  if (registered && isScheduleDisplayDevice(registered)) {
+    return NextResponse.json(
+      { error: "この端末では通常の業務画面を利用できません。" },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   const resolved = await resolveUnlockCredential(request);
@@ -25,6 +34,12 @@ export async function POST(request: Request) {
   }
 
   const device = await resolveDeviceFromToken(getDeviceTokenFromRequest(request));
+  if (device && isScheduleDisplayDevice(device)) {
+    return NextResponse.json(
+      { error: "この端末では通常の業務画面を利用できません。" },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   if (!device || device.id !== resolved.inspection.device.id) {
     return NextResponse.json(
       { error: "端末の登録を確認してください。", reason: "device_mismatch" },

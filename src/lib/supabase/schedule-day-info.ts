@@ -63,10 +63,14 @@ export async function fetchDayInfoInRange(fromDate: string, toDate: string): Pro
 }
 
 /** その日の休み希望者を全員分保存する（空 = その日の休み希望をすべて削除。予定は変更しない） */
-export async function saveDayOffRequests(date: string, memberIds: string[]): Promise<void> {
+export async function saveDayOffRequests(
+  date: string,
+  memberIds: string[],
+  periods?: Record<string, string>
+): Promise<void> {
   const res = await authedFetch("/api/bff/schedule-day-info", {
     method: "POST",
-    body: JSON.stringify({ action: "save-day-off", date, memberIds }),
+    body: JSON.stringify({ action: "save-day-off", date, memberIds, periods }),
   });
   const body = await readJson<{ ok?: boolean }>(res);
   if (!res.ok) {

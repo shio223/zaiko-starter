@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   useEffect,
   useLayoutEffect,
@@ -34,7 +34,22 @@ function UnlockTokenBridge({
   children: ReactNode;
   legacyBypass: boolean;
 }) {
-  const { unlockToken, lockNow } = useAuthLock();
+  const { unlockToken, lockNow, scheduleDisplay } = useAuthLock();
+  const pathname = usePathname();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!scheduleDisplay) return;
+    if (pathname === "/schedule") return;
+    router.replace("/schedule?display=always");
+  }, [scheduleDisplay, pathname, router]);
+
+  useEffect(() => {
+    if (!scheduleDisplay) return;
+    if (pathname !== "/schedule") return;
+    if (window.location.search.includes("display=always")) return;
+    router.replace("/schedule?display=always");
+  }, [scheduleDisplay, pathname, router]);
   const [apiReady, setApiReady] = useState(false);
 
   useLayoutEffect(() => {
@@ -80,6 +95,14 @@ function UnlockTokenBridge({
 
   if (!unlockToken) {
     return null;
+  }
+
+  if (scheduleDisplay && pathname !== "/schedule") {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-lg text-slate-600">
+        今日の配置を表示しています…
+      </div>
+    );
   }
 
   return <>{children}</>;

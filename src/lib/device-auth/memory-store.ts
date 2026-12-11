@@ -87,6 +87,7 @@ export const memoryDeviceStore = {
       revoked_by: null,
       revoked_reason: "",
       updated_at: nowIso(),
+      access_mode: "standard",
     };
     store().devices.set(id, row);
     return { ...row };

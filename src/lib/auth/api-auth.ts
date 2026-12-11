@@ -129,11 +129,32 @@ export async function requireAppApiUser(request: Request): Promise<AuthOk | Auth
     }
   }
 
-  // 2) 端末登録 + ロック解除（管理者セッションは業務解除に流用しない）
+  // 2) 閲覧専用端末は、登録が有効なあいだ今日の配置の読み取りだけを許可する
+  try {
+    const { resolveScheduleDisplayDevice } = await import("@/lib/device-auth/api-guard");
+    const displayDevice = await resolveScheduleDisplayDevice(request);
+    if (displayDevice) {
+      const { isScheduleDisplayReadAllowed, requestPathname } = await import(
+        "@/lib/device-auth/schedule-display"
+      );
+      if (!isScheduleDisplayReadAllowed(request.method, requestPathname(request))) {
+        return { ok: false, response: jsonError(403, MSG.forbidden) };
+      }
+      return { ok: true, user: { userId: `device:${displayDevice.id}` } };
+    }
+  } catch {
+    // 閲覧専用判定に失敗した場合は通常の端末認証へ進む
+  }
+
+  // 3) 端末登録 + ロック解除（管理者セッションは業務解除に流用しない）
   try {
     const { requireUnlockedDevice } = await import("@/lib/device-auth/api-guard");
     const deviceAuth = await requireUnlockedDevice(request);
     if (deviceAuth.ok && deviceAuth.auth.kind === "device") {
+      const { isScheduleDisplayDevice } = await import("@/lib/device-auth/schedule-display");
+      if (isScheduleDisplayDevice(deviceAuth.auth.device)) {
+        return { ok: false, response: jsonError(403, MSG.forbidden) };
+      }
       return { ok: true, user: { userId: `device:${deviceAuth.auth.device.id}` } };
     }
     if (!deviceAuth.ok && deviceAuth.response.status === 403) {

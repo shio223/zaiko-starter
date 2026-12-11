@@ -56,10 +56,21 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
     return map;
   }, [dayOffRequests]);
 
+  /** 日付 → 社員ID → 休み希望の時間帯 */
+  const dayOffPeriodByDate = useMemo(() => {
+    const map = new Map<string, Record<string, string>>();
+    for (const request of dayOffRequests) {
+      const current = map.get(request.request_date) ?? {};
+      current[request.member_id] = request.period === "am" || request.period === "pm" ? request.period : "all_day";
+      map.set(request.request_date, current);
+    }
+    return map;
+  }, [dayOffRequests]);
+
   const noteByDate = useMemo(
     () => new Map(dayNotes.map((note) => [note.note_date, note.note])),
     [dayNotes]
   );
 
-  return { dayOffByDate, noteByDate, supported, error, reload };
+  return { dayOffByDate, dayOffPeriodByDate, noteByDate, supported, error, reload };
 }

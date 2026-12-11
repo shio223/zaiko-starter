@@ -8,6 +8,7 @@ import {
   deviceRequiresPasswordUnlock,
   resetPasswordUnlockRequired,
   revokeDevice,
+  setDeviceScheduleDisplay,
   updateDeviceLabel,
 } from "@/lib/device-auth/service";
 import { getDeviceStore } from "@/lib/device-auth/store";
@@ -57,7 +58,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   const { id } = await context.params;
-  let body: { deviceLabel?: string; resetPasswordUnlock?: boolean };
+  let body: { deviceLabel?: string; resetPasswordUnlock?: boolean; scheduleDisplay?: boolean };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -75,6 +76,21 @@ export async function PATCH(request: Request, context: RouteContext) {
       }
       return NextResponse.json(
         { ok: true, requiresPassword: false, failedUnlockAttempts: 0 },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (typeof body.scheduleDisplay === "boolean") {
+      const updated = await setDeviceScheduleDisplay({
+        deviceId: id,
+        enabled: body.scheduleDisplay,
+        actorUserId: auth.auth.userId,
+      });
+      if (!updated) {
+        return NextResponse.json({ error: "端末が見つかりません。" }, { status: 404 });
+      }
+      return NextResponse.json(
+        { ok: true, scheduleDisplay: updated.access_mode === "schedule_display" },
         { headers: { "Cache-Control": "no-store" } }
       );
     }

@@ -8,6 +8,8 @@ type NameMagnetProps = {
   badge?: { label: string; tone: "request" | "warn" };
   /** 休み希望の担当者は、淡いオレンジの背景と濃いオレンジの文字で目立たせる */
   holidayRequest?: boolean;
+  /** 休み希望の時間帯表示。例: 終日 / AM / PM */
+  periodLabel?: string;
 };
 
 const SIZE_CLASSES = {
@@ -21,7 +23,13 @@ const BADGE_CLASSES = {
 } as const;
 
 /** ホワイトボードの名前マグネット風の社員名ラベル */
-export function NameMagnet({ member, size = "lg", badge, holidayRequest = false }: NameMagnetProps) {
+export function NameMagnet({
+  member,
+  size = "lg",
+  badge,
+  holidayRequest = false,
+  periodLabel,
+}: NameMagnetProps) {
   return (
     <span
       className={`inline-flex max-w-full items-center break-words rounded-full border-2 font-bold leading-tight shadow-sm ${
@@ -30,7 +38,7 @@ export function NameMagnet({ member, size = "lg", badge, holidayRequest = false 
           : `${SIZE_CLASSES[size]} ${magnetColorClass(member.id)}`
       }`}
     >
-      {member.name}
+      {holidayRequest && periodLabel ? `${member.name}（${periodLabel}）` : member.name}
       {badge && (
         <span
           className={`ml-2 shrink-0 rounded px-1.5 py-0.5 text-xs font-bold leading-none ${BADGE_CLASSES[badge.tone]}`}

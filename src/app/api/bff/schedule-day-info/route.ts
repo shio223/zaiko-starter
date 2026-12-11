@@ -9,7 +9,8 @@ import {
   readJsonBody,
 } from "@/lib/bff/guard";
 
-const OFF_SELECT = "id,request_date,member_id,created_at,created_by";
+const OFF_SELECT = "id,request_date,member_id,created_at,created_by,period";
+const OFF_SELECT_LEGACY = "id,request_date,member_id,created_at,created_by";
 const NOTE_SELECT = "note_date,note,updated_at";
 
 /** 期間内の休み希望・日付ごとの備考（024 未適用なら supported:false） */
@@ -24,13 +25,20 @@ export async function GET(request: Request) {
     return bffError("from / to は YYYY-MM-DD で指定してください。", 400);
   }
 
-  const [off, note] = await Promise.all([
+  const loadOffs = (columns: string) =>
     guard.supabase
       .from("schedule_day_off_requests")
-      .select(OFF_SELECT)
+      .select(columns)
       .gte("request_date", from)
       .lte("request_date", to)
-      .order("request_date", { ascending: true }),
+      .order("request_date", { ascending: true });
+
+  let off = await loadOffs(OFF_SELECT);
+  if (off.error && (off.error.message.includes("period") || off.error.code === "42703" || off.error.code === "PGRST204")) {
+    off = await loadOffs(OFF_SELECT_LEGACY);
+  }
+
+  const [note] = await Promise.all([
     guard.supabase
       .from("schedule_day_notes")
       .select(NOTE_SELECT)
@@ -68,6 +76,7 @@ export async function POST(request: Request) {
     action?: string;
     date?: string;
     memberIds?: string[];
+    periods?: Record<string, string>;
     note?: string;
   }>(request);
   if (!body) return bffError("リクエスト形式が不正です。", 400);
@@ -80,6 +89,22 @@ export async function POST(request: Request) {
       !body.memberIds.every(isUuid)
     ) {
       return bffError("入力内容を確認してください。", 400);
+    }
+    const periods = body.memberIds.map((id) => {
+      const value = body.periods?.[id];
+      return value === "am" || value === "pm" || value === "all_day" ? value : "all_day";
+    });
+    const withPeriod = await guard.supabase.rpc("save_day_off_requests_with_period", {
+      p_date: body.date,
+      p_member_ids: body.memberIds,
+      p_periods: periods,
+    });
+    if (!withPeriod.error) return bffJson({ ok: true });
+    if (!isMissingDbObject(withPeriod.error) && withPeriod.error.code !== "PGRST202") {
+      return bffDbError(withPeriod.error);
+    }
+    if (periods.some((period) => period !== "all_day")) {
+      return bffError("休み希望の時間帯を保存する準備がまだできていません。", 503);
     }
     const { error } = await guard.supabase.rpc("save_day_off_requests", {
       p_date: body.date,

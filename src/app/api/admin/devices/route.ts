@@ -46,6 +46,7 @@ export async function GET(request: Request) {
         requiresPassword: deviceRequiresPasswordUnlock(d),
         revokedAt: d.revoked_at,
         revokedReason: d.revoked_reason,
+        scheduleDisplay: d.access_mode === "schedule_display",
       })),
     },
     { headers: { "Cache-Control": "no-store" } }

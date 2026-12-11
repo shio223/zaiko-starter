@@ -133,6 +133,8 @@ export type DayOffRequest = {
   created_at: string;
   /** 登録した利用者（将来の権限・履歴用） */
   created_by: string | null;
+  /** all_day=終日 / am=AM / pm=PM。未設定と既存データは終日 */
+  period?: "all_day" | "am" | "pm" | null;
 };
 
 /** 日付ごとの共通備考（車検・使用不可のトラック・社内行事など）。個別の予定の備考とは別 */

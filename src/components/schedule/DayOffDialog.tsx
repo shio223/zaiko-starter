@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { saveDayOffRequests } from "@/lib/supabase/schedule-day-info";
 import type { ScheduleMember } from "@/lib/types/schedule";
+import { DAY_OFF_PERIODS, normalizeDayOffPeriod, type DayOffPeriod } from "@/lib/schedule/day-off-period";
 import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
 import { formatFullDate } from "@/lib/utils/schedule-date";
 
@@ -11,6 +12,8 @@ type DayOffDialogProps = {
   date: string;
   /** いま休み希望を出している社員ID */
   memberIds: string[];
+  /** 社員IDごとの時間帯。未指定は終日 */
+  periods?: Record<string, string>;
   members: ScheduleMember[];
   onClose: () => void;
   /** 保存・削除のあと（画面の読み直し） */
@@ -24,8 +27,22 @@ const BUTTON_CLASS =
  * その日の休み希望者を、社員マスタから複数人選んで登録・変更・削除する（日付ごとに保存）。
  * 予定（schedules）には書き込まない。休み希望から外す人がいるときは、削除の確認を出す。
  */
-export function DayOffDialog({ date, memberIds, members, onClose, onChanged }: DayOffDialogProps) {
+export function DayOffDialog({
+  date,
+  memberIds,
+  periods: initialPeriods,
+  members,
+  onClose,
+  onChanged,
+}: DayOffDialogProps) {
   const [selected, setSelected] = useState<string[]>(memberIds);
+  const [periods, setPeriods] = useState<Record<string, DayOffPeriod>>(() => {
+    const next: Record<string, DayOffPeriod> = {};
+    for (const id of memberIds) {
+      next[id] = normalizeDayOffPeriod(initialPeriods?.[id]);
+    }
+    return next;
+  });
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +56,10 @@ export function DayOffDialog({ date, memberIds, members, onClose, onChanged }: D
   const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? "（不明）";
 
   const removed = memberIds.filter((id) => !selected.includes(id));
-  const unchanged = selected.length === memberIds.length && removed.length === 0;
+  const periodsUnchanged = selected.every(
+    (id) => normalizeDayOffPeriod(periods[id]) === normalizeDayOffPeriod(initialPeriods?.[id] ?? (memberIds.includes(id) ? "all_day" : "all_day"))
+  ) && memberIds.every((id) => !selected.includes(id) || normalizeDayOffPeriod(periods[id]) === normalizeDayOffPeriod(initialPeriods?.[id]));
+  const unchanged = selected.length === memberIds.length && removed.length === 0 && periodsUnchanged;
   const hasExisting = memberIds.length > 0;
 
   useEffect(() => {
@@ -58,6 +78,7 @@ export function DayOffDialog({ date, memberIds, members, onClose, onChanged }: D
     setSelected((current) =>
       current.includes(id) ? current.filter((v) => v !== id) : [...current, id]
     );
+    setPeriods((current) => (current[id] ? current : { ...current, [id]: "all_day" }));
   };
 
   const commit = async () => {
@@ -68,7 +89,11 @@ export function DayOffDialog({ date, memberIds, members, onClose, onChanged }: D
     setSaving(true);
     setError(null);
     try {
-      await saveDayOffRequests(date, selected);
+      const payload: Record<string, string> = {};
+      for (const id of selected) {
+        payload[id] = normalizeDayOffPeriod(periods[id]);
+      }
+      await saveDayOffRequests(date, selected, payload);
       onChanged();
     } catch (err) {
       console.error("[DayOffDialog] save failed", err);
@@ -113,30 +138,61 @@ export function DayOffDialog({ date, memberIds, members, onClose, onChanged }: D
 
         <div className="flex-1 overflow-y-auto px-5 py-5">
           <p className="mb-3 text-base text-slate-600">
-            休み希望を出した人を選んでください（複数選べます）。予定の有無に関係なく、日付ごとに保存されます。
+            休み希望を出した人を選んでください（複数選べます）。時間帯は終日・AM・PMから選べます。予定の有無に関係なく、日付ごとに保存されます。
           </p>
           {choices.length === 0 ? (
             <p className="text-lg text-slate-600">社員マスタがありません。</p>
           ) : (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {choices.map((member) => {
                 const on = selected.includes(member.id);
+                const period = normalizeDayOffPeriod(periods[member.id]);
                 return (
-                  <button
+                  <div
                     key={member.id}
-                    type="button"
-                    onClick={() => toggle(member.id)}
-                    aria-pressed={on}
-                    disabled={saving}
-                    className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
-                      on
-                        ? "border-red-700 bg-red-600 text-white"
-                        : "border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
+                    className={`rounded-xl border-2 px-2 py-2 ${
+                      on ? "border-red-700 bg-red-50" : "border-slate-300 bg-white"
                     }`}
                   >
-                    {on ? "✓ " : ""}
-                    {member.name}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => toggle(member.id)}
+                      aria-pressed={on}
+                      disabled={saving}
+                      className={`min-h-14 w-full rounded-xl border-2 px-2 text-xl font-bold ${
+                        on
+                          ? "border-red-700 bg-red-600 text-white"
+                          : "border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
+                      }`}
+                    >
+                      {on ? "✓ " : ""}
+                      {member.name}
+                    </button>
+                    {on && (
+                      <div className="mt-2 flex gap-2">
+                        {DAY_OFF_PERIODS.map((option) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            disabled={saving}
+                            aria-pressed={period === option.value}
+                            onClick={() => {
+                              setError(null);
+                              setConfirming(false);
+                              setPeriods((current) => ({ ...current, [member.id]: option.value }));
+                            }}
+                            className={`min-h-12 flex-1 rounded-lg border-2 px-2 text-lg font-bold ${
+                              period === option.value
+                                ? "border-orange-700 bg-orange-100 text-orange-900"
+                                : "border-slate-300 bg-white text-slate-700"
+                            }`}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

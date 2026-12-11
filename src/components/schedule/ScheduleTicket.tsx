@@ -92,7 +92,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, 
         <div style={innerStyle} className="min-w-0">
           <div className={`text-[15px] font-bold ${PLACE_TEXT} ${clamp2}`}>
             {schedule.is_tentative && (
-              <span className="mr-0.5 inline-block rounded bg-slate-600 px-0.5 text-[11px] font-bold text-white">仮</span>
+              <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
             )}
             {schedule.entry_type === "other"
               ? `${scheduleTitle(schedule)}：${names || "—"}`
@@ -114,7 +114,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, 
       <div style={innerStyle} className="min-w-0">
         <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
           {schedule.is_tentative && (
-            <span className="mr-0.5 inline-block rounded bg-slate-600 px-0.5 text-[11px] font-bold text-white">仮</span>
+            <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
           )}
           {scheduleTitle(schedule)}
         </div>
