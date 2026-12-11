@@ -4,13 +4,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SearchFilterPanel } from "@/components/inventory/SearchFilterPanel";
 import { InventoryTable } from "@/components/inventory/InventoryTable";
-import { InventoryPrintPreview } from "@/components/inventory/InventoryPrintPreview";
+const InventoryPrintPreview = dynamic(
+  () => import("@/components/inventory/InventoryPrintPreview").then((mod) => mod.InventoryPrintPreview),
+  { ssr: false }
+);
 import { SelectedProductPanel } from "@/components/inventory/SelectedProductPanel";
 import { StockMovementDialog } from "@/components/inventory/StockMovementDialog";
 import { AccessButton } from "@/components/ui/AccessButton";

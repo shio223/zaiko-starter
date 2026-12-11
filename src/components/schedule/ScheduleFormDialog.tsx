@@ -99,9 +99,18 @@ export function ScheduleFormDialog({
   const [entryType, setEntryType] = useState<ScheduleEntryType>(
     editing?.entry_type ?? target.entryType ?? "visit"
   );
+  const editingMulti = Boolean(editing?.series_id && (editing.series_length ?? 1) > 1);
+  const [multiDay, setMultiDay] = useState(editingMulti);
   const [date, setDate] = useState(
     editing?.schedule_date ?? (ocr?.schedule_date || (ocr?.dateMissing ? "" : target.date))
   );
+  const [startDate, setStartDate] = useState(
+    editingMulti ? editing?.series_start ?? editing?.schedule_date ?? target.date : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
+  );
+  const [endDate, setEndDate] = useState(
+    editingMulti ? editing?.series_end ?? editing?.schedule_date ?? target.date : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
+  );
+  const [tentative, setTentative] = useState(Boolean(editing?.is_tentative));
   const [siteName, setSiteName] = useState(editing?.site_name ?? ocr?.site_name ?? "");
   const [customerName, setCustomerName] = useState(
     editing?.customer_name ?? ocr?.customer_name ?? ""
@@ -182,7 +191,14 @@ export function ScheduleFormDialog({
   };
 
   const validate = (): string | null => {
-    if (!isValidDateKey(date)) {
+    if (multiDay) {
+      if (!isValidDateKey(startDate) || !isValidDateKey(endDate)) {
+        return "開始日と終了日を選んでください。";
+      }
+      if (endDate < startDate) {
+        return "終了日は開始日以降にしてください。";
+      }
+    } else if (!isValidDateKey(date)) {
       return "日付を選んでください。";
     }
     if (entryType === "visit" && !siteName.trim() && !customerName.trim()) {
@@ -220,7 +236,10 @@ export function ScheduleFormDialog({
     try {
       await saveSchedule(
         {
-          schedule_date: date,
+          schedule_date: multiDay ? startDate : date,
+          is_tentative: tentative,
+          series_start: multiDay ? startDate : date,
+          series_end: multiDay ? endDate : date,
           entry_type: entryType,
           // その他の項目名は customer_name に保存（027）
           customer_name: isVisit || isOther ? customerName.trim() : "",
@@ -248,7 +267,11 @@ export function ScheduleFormDialog({
     if (!editing) {
       return;
     }
-    if (!window.confirm(`「${scheduleTitle(editing)}」の予定を消します。よろしいですか？`)) {
+    const seriesDelete = Boolean(editing.series_id && (editing.series_length ?? 1) > 1);
+    const confirmText = seriesDelete
+      ? `「${scheduleTitle(editing)}」の複数日の予定を、期間内のすべての日から消します。よろしいですか？`
+      : `「${scheduleTitle(editing)}」の予定を消します。よろしいですか？`;
+    if (!window.confirm(confirmText)) {
       return;
     }
     setBusy(true);
@@ -330,19 +353,115 @@ export function ScheduleFormDialog({
             </section>
 
             <section>
-              <label htmlFor="schedule-date" className={LABEL_CLASS}>
-                日付
-                {isValidDateKey(date) && (
-                  <span className="ml-3 font-normal text-slate-600">{formatFullDate(date)}</span>
-                )}
-              </label>
-              <input
-                id="schedule-date"
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-                className={`${INPUT_CLASS} sm:max-w-xs`}
-              />
+              <span className={LABEL_CLASS}>予定の期間</span>
+              <div className="mb-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  aria-pressed={!multiDay}
+                  onClick={() => {
+                    setMultiDay(false);
+                    if (isValidDateKey(startDate)) setDate(startDate);
+                  }}
+                  className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
+                    !multiDay
+                      ? "border-sky-800 bg-sky-800 text-white"
+                      : "border-sky-300 bg-white text-sky-900"
+                  }`}
+                >
+                  1日予定
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={multiDay}
+                  onClick={() => {
+                    setMultiDay(true);
+                    const base = isValidDateKey(date) ? date : startDate;
+                    setStartDate(base);
+                    if (!isValidDateKey(endDate) || endDate < base) setEndDate(base);
+                  }}
+                  className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
+                    multiDay
+                      ? "border-sky-800 bg-sky-800 text-white"
+                      : "border-sky-300 bg-white text-sky-900"
+                  }`}
+                >
+                  複数日予定
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={tentative}
+                  onClick={() => setTentative((current) => !current)}
+                  className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
+                    tentative
+                      ? "border-slate-600 bg-slate-600 text-white"
+                      : "border-slate-400 bg-white text-slate-800"
+                  }`}
+                >
+                  仮
+                </button>
+                <span className="self-center text-lg font-bold text-slate-700">
+                  {tentative ? "仮予定" : "確定予定"}
+                </span>
+              </div>
+              {multiDay ? (
+                <div className="flex flex-wrap items-end gap-3">
+                  <label htmlFor="schedule-start-date" className="block">
+                    <span className="mb-2 block text-xl font-bold text-slate-800">開始日</span>
+                    <input
+                      id="schedule-start-date"
+                      type="date"
+                      value={startDate}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        setStartDate(next);
+                        setDate(next);
+                        if (isValidDateKey(next) && (!isValidDateKey(endDate) || endDate < next)) {
+                          setEndDate(next);
+                        }
+                      }}
+                      className={`${INPUT_CLASS} sm:max-w-xs`}
+                    />
+                    {isValidDateKey(startDate) && (
+                      <span className="mt-1 block text-lg text-slate-700">{formatFullDate(startDate)}</span>
+                    )}
+                  </label>
+                  <span className="pb-10 text-2xl text-slate-500">〜</span>
+                  <label htmlFor="schedule-end-date" className="block">
+                    <span className="mb-2 block text-xl font-bold text-slate-800">終了日</span>
+                    <input
+                      id="schedule-end-date"
+                      type="date"
+                      value={endDate}
+                      onChange={(event) => setEndDate(event.target.value)}
+                      className={`${INPUT_CLASS} sm:max-w-xs`}
+                    />
+                    {isValidDateKey(endDate) && (
+                      <span className="mt-1 block text-lg text-slate-700">{formatFullDate(endDate)}</span>
+                    )}
+                  </label>
+                </div>
+              ) : (
+                <>
+                  <label htmlFor="schedule-date" className={LABEL_CLASS}>
+                    日付
+                    {isValidDateKey(date) && (
+                      <span className="ml-3 font-normal text-slate-600">{formatFullDate(date)}</span>
+                    )}
+                  </label>
+                  <input
+                    id="schedule-date"
+                    type="date"
+                    value={date}
+                    onChange={(event) => setDate(event.target.value)}
+                    className={`${INPUT_CLASS} sm:max-w-xs`}
+                  />
+                </>
+              )}
+              {editingMulti && (
+                <p className="mt-2 text-base text-slate-600">
+                  複数日の予定は、期間内の各日へまとめて反映します。
+                </p>
+              )}
             </section>
           </div>
 

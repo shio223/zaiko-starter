@@ -1,9 +1,18 @@
 import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
+import { isMissingSeriesColumn } from "@/lib/supabase/schedule-series";
 import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+
+const BASE_SELECT =
+  "id,schedule_date,entry_type,customer_name,site_name,equipment_name,inspection_type," +
+  "start_time,end_time,notes,red_note,source_type,source_id,returned_at,created_at,updated_at," +
+  "schedule_assignments(member_id)";
+
+const SERIES_SELECT =
+  BASE_SELECT + ",is_tentative,series_id,series_start,series_end,series_index,series_length";
 
 export async function GET(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -20,18 +29,21 @@ export async function GET(request: Request) {
   }
 
   const supabase = createSupabaseAdmin();
-  const select =
-    "id,schedule_date,entry_type,customer_name,site_name,equipment_name,inspection_type," +
-    "start_time,end_time,notes,red_note,source_type,source_id,returned_at,created_at,updated_at," +
-    "schedule_assignments(member_id)";
+  const query = (select: string) =>
+    supabase
+      .from("schedules")
+      .select(select)
+      .gte("schedule_date", fromDate)
+      .lte("schedule_date", toDate)
+      .order("schedule_date", { ascending: true })
+      .order("start_time", { ascending: true, nullsFirst: false });
 
-  const { data, error } = await supabase
-    .from("schedules")
-    .select(select)
-    .gte("schedule_date", fromDate)
-    .lte("schedule_date", toDate)
-    .order("schedule_date", { ascending: true })
-    .order("start_time", { ascending: true, nullsFirst: false });
+  let { data, error } = await query(SERIES_SELECT);
+  if (error && isMissingSeriesColumn(error)) {
+    const fallback = await query(BASE_SELECT);
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { AuthLockProvider, useAuthLock } from "@/components/auth/AuthLockProvider";
 import { publishUnlockToken } from "@/lib/api/authed-fetch";
+import { fetchDeviceStatus } from "@/lib/auth/device-status-client";
 import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
@@ -123,10 +124,7 @@ export function AppAuthGate({ children }: { children: ReactNode }) {
     (async () => {
       try {
         // 正式切替後は旧ログイン迂回を使わない（サーバー設定を status で確認）
-        const statusRes = await fetch("/api/auth/device/status", {
-          credentials: "include",
-          cache: "no-store",
-        });
+        const statusRes = await fetchDeviceStatus();
         if (statusRes.ok) {
           const status = (await statusRes.json()) as { legacyBypassAllowed?: boolean };
           if (status.legacyBypassAllowed === false) {

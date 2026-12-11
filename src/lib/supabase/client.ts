@@ -22,11 +22,21 @@ async function readJson<T>(res: Response): Promise<T> {
   return data;
 }
 
-/** 全製品を品番順で取得 */
+let productsInflight: Promise<Product[]> | null = null;
+
+/** 全製品を品番順で取得。同時に始まった取得だけをまとめ、完了後の結果は保持しない */
 export async function fetchProducts(): Promise<Product[]> {
-  const res = await authedFetch("/api/bff/products");
-  const body = await readJson<{ data: Product[] }>(res);
-  return body.data ?? [];
+  if (productsInflight) {
+    return productsInflight;
+  }
+  productsInflight = (async () => {
+    const res = await authedFetch("/api/bff/products");
+    const body = await readJson<{ data: Product[] }>(res);
+    return body.data ?? [];
+  })().finally(() => {
+    productsInflight = null;
+  });
+  return productsInflight;
 }
 
 /** ID で1件取得（編集画面用） */

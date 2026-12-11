@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -9,7 +10,10 @@ import {
 } from "@/components/schedule/ScheduleFormDialog";
 import { DayNoteDialog } from "@/components/schedule/DayNoteDialog";
 import { DayOffDialog } from "@/components/schedule/DayOffDialog";
-import { PaperScanDialog } from "@/components/schedule/PaperScanDialog";
+const PaperScanDialog = dynamic(
+  () => import("@/components/schedule/PaperScanDialog").then((mod) => mod.PaperScanDialog),
+  { ssr: false }
+);
 import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
 import { ScheduleTicket } from "@/components/schedule/ScheduleTicket";
 import { useScheduleData } from "@/components/schedule/useScheduleData";
@@ -82,12 +86,12 @@ export function dayLayoutFor(availableWidth: number | null, count: number): DayL
 function dayRowColors(date: string): { row: string; dateCell: string } {
   const weekday = weekdayOf(date);
   if (weekday === 0) {
-    return { row: "bg-rose-50", dateCell: "bg-rose-100 text-rose-700" };
+    return { row: "bg-sky-50/70", dateCell: "bg-sky-100 text-rose-800" };
   }
   if (weekday === 6) {
-    return { row: "bg-sky-50", dateCell: "bg-sky-100 text-sky-700" };
+    return { row: "bg-sky-50/60", dateCell: "bg-sky-100 text-sky-900" };
   }
-  return { row: "bg-white", dateCell: "bg-slate-50 text-slate-800" };
+  return { row: "bg-slate-50", dateCell: "bg-sky-50 text-slate-800" };
 }
 
 /** 月間予定（ホワイトボード2枚目）：日付ごとに予定チケットを並べる */
@@ -198,7 +202,7 @@ export function MonthBoard() {
           <button
             type="button"
             onClick={() => setDialog({ date: defaultNewDate, entryType: "visit" })}
-            className="min-h-16 flex-1 rounded-xl bg-green-700 px-6 text-2xl font-bold text-white shadow hover:bg-green-800 sm:flex-none"
+            className="min-h-16 flex-1 rounded-xl bg-sky-800 px-6 text-2xl font-bold text-white shadow hover:bg-sky-900 sm:flex-none"
           >
             ＋ 予定を追加
           </button>
@@ -306,7 +310,7 @@ type DayRowProps = {
   onEditNote: () => void;
 };
 
-function DayRow({
+const DayRow = memo(function DayRow({
   date,
   isToday,
   schedules,
@@ -327,7 +331,7 @@ function DayRow({
     .sort(compareMembers);
   const shownDayOff = dayOffMembers.slice(0, DAY_OFF_VISIBLE);
   const hiddenDayOff = dayOffMembers.length - shownDayOff.length;
-  const redText = isToday ? "text-red-700" : "text-red-600";
+  const requestText = "text-orange-800";
 
   return (
     <div
@@ -339,21 +343,21 @@ function DayRow({
       <div
         style={{ width: DATE_COL_WIDTH }}
         className={`sticky left-0 z-10 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1.5 ${
-          isToday ? "bg-amber-300 text-amber-950" : colors.dateCell
+          isToday ? "bg-sky-200 text-sky-950" : colors.dateCell
         }`}
       >
         <Link
           href={`/schedule?date=${date}`}
           aria-label={`${dayOfMonth(date)}日の配置を見る`}
-          className="flex w-full flex-col items-center"
+          className="flex w-full flex-col items-center rounded-md bg-sky-100/80 px-0.5 py-0.5"
         >
           <span className="text-3xl font-bold leading-none">{dayOfMonth(date)}</span>
           <span className="mt-0.5 text-base font-bold leading-tight">（{weekdayLabel(date)}）</span>
-          {isToday && <span className="mt-0.5 rounded bg-amber-500 px-1.5 text-xs font-bold text-white">今日</span>}
+          {isToday && <span className="mt-0.5 rounded bg-sky-700 px-1.5 text-xs font-bold text-white">今日</span>}
         </Link>
 
         {/* 休み希望：見出し＋名前を小さな赤文字で縦に並べる。見出しの＋／✎ または名前を押すと編集 */}
-        <div className={`mt-1 w-full ${redText}`}>
+        <div className={`mt-1 w-full rounded bg-orange-100 px-0.5 py-0.5 ${requestText}`}>
           <button
             type="button"
             onClick={onEditDayOff}
@@ -375,12 +379,12 @@ function DayRow({
               className="block w-full rounded px-0.5 text-center hover:bg-white/60 active:bg-white/80"
             >
               {shownDayOff.map((member) => (
-                <span key={member.id} className="block break-words text-[11px] font-bold leading-tight">
+                <span key={member.id} className="block break-words text-[13px] font-bold leading-tight text-orange-800">
                   {member.name}
                 </span>
               ))}
               {hiddenDayOff > 0 && (
-                <span className="block text-[11px] font-bold leading-tight">ほか{hiddenDayOff}名</span>
+                <span className="block text-[13px] font-bold leading-tight text-orange-800">ほか{hiddenDayOff}名</span>
               )}
             </button>
           )}
@@ -464,4 +468,4 @@ function DayRow({
       </div>
     </div>
   );
-}
+});

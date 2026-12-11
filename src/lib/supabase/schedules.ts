@@ -36,10 +36,28 @@ function toScheduleError(error: { message: string; code?: string }): Error {
   return new Error(missing ? SCHEDULE_TABLES_MISSING_MESSAGE : error.message);
 }
 
-type ScheduleRow = Omit<Schedule, "member_ids" | "start_time" | "end_time" | "red_note"> & {
+type ScheduleRow = Omit<
+  Schedule,
+  | "member_ids"
+  | "start_time"
+  | "end_time"
+  | "red_note"
+  | "is_tentative"
+  | "series_id"
+  | "series_start"
+  | "series_end"
+  | "series_index"
+  | "series_length"
+> & {
   start_time: string | null;
   end_time: string | null;
   red_note?: string | null;
+  is_tentative?: boolean | null;
+  series_id?: string | null;
+  series_start?: string | null;
+  series_end?: string | null;
+  series_index?: number | null;
+  series_length?: number | null;
   schedule_assignments: { member_id: string }[] | null;
 };
 
@@ -91,15 +109,34 @@ function toHourMinute(time: string | null): string | null {
 }
 
 function toSchedule(row: ScheduleRow): Schedule {
-  const { schedule_assignments: assignments, red_note: redNote, ...rest } = row;
+  const {
+    schedule_assignments: assignments,
+    red_note: redNote,
+    is_tentative: tentative,
+    series_id: seriesId,
+    series_start: seriesStart,
+    series_end: seriesEnd,
+    series_index: seriesIndex,
+    series_length: seriesLength,
+    ...rest
+  } = row;
   return {
     ...rest,
     red_note: redNote ?? "",
+    is_tentative: Boolean(tentative),
+    series_id: seriesId ?? null,
+    series_start: seriesStart ?? null,
+    series_end: seriesEnd ?? null,
+    series_index: seriesIndex ?? null,
+    series_length: seriesLength ?? null,
     start_time: toHourMinute(row.start_time),
     end_time: toHourMinute(row.end_time),
     member_ids: (assignments ?? []).map((a) => a.member_id),
   };
 }
+
+const inflightSchedules = new Map<string, Promise<Schedule[]>>();
+let inflightMembers: Promise<ScheduleMember[]> | null = null;
 
 // ------------------------------------------------------------
 // 社員マスタ
@@ -121,9 +158,17 @@ async function readBffJson<T>(res: Response): Promise<T> {
 
 /** 表示順で取得（非表示の人も含む。過去の予定に名前を出すため） */
 export async function fetchScheduleMembers(): Promise<ScheduleMember[]> {
-  const res = await authedFetch("/api/bff/schedule-members");
-  const body = await readBffJson<{ data: ScheduleMember[] }>(res);
-  return body.data ?? [];
+  if (inflightMembers) {
+    return inflightMembers;
+  }
+  inflightMembers = (async () => {
+    const res = await authedFetch("/api/bff/schedule-members");
+    const body = await readBffJson<{ data: ScheduleMember[] }>(res);
+    return body.data ?? [];
+  })().finally(() => {
+    inflightMembers = null;
+  });
+  return inflightMembers;
 }
 
 export async function createScheduleMember(
@@ -159,13 +204,24 @@ export async function fetchSchedulesInRange(
   fromDate: string,
   toDate: string
 ): Promise<Schedule[]> {
-  const params = new URLSearchParams({ from: fromDate, to: toDate });
-  const res = await authedFetch(`/api/bff/schedules?${params}`);
-  const body = await readBffJson<{ data: ScheduleRow[] }>(res);
-  if (redNoteColumn === null) {
-    redNoteColumn = true;
+  const key = `${fromDate}:${toDate}`;
+  const pending = inflightSchedules.get(key);
+  if (pending) {
+    return pending;
   }
-  return (body.data ?? []).map(toSchedule);
+  const request = (async () => {
+    const params = new URLSearchParams({ from: fromDate, to: toDate });
+    const res = await authedFetch(`/api/bff/schedules?${params}`);
+    const body = await readBffJson<{ data: ScheduleRow[] }>(res);
+    if (redNoteColumn === null) {
+      redNoteColumn = true;
+    }
+    return (body.data ?? []).map(toSchedule);
+  })().finally(() => {
+    inflightSchedules.delete(key);
+  });
+  inflightSchedules.set(key, request);
+  return request;
 }
 
 /** 保存する内容を、DB の対応状況（022 適用の有無）に合わせる */
@@ -184,7 +240,8 @@ async function toSchedulePayload(input: ScheduleInput): Promise<Record<string, u
 /** 新規（id なし）または更新。担当者もまとめて1トランザクションで保存 */
 export async function saveSchedule(
   input: ScheduleInput,
-  id?: string
+  id?: string,
+  options?: { syncMembersOnly?: boolean }
 ): Promise<string> {
   const res = await authedFetch("/api/bff/schedules/save", {
     method: "POST",
@@ -192,6 +249,11 @@ export async function saveSchedule(
       id: id ?? null,
       schedule: await toSchedulePayload(input),
       memberIds: input.member_ids,
+      seriesStart: input.series_start ?? input.schedule_date,
+      seriesEnd: input.series_end ?? input.schedule_date,
+      isTentative: Boolean(input.is_tentative),
+      syncMembersOnly: Boolean(options?.syncMembersOnly),
+      applySeries: input.is_tentative !== undefined || input.series_start !== undefined,
     }),
   });
   const body = await readBffJson<{ id: string }>(res);

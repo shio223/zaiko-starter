@@ -30,24 +30,37 @@ export type EmergencyFetchResult = {
   supported: boolean;
 };
 
+const inflightEmergencies = new Map<string, Promise<EmergencyFetchResult>>();
+
 /** 指定した予定に紐付く突発対応を取得する */
 export async function fetchEmergenciesForSchedules(scheduleIds: string[]): Promise<EmergencyFetchResult> {
   if (scheduleIds.length === 0) {
     return { emergencies: [], supported: true };
   }
-  const params = new URLSearchParams({ scheduleIds: scheduleIds.join(",") });
-  const res = await authedFetch(`/api/bff/schedule-emergencies?${params}`);
-  const body = await readJson<EmergencyFetchResult>(res);
-  if (!res.ok) {
-    if (isMissingStatus(res.status, body.code, body.error)) {
-      return { emergencies: [], supported: false };
-    }
-    throw new Error(body.error ?? `HTTP ${res.status}`);
+  const key = scheduleIds.join(",");
+  const pending = inflightEmergencies.get(key);
+  if (pending) {
+    return pending;
   }
-  return {
-    emergencies: body.emergencies ?? [],
-    supported: body.supported !== false,
-  };
+  const request = (async () => {
+    const params = new URLSearchParams({ scheduleIds: key });
+    const res = await authedFetch(`/api/bff/schedule-emergencies?${params}`);
+    const body = await readJson<EmergencyFetchResult>(res);
+    if (!res.ok) {
+      if (isMissingStatus(res.status, body.code, body.error)) {
+        return { emergencies: [], supported: false };
+      }
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return {
+      emergencies: body.emergencies ?? [],
+      supported: body.supported !== false,
+    };
+  })().finally(() => {
+    inflightEmergencies.delete(key);
+  });
+  inflightEmergencies.set(key, request);
+  return request;
 }
 
 /** 突発対応を始める（既にあればその id。元の予定は変更しない） */

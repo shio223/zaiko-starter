@@ -31,22 +31,35 @@ async function readJson<T>(res: Response): Promise<T & { error?: string; code?: 
   return (await res.json()) as T & { error?: string; code?: string };
 }
 
+const inflightDayInfo = new Map<string, Promise<DayInfoFetchResult>>();
+
 /** 期間内（両端含む）の休み希望と日付ごとの備考を取得する */
 export async function fetchDayInfoInRange(fromDate: string, toDate: string): Promise<DayInfoFetchResult> {
-  const params = new URLSearchParams({ from: fromDate, to: toDate });
-  const res = await authedFetch(`/api/bff/schedule-day-info?${params}`);
-  const body = await readJson<DayInfoFetchResult>(res);
-  if (!res.ok) {
-    if (isMissingStatus(res.status, body.code, body.error)) {
-      return { dayOffRequests: [], dayNotes: [], supported: false };
-    }
-    throw new Error(body.error ?? `HTTP ${res.status}`);
+  const key = `${fromDate}:${toDate}`;
+  const pending = inflightDayInfo.get(key);
+  if (pending) {
+    return pending;
   }
-  return {
-    dayOffRequests: body.dayOffRequests ?? [],
-    dayNotes: body.dayNotes ?? [],
-    supported: body.supported !== false,
-  };
+  const request = (async () => {
+    const params = new URLSearchParams({ from: fromDate, to: toDate });
+    const res = await authedFetch(`/api/bff/schedule-day-info?${params}`);
+    const body = await readJson<DayInfoFetchResult>(res);
+    if (!res.ok) {
+      if (isMissingStatus(res.status, body.code, body.error)) {
+        return { dayOffRequests: [], dayNotes: [], supported: false };
+      }
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return {
+      dayOffRequests: body.dayOffRequests ?? [],
+      dayNotes: body.dayNotes ?? [],
+      supported: body.supported !== false,
+    };
+  })().finally(() => {
+    inflightDayInfo.delete(key);
+  });
+  inflightDayInfo.set(key, request);
+  return request;
 }
 
 /** その日の休み希望者を全員分保存する（空 = その日の休み希望をすべて削除。予定は変更しない） */

@@ -1,13 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { DayNoteDialog } from "@/components/schedule/DayNoteDialog";
 import { DayOffDialog } from "@/components/schedule/DayOffDialog";
 import { EmergencyDialog } from "@/components/schedule/EmergencyDialog";
 import { MemberAssignDialog } from "@/components/schedule/MemberAssignDialog";
 import { NameMagnet } from "@/components/schedule/NameMagnet";
-import { PaperScanDialog } from "@/components/schedule/PaperScanDialog";
+const PaperScanDialog = dynamic(
+  () => import("@/components/schedule/PaperScanDialog").then((mod) => mod.PaperScanDialog),
+  { ssr: false }
+);
 import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
 import {
   ScheduleFormDialog,
@@ -32,6 +36,7 @@ import {
   type ScheduleMember,
 } from "@/lib/types/schedule";
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
+import { visitLabelClass } from "@/lib/utils/schedule-colors";
 import {
   compareMembers,
   compareSchedulesForDisplay,
@@ -69,7 +74,7 @@ const MAGNET_CELL_CLASS =
   "flex min-h-28 min-w-0 flex-wrap content-center items-center gap-2 px-3 py-3 sm:gap-2.5 sm:px-5";
 
 const LABEL_CELL_COLORS: Record<ScheduleEntryType, string> = {
-  visit: "bg-blue-50",
+  visit: "bg-sky-50",
   office: "bg-emerald-50",
   off: "bg-slate-100",
   exam: "bg-violet-100",
@@ -104,6 +109,12 @@ function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
     source_type: "manual",
     source_id: null,
     returned_at: null,
+    is_tentative: false,
+    series_id: null,
+    series_start: null,
+    series_end: null,
+    series_index: null,
+    series_length: null,
     created_at: "",
     updated_at: "",
     member_ids: memberIds,
@@ -597,7 +608,7 @@ type PlaceRowProps = {
 };
 
 /** ホワイトボードの1行：左に行き先、中央に名前マグネット、右端に帰社欄 */
-function PlaceRow({
+const PlaceRow = memo(function PlaceRow({
   schedule,
   members,
   requestedIds,
@@ -629,7 +640,7 @@ function PlaceRow({
     <div className="border-b-2 border-slate-300 last:border-b-0">
       <div
         className={`${ROW_GRID_CLASS} ${
-          returned ? "bg-emerald-50 ring-inset ring-2 ring-emerald-400" : ""
+          returned ? "bg-emerald-50 ring-inset ring-2 ring-emerald-400" : isVisit ? "" : ""
         }`}
       >
         <div className={PLACE_GRID_CLASS}>
@@ -639,12 +650,19 @@ function PlaceRow({
             className={`${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
               returned
                 ? "border-r-emerald-600 bg-emerald-100"
-                : LABEL_CELL_COLORS[schedule.entry_type]
+                : isVisit
+                  ? visitLabelClass(schedule, false)
+                  : LABEL_CELL_COLORS[schedule.entry_type]
             }`}
           >
             {isVisit ? (
               <>
                 <span className="break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl">
+                  {schedule.is_tentative && (
+                    <span className="mr-1 inline-block rounded bg-slate-600 px-1.5 py-0.5 align-middle text-sm font-bold text-white sm:text-base">
+                      仮
+                    </span>
+                  )}
                   {scheduleTitle(schedule)}
                 </span>
                 {requester && (
@@ -659,6 +677,11 @@ function PlaceRow({
                   PLACE_CHIP_COLORS[schedule.entry_type]
                 }`}
               >
+                {schedule.is_tentative && (
+                  <span className="mr-1 inline-block rounded bg-white/90 px-1.5 py-0.5 align-middle text-sm font-bold text-slate-700">
+                    仮
+                  </span>
+                )}
                 {scheduleTitle(schedule)}
               </span>
             )}
@@ -678,6 +701,7 @@ function PlaceRow({
                 <NameMagnet
                   key={member.id}
                   member={member}
+                  holidayRequest={requestedIds.has(member.id)}
                   badge={
                     requestedIds.has(member.id)
                       ? { label: "希望", tone: "request" }
@@ -712,7 +736,7 @@ function PlaceRow({
               aria-label="突発対応の内容を開く"
               className={`flex min-h-[4.5rem] w-full flex-col items-center justify-center rounded-xl border-2 px-1 py-2 font-bold leading-tight ${
                 returned
-                  ? "border-orange-700 bg-orange-500 text-white hover:bg-orange-600"
+                  ? "border-emerald-800 bg-emerald-600 text-white hover:bg-emerald-700"
                   : "border-orange-700 bg-orange-500 text-white shadow-inner hover:bg-orange-600"
               }`}
             >
@@ -790,7 +814,7 @@ function PlaceRow({
       )}
     </div>
   );
-}
+});
 
 type EmergencyStripProps = {
   emergency: ScheduleEmergency;
@@ -828,7 +852,7 @@ function EmergencyStrip({
   return (
     <div
       className={`flex min-h-8 items-center gap-1.5 border-t-2 border-orange-300 px-2 py-0.5 sm:gap-2 sm:px-4 ${
-        returned ? "bg-orange-50" : "bg-orange-100"
+        returned ? "bg-emerald-50" : "bg-orange-100"
       }`}
     >
       <span className="shrink-0 rounded bg-orange-500 px-1.5 py-0.5 text-sm font-bold leading-none text-white">

@@ -17,6 +17,7 @@ import {
   COOKIE_UNLOCK_MARKER,
   publishUnlockToken,
 } from "@/lib/api/authed-fetch";
+import { fetchDeviceStatus } from "@/lib/auth/device-status-client";
 
 type AuthLockContextValue = {
   unlockToken: string | null;
@@ -112,11 +113,12 @@ export function AuthLockProvider({
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10000);
     try {
-      const res = await fetch("/api/auth/device/status", {
-        credentials: "include",
-        cache: "no-store",
-        signal: controller.signal,
-      });
+      const res = await Promise.race([
+        fetchDeviceStatus(),
+        new Promise<Response>((_, reject) => {
+          controller.signal.addEventListener("abort", () => reject(new Error("timeout")));
+        }),
+      ]);
       if (!res.ok) {
         setStatusError("認証状態を確認できませんでした。");
         setReady(true);

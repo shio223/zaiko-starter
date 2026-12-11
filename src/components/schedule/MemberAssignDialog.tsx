@@ -102,7 +102,8 @@ export function MemberAssignDialog({
           notes: schedule.notes,
           member_ids: selected,
         },
-        schedule.id
+        schedule.id,
+        { syncMembersOnly: true }
       );
       onSaved();
     } catch (err) {

@@ -5,6 +5,8 @@ import {
   scheduleTitle,
 } from "@/lib/types/schedule";
 import { formatTimeRange } from "@/lib/utils/schedule-date";
+import { visitToneClass } from "@/lib/utils/schedule-colors";
+import { memo } from "react";
 
 type ScheduleTicketProps = {
   schedule: Schedule;
@@ -56,7 +58,7 @@ const PLACE_TEXT = "[overflow-wrap:anywhere]";
  * 縦長にならないようにする。入りきらない文字は「…」で省略し、カードを押すと全文を確認できる。
  * 同じ日のカードは横並びで高さがそろう（親が items-stretch）。
  */
-export function ScheduleTicket({ schedule, members, onOpen, width }: ScheduleTicketProps) {
+export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, onOpen, width }: ScheduleTicketProps) {
   const names = members.map((member) => member.name).join("・");
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
   const requester = scheduleRequesterNote(schedule);
@@ -89,6 +91,9 @@ export function ScheduleTicket({ schedule, members, onOpen, width }: ScheduleTic
       >
         <div style={innerStyle} className="min-w-0">
           <div className={`text-[15px] font-bold ${PLACE_TEXT} ${clamp2}`}>
+            {schedule.is_tentative && (
+              <span className="mr-0.5 inline-block rounded bg-slate-600 px-0.5 text-[11px] font-bold text-white">仮</span>
+            )}
             {schedule.entry_type === "other"
               ? `${scheduleTitle(schedule)}：${names || "—"}`
               : `${SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}：${names || "—"}`}
@@ -104,10 +109,13 @@ export function ScheduleTicket({ schedule, members, onOpen, width }: ScheduleTic
       type="button"
       onClick={onOpen}
       style={{ width, borderLeftWidth: compact ? 2 : 4 }}
-      className="flex shrink-0 overflow-hidden rounded-md border border-amber-300 border-l-orange-500 bg-amber-50 text-left shadow-sm transition hover:bg-amber-100"
+      className={`flex shrink-0 overflow-hidden rounded-md border text-left shadow-sm transition ${visitToneClass(schedule)}`}
     >
       <div style={innerStyle} className="min-w-0">
         <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
+          {schedule.is_tentative && (
+            <span className="mr-0.5 inline-block rounded bg-slate-600 px-0.5 text-[11px] font-bold text-white">仮</span>
+          )}
           {scheduleTitle(schedule)}
         </div>
         {requester && (
@@ -125,7 +133,7 @@ export function ScheduleTicket({ schedule, members, onOpen, width }: ScheduleTic
           <div className={`${compact ? "mt-0.5" : "mt-1"} flex flex-wrap items-center gap-x-1.5 gap-y-0.5`}>
             {schedule.inspection_type && (
               <span
-                className={`min-w-0 max-w-full rounded bg-orange-600 px-1.5 text-[13px] font-bold text-white ${PLACE_TEXT} ${clamp1}`}
+                className={`min-w-0 max-w-full rounded bg-sky-700 px-1.5 text-[13px] font-bold text-white ${PLACE_TEXT} ${clamp1}`}
               >
                 {schedule.inspection_type}
               </span>
@@ -139,4 +147,4 @@ export function ScheduleTicket({ schedule, members, onOpen, width }: ScheduleTic
       </div>
     </button>
   );
-}
+});

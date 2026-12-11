@@ -39,6 +39,15 @@ export type Schedule = {
   source_id: string | null;
   /** 帰社日時（null = 未帰社）。お客様先の予定だけ。保存は set_schedule_returned で行う */
   returned_at: string | null;
+  /** 仮予定。030 適用前は false */
+  is_tentative: boolean;
+  /** 複数日予定のまとまり。1日予定と 030 適用前は null */
+  series_id: string | null;
+  series_start: string | null;
+  series_end: string | null;
+  /** 期間内の何日目か（初日 = 1） */
+  series_index: number | null;
+  series_length: number | null;
   created_at: string;
   updated_at: string;
   member_ids: string[];
@@ -89,6 +98,9 @@ export type ScheduleInput = {
   /** 赤文字メモ。省略時は更新しない（022 適用前は備考の先頭に入れて保存する） */
   red_note?: string;
   member_ids: string[];
+  is_tentative?: boolean;
+  series_start?: string | null;
+  series_end?: string | null;
 };
 
 export const SCHEDULE_ENTRY_TYPE_LABELS: Record<ScheduleEntryType, string> = {

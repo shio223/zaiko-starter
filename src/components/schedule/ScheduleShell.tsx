@@ -1,8 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { requestPaperScan } from "@/lib/utils/paper-scan-bridge";
 
 const MAIN_TABS = [
@@ -39,6 +39,12 @@ function CameraNavIcon() {
 /** スケジュール画面共通の枠（トップへ戻る・画面切り替え・紙スキャン） */
 export function ScheduleShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+  useEffect(() => {
+    router.prefetch("/schedule");
+    router.prefetch("/schedule/month");
+    router.prefetch("/");
+  }, [router]);
   const onMembers = pathname === "/schedule/members";
   /** 社員マスタではボードが無いため紙スキャンは無効（今日／月間でのみ開く） */
   const paperScanAvailable =
@@ -46,10 +52,10 @@ export function ScheduleShell({ children }: { children: ReactNode }) {
 
   return (
     <div
-      className="min-h-screen bg-slate-100 text-slate-900"
+      className="min-h-screen bg-slate-50 text-slate-900"
       style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
     >
-      <header className="sticky top-0 z-30 border-b-2 border-emerald-200 bg-white shadow-sm print:static">
+      <header className="sticky top-0 z-30 border-b-2 border-sky-200 bg-white shadow-sm print:static">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 px-3 py-3 sm:gap-3 sm:px-5">
           <Link
             href="/"
@@ -68,7 +74,7 @@ export function ScheduleShell({ children }: { children: ReactNode }) {
                   aria-current={active ? "page" : undefined}
                   className={`${NAV_BASE} ${
                     active
-                      ? "bg-emerald-700 text-white shadow"
+                      ? "bg-sky-800 text-white shadow"
                       : "bg-slate-200 text-slate-800 hover:bg-slate-300"
                   }`}
                 >
@@ -88,7 +94,7 @@ export function ScheduleShell({ children }: { children: ReactNode }) {
               }
               className={`${NAV_BASE} gap-2 border-2 ${
                 paperScanAvailable
-                  ? "border-emerald-700 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 active:bg-emerald-200"
+                  ? "border-sky-700 bg-sky-50 text-sky-900 hover:bg-sky-100 active:bg-sky-200"
                   : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
               }`}
             >
@@ -102,7 +108,7 @@ export function ScheduleShell({ children }: { children: ReactNode }) {
             aria-current={onMembers ? "page" : undefined}
             className={`ml-auto inline-flex min-h-16 items-center rounded-xl border-2 px-4 text-xl font-bold ${
               onMembers
-                ? "border-emerald-700 bg-emerald-700 text-white shadow"
+                ? "border-sky-800 bg-sky-800 text-white shadow"
                 : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
             }`}
           >
