@@ -13,7 +13,7 @@ export function useScheduleData(fromDate: string, toDate: string) {
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (options?: { silent?: boolean }) => {
     if (!isSupabaseConfigured()) {
       setError("Supabase の接続設定がありません（.env.local を確認してください）。");
       setLoading(false);
@@ -23,7 +23,9 @@ export function useScheduleData(fromDate: string, toDate: string) {
     // 月を素早く切り替えたとき、古い応答で上書きしない
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
-    setLoading(true);
+    if (!options?.silent) {
+      setLoading(true);
+    }
 
     try {
       const [loadedMembers, loadedSchedules] = await Promise.all([
@@ -33,8 +35,12 @@ export function useScheduleData(fromDate: string, toDate: string) {
       if (requestId !== requestIdRef.current) {
         return;
       }
-      setMembers(loadedMembers);
-      setSchedules(loadedSchedules);
+      setMembers((current) =>
+        JSON.stringify(current) === JSON.stringify(loadedMembers) ? current : loadedMembers
+      );
+      setSchedules((current) =>
+        JSON.stringify(current) === JSON.stringify(loadedSchedules) ? current : loadedSchedules
+      );
       setError(null);
     } catch (err) {
       if (requestId !== requestIdRef.current) {

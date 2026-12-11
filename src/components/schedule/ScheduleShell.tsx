@@ -4,6 +4,10 @@ import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { requestPaperScan } from "@/lib/utils/paper-scan-bridge";
+import {
+  ScheduleDisplayProvider,
+  useScheduleDisplay,
+} from "@/components/schedule/schedule-display";
 
 const MAIN_TABS = [
   { href: "/schedule", label: "今日の配置", match: (path: string) => path === "/schedule" },
@@ -36,9 +40,34 @@ function CameraNavIcon() {
   );
 }
 
+function formatUpdatedAt(value: number | null): string {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(new Date(value));
+}
+
+function connectionLabel(state: "online" | "offline" | "reconnecting"): string {
+  if (state === "offline") return "切断";
+  if (state === "reconnecting") return "再接続中";
+  return "接続中";
+}
+
 /** スケジュール画面共通の枠（トップへ戻る・画面切り替え・紙スキャン） */
 export function ScheduleShell({ children }: { children: ReactNode }) {
+  return (
+    <ScheduleDisplayProvider>
+      <ScheduleShellFrame>{children}</ScheduleShellFrame>
+    </ScheduleDisplayProvider>
+  );
+}
+
+function ScheduleShellFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const display = useScheduleDisplay();
   const router = useRouter();
   useEffect(() => {
     router.prefetch("/schedule");
@@ -49,6 +78,29 @@ export function ScheduleShell({ children }: { children: ReactNode }) {
   /** 社員マスタではボードが無いため紙スキャンは無効（今日／月間でのみ開く） */
   const paperScanAvailable =
     pathname === "/schedule" || pathname === "/schedule/month";
+
+  if (display.alwaysOn) {
+    return (
+      <div
+        className="fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
+        style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
+      >
+        <div className="flex flex-wrap items-center gap-2 border-b border-sky-200 bg-white px-3 py-2">
+          <span className="text-lg font-bold text-slate-800">今日の配置</span>
+          <span className="text-base text-slate-700">最終更新 {formatUpdatedAt(display.lastUpdatedAt)}</span>
+          <span className="text-base font-bold text-slate-800">{connectionLabel(display.connection)}</span>
+          <button
+            type="button"
+            onClick={display.exitAlwaysOn}
+            className="ml-auto min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
+          >
+            常時表示を終了
+          </button>
+        </div>
+        <main className="px-2 py-2 sm:px-4">{children}</main>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -102,6 +154,14 @@ export function ScheduleShell({ children }: { children: ReactNode }) {
               紙スキャン
             </button>
           </nav>
+
+          <button
+            type="button"
+            onClick={display.enterAlwaysOn}
+            className="inline-flex min-h-16 items-center rounded-xl border-2 border-sky-700 bg-white px-4 text-xl font-bold text-sky-900 hover:bg-sky-50"
+          >
+            常時表示
+          </button>
 
           <Link
             href="/schedule/members"

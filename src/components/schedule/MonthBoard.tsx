@@ -17,6 +17,8 @@ const PaperScanDialog = dynamic(
 import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
 import { ScheduleTicket } from "@/components/schedule/ScheduleTicket";
 import { useScheduleData } from "@/components/schedule/useScheduleData";
+import { useScheduleDisplay } from "@/components/schedule/schedule-display";
+import { useScheduleLiveSync } from "@/components/schedule/useScheduleLiveSync";
 import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
@@ -103,6 +105,7 @@ export function MonthBoard() {
   const monthKey = isValidMonthKey(paramMonth) ? paramMonth : currentMonth;
 
   const dates = useMemo(() => datesOfMonth(monthKey), [monthKey]);
+  const display = useScheduleDisplay();
   const { members, memberById, schedules, loading, error, reload } = useScheduleData(
     dates[0],
     dates[dates.length - 1]
@@ -115,6 +118,14 @@ export function MonthBoard() {
     error: dayInfoError,
     reload: reloadDayInfo,
   } = useScheduleDayInfo(dates[0], dates[dates.length - 1]);
+  const refreshLive = useCallback(async () => {
+    await Promise.all([reload({ silent: true }), reloadDayInfo()]);
+  }, [reload, reloadDayInfo]);
+  useScheduleLiveSync(dates[0], dates[dates.length - 1], refreshLive);
+  const markUpdated = display.markUpdated;
+  useEffect(() => {
+    if (!loading) markUpdated();
+  }, [loading, markUpdated]);
   /** 休み希望・日付ごとの備考を編集中の日付 */
   const [dayOffDate, setDayOffDate] = useState<string | null>(null);
   const [noteDate, setNoteDate] = useState<string | null>(null);

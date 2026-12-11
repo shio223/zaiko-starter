@@ -24,7 +24,9 @@ export function useScheduleEmergencies(scheduleIds: string[]) {
       if (requestId !== requestRef.current) {
         return;
       }
-      setEmergencies(result.emergencies);
+      setEmergencies((current) =>
+        JSON.stringify(current) === JSON.stringify(result.emergencies) ? current : result.emergencies
+      );
       setSupported(result.supported);
       setError(null);
     } catch (err) {

@@ -18,6 +18,8 @@ import {
   type ScheduleDialogTarget,
 } from "@/components/schedule/ScheduleFormDialog";
 import { useScheduleData } from "@/components/schedule/useScheduleData";
+import { useScheduleDisplay } from "@/components/schedule/schedule-display";
+import { useScheduleLiveSync } from "@/components/schedule/useScheduleLiveSync";
 import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
 import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergencies";
 import {
@@ -134,10 +136,22 @@ function weekdayTextClass(date: string): string {
 /** 今日の配置（ホワイトボード1枚目）：お客様先ごとに行く人を表示 */
 export function TodayBoard() {
   const searchParams = useSearchParams();
+  const display = useScheduleDisplay();
   const today = todayDateKey();
   const paramDate = searchParams.get("date");
-  const date = isValidDateKey(paramDate) ? paramDate : today;
+  const [clockDate, setClockDate] = useState(today);
+  useEffect(() => {
+    if (!display.alwaysOn) return;
+    setClockDate(todayDateKey());
+    const timer = window.setInterval(() => {
+      const next = todayDateKey();
+      setClockDate((current) => (current === next ? current : next));
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [display.alwaysOn]);
+  const date = display.alwaysOn ? clockDate : isValidDateKey(paramDate) ? paramDate : today;
   const isToday = date === today;
+  const readOnly = display.readOnly;
 
   const { members, memberById, schedules, loading, error, reload } = useScheduleData(date, date);
   const {
@@ -193,6 +207,14 @@ export function TodayBoard() {
   const reloadAll = useCallback(async () => {
     await Promise.all([reload(), reloadEmergencies()]);
   }, [reload, reloadEmergencies]);
+  const refreshLive = useCallback(async () => {
+    await Promise.all([reload({ silent: true }), reloadDayInfo(), reloadEmergencies()]);
+  }, [reload, reloadDayInfo, reloadEmergencies]);
+  useScheduleLiveSync(date, date, refreshLive);
+  const markUpdated = display.markUpdated;
+  useEffect(() => {
+    if (!loading) markUpdated();
+  }, [loading, markUpdated]);
 
   // 休み・検定・研修・事務所・作業予定に配置されている人、休み希望の人は「予定が入っていない人」に出さない
   const unplacedMembers = useMemo(() => {
@@ -335,7 +357,9 @@ export function TodayBoard() {
   }, [reload]);
 
   // 共通ナビ「紙スキャン」から開く
-  useEffect(() => subscribePaperScan(() => setScanOpen(true)), []);
+  useEffect(() => subscribePaperScan(() => {
+    if (!readOnly) setScanOpen(true);
+  }), [readOnly]);
 
   /** 紙スキャンの確認結果 → 既存の予定登録フォームへ（この時点ではDB保存しない） */
   const handleOcrRegister = useCallback(
@@ -353,9 +377,11 @@ export function TodayBoard() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
+        {!readOnly && (
         <button type="button" onClick={() => goToDate(addDays(date, -1))} className={NAV_BUTTON_CLASS}>
           ◀ 前の日
         </button>
+        )}
         <div className="flex items-baseline gap-3">
           <h1 className={`text-3xl font-bold sm:text-4xl ${weekdayTextClass(date)}`}>
             {formatMonthDayWithWeekday(date)}
@@ -364,15 +390,18 @@ export function TodayBoard() {
             <span className="rounded-lg bg-yellow-300 px-3 py-1 text-xl font-bold text-yellow-950">今日</span>
           )}
         </div>
+        {!readOnly && (
         <button type="button" onClick={() => goToDate(addDays(date, 1))} className={NAV_BUTTON_CLASS}>
           次の日 ▶
         </button>
-        {!isToday && (
+        )}
+        {!readOnly && !isToday && (
           <button type="button" onClick={() => goToDate(today)} className={NAV_BUTTON_CLASS}>
             今日にもどる
           </button>
         )}
 
+        {!readOnly && (
         <div className="flex w-full flex-wrap gap-2 lg:ml-auto lg:w-auto">
           <button
             type="button"
@@ -396,13 +425,16 @@ export function TodayBoard() {
             ＋ その他
           </button>
         </div>
+        )}
       </div>
 
       {/* この日の共通備考（月間予定で登録。ここからも編集できる） */}
       {dayNote ? (
         <button
           type="button"
-          onClick={() => setNoteOpen(true)}
+          onClick={() => {
+            if (!readOnly) setNoteOpen(true);
+          }}
           className="mb-3 flex w-full items-start gap-2 rounded-xl bg-slate-200/80 px-3 py-2 text-left hover:bg-slate-300/70 active:bg-slate-300"
           aria-label="この日の備考を編集"
         >
@@ -410,11 +442,13 @@ export function TodayBoard() {
           <span className="min-w-0 flex-1 whitespace-pre-line break-words text-lg leading-snug text-slate-900">
             {dayNote}
           </span>
-          <span aria-hidden="true" className="shrink-0 text-lg text-slate-500">
-            ✎
-          </span>
+          {!readOnly && (
+            <span aria-hidden="true" className="shrink-0 text-lg text-slate-500">
+              ✎
+            </span>
+          )}
         </button>
-      ) : (
+      ) : readOnly ? null : (
         <button
           type="button"
           onClick={() => setNoteOpen(true)}
@@ -457,7 +491,9 @@ export function TodayBoard() {
           {displaySchedules.length === 0 && !error && (
             <div className="mb-4 rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-10 text-center">
               <p className="text-2xl font-bold text-slate-600">この日の予定はまだありません</p>
-              <p className="mt-2 text-xl text-slate-500">「＋ 事務所」「＋ 休み」「＋ その他」から登録できます</p>
+              {!readOnly && (
+                <p className="mt-2 text-xl text-slate-500">「＋ 事務所」「＋ 休み」「＋ その他」から登録できます</p>
+              )}
             </div>
           )}
 
@@ -478,9 +514,18 @@ export function TodayBoard() {
                   members={rowMembers}
                   requestedIds={isOff ? dayOffSet : EMPTY_ID_SET}
                   warnIds={isOff ? EMPTY_ID_SET : conflictIds}
-                  onOpen={() => (isVirtual ? openPlace("off") : setDialog({ schedule, date }))}
-                  onAssign={() => (isVirtual ? setDayOffOpen(true) : setAssigningId(schedule.id))}
-                  onEditDayOff={isOff ? () => setDayOffOpen(true) : undefined}
+                  readOnly={readOnly}
+                  onOpen={() => {
+                    if (readOnly) return;
+                    if (isVirtual) openPlace("off");
+                    else setDialog({ schedule, date });
+                  }}
+                  onAssign={() => {
+                    if (readOnly) return;
+                    if (isVirtual) setDayOffOpen(true);
+                    else setAssigningId(schedule.id);
+                  }}
+                  onEditDayOff={isOff && !readOnly ? () => setDayOffOpen(true) : undefined}
                   returning={returningId === schedule.id}
                   returnDisabled={returningId !== null}
                   onToggleReturned={() => void toggleReturned(schedule)}
@@ -605,6 +650,7 @@ type PlaceRowProps = {
   onStartEmergency: () => void;
   onOpenEmergency: (emergency: ScheduleEmergency) => void;
   onToggleEmergencyReturned: (emergency: ScheduleEmergency) => void;
+  readOnly?: boolean;
 };
 
 /** ホワイトボードの1行：左に行き先、中央に名前マグネット、右端に帰社欄 */
@@ -626,6 +672,7 @@ const PlaceRow = memo(function PlaceRow({
   onStartEmergency,
   onOpenEmergency,
   onToggleEmergencyReturned,
+  readOnly = false,
 }: PlaceRowProps) {
   const isVisit = schedule.entry_type === "visit";
   const hasEmergency = isVisit && emergency !== null;
@@ -646,7 +693,8 @@ const PlaceRow = memo(function PlaceRow({
         <div className={PLACE_GRID_CLASS}>
           <button
             type="button"
-            onClick={onOpen}
+            onClick={readOnly ? undefined : onOpen}
+            disabled={readOnly}
             className={`${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
               returned
                 ? "border-r-emerald-600 bg-emerald-100"
@@ -693,7 +741,8 @@ const PlaceRow = memo(function PlaceRow({
           </button>
           <button
             type="button"
-            onClick={onAssign}
+            onClick={readOnly ? undefined : onAssign}
+            disabled={readOnly}
             className={`${MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
           >
             {members.length > 0 ? (
@@ -714,6 +763,7 @@ const PlaceRow = memo(function PlaceRow({
             ) : (
               <span className="text-xl text-slate-500">担当者が決まっていません</span>
             )}
+            {!readOnly && (
             <span
               className={`rounded-full border-2 border-dashed px-3 py-1 text-base font-bold ${
                 members.length > 0
@@ -723,13 +773,20 @@ const PlaceRow = memo(function PlaceRow({
             >
               {members.length > 0 ? "変更" : "＋ 担当者を割り当てる"}
             </span>
+            )}
             {schedule.notes && (
               <span className="w-full break-words text-base text-slate-600">メモ：{schedule.notes}</span>
             )}
           </button>
         </div>
         <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-1 py-1.5" : ""}`}>
-          {hasEmergency ? (
+          {readOnly ? (
+            isVisit ? (
+              <span className="text-center text-base font-bold text-slate-700">
+                {returned ? "帰社済" : hasEmergency ? "突発" : ""}
+              </span>
+            ) : null
+          ) : hasEmergency ? (
             <button
               type="button"
               onClick={() => onOpenEmergency(emergency)}
@@ -808,8 +865,13 @@ const PlaceRow = memo(function PlaceRow({
           memberById={memberById}
           busy={emergencyBusy}
           disabled={anyBusy}
-          onOpen={() => onOpenEmergency(emergency)}
-          onToggleReturned={() => onToggleEmergencyReturned(emergency)}
+          readOnly={readOnly}
+          onOpen={() => {
+            if (!readOnly) onOpenEmergency(emergency);
+          }}
+          onToggleReturned={() => {
+            if (!readOnly) onToggleEmergencyReturned(emergency);
+          }}
         />
       )}
     </div>
@@ -825,6 +887,7 @@ type EmergencyStripProps = {
   disabled: boolean;
   onOpen: () => void;
   onToggleReturned: () => void;
+  readOnly?: boolean;
 };
 
 function sameIds(a: string[], b: string[]): boolean {
@@ -840,6 +903,7 @@ function EmergencyStrip({
   disabled,
   onOpen,
   onToggleReturned,
+  readOnly = false,
 }: EmergencyStripProps) {
   const returned = emergency.returned_at !== null;
   const place = emergency.site_name.trim() || emergency.customer_name.trim();
@@ -860,13 +924,14 @@ function EmergencyStrip({
       </span>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={readOnly ? undefined : onOpen}
+        disabled={readOnly}
         className={`min-w-0 flex-[3] truncate text-left text-base font-bold leading-tight sm:text-lg ${
           place ? "text-slate-900" : "text-orange-700"
         }`}
         title={place || undefined}
       >
-        {place || "突発対応先を入力"}
+        {place || (readOnly ? "突発対応先は未入力です" : "突発対応先を入力")}
       </button>
       <span className="min-w-0 flex-[2] truncate text-sm leading-tight text-slate-700 sm:text-base" title={work || undefined}>
         {work}
@@ -880,6 +945,7 @@ function EmergencyStrip({
           {names || "未定"}
         </span>
       )}
+      {!readOnly && (
       <button
         type="button"
         onClick={onOpen}
@@ -887,6 +953,8 @@ function EmergencyStrip({
       >
         変更
       </button>
+      )}
+      {!readOnly && (
       <button
         type="button"
         onClick={onToggleReturned}
@@ -900,6 +968,7 @@ function EmergencyStrip({
       >
         {busy ? "保存中…" : returned ? `✓ 帰社済 ${returnedTimeFormatter.format(new Date(emergency.returned_at as string))}` : "帰社"}
       </button>
+      )}
     </div>
   );
 }

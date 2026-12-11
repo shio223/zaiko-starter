@@ -23,8 +23,12 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
       if (requestId !== requestRef.current) {
         return;
       }
-      setDayOffRequests(result.dayOffRequests);
-      setDayNotes(result.dayNotes);
+      setDayOffRequests((current) =>
+        JSON.stringify(current) === JSON.stringify(result.dayOffRequests) ? current : result.dayOffRequests
+      );
+      setDayNotes((current) =>
+        JSON.stringify(current) === JSON.stringify(result.dayNotes) ? current : result.dayNotes
+      );
       setSupported(result.supported);
       setError(null);
     } catch (err) {
