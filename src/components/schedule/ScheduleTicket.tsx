@@ -7,6 +7,8 @@ import {
 import { formatTimeRange } from "@/lib/utils/schedule-date";
 import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
+import { CaseOwnerStamp } from "@/components/schedule/CaseOwnerStamp";
+import { seriesAccent, seriesLabel } from "@/lib/schedule/series-display";
 
 type ScheduleTicketProps = {
   schedule: Schedule;
@@ -79,17 +81,29 @@ export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, 
     lineHeight: compact ? 1.2 : 1.3,
   } as const;
 
+  const seriesText = seriesLabel(schedule);
+  const stampPad = schedule.case_owner ? (compact ? 30 : 38) : 0;
+
   if (schedule.entry_type !== "visit") {
     return (
       <button
         type="button"
         onClick={onOpen}
-        style={{ width }}
-        className={`flex shrink-0 overflow-hidden rounded-md border text-left shadow-sm ${
+        style={{
+          width,
+          borderTopWidth: seriesText ? 4 : undefined,
+          borderTopColor: seriesText ? seriesAccent(schedule.series_id) ?? "#94a3b8" : undefined,
+        }}
+        className={`relative flex shrink-0 overflow-hidden rounded-md border text-left shadow-sm ${
           PLACE_TICKET_COLORS[schedule.entry_type]
         }`}
       >
-        <div style={innerStyle} className="min-w-0">
+        {schedule.case_owner && (
+          <span className="absolute right-0.5 top-0.5 z-10">
+            <CaseOwnerStamp name={schedule.case_owner} size="sm" />
+          </span>
+        )}
+        <div style={{ ...innerStyle, paddingRight: stampPad || innerStyle.padding }} className="min-w-0">
           <div className={`text-[15px] font-bold ${PLACE_TEXT} ${clamp2}`}>
             {schedule.is_tentative && (
               <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
@@ -98,6 +112,14 @@ export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, 
               ? `${scheduleTitle(schedule)}：${names || "—"}`
               : `${SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}：${names || "—"}`}
           </div>
+          {seriesText && (
+            <div
+              className={`mt-0.5 text-[12px] font-bold text-slate-700 ${clamp1}`}
+              style={{ borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`, paddingLeft: 4 }}
+            >
+              {seriesText}
+            </div>
+          )}
           {timeRange && <div className={`mt-0.5 text-[13px] text-slate-600 ${clamp1}`}>{timeRange}</div>}
         </div>
       </button>
@@ -108,16 +130,34 @@ export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, 
     <button
       type="button"
       onClick={onOpen}
-      style={{ width, borderLeftWidth: compact ? 2 : 4 }}
-      className={`flex shrink-0 overflow-hidden rounded-md border text-left shadow-sm transition ${visitToneClass(schedule)}`}
+      style={{
+        width,
+        borderLeftWidth: compact ? 2 : 4,
+        borderTopWidth: seriesText ? 4 : undefined,
+        borderTopColor: seriesText ? seriesAccent(schedule.series_id) ?? "#94a3b8" : undefined,
+      }}
+      className={`relative flex shrink-0 overflow-hidden rounded-md border text-left shadow-sm transition ${visitToneClass(schedule)}`}
     >
-      <div style={innerStyle} className="min-w-0">
+      {schedule.case_owner && (
+        <span className="absolute right-0.5 top-0.5 z-10">
+          <CaseOwnerStamp name={schedule.case_owner} size={compact ? "sm" : "md"} />
+        </span>
+      )}
+      <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="min-w-0">
         <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
           {schedule.is_tentative && (
             <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
           )}
           {scheduleTitle(schedule)}
         </div>
+        {seriesText && (
+          <div
+            className={`${gapTop} text-[12px] font-bold text-slate-700 ${clamp1}`}
+            style={{ borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`, paddingLeft: 4 }}
+          >
+            {seriesText}
+          </div>
+        )}
         {requester && (
           <div className={`${gapTop} text-[13px] text-slate-600 ${PLACE_TEXT} ${clamp1}`}>依頼者：{requester}</div>
         )}

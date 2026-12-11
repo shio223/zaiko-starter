@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { DayNoteDialog } from "@/components/schedule/DayNoteDialog";
@@ -44,6 +44,9 @@ import {
   dayOffPeriodLabel,
   normalizeDayOffPeriod,
 } from "@/lib/schedule/day-off-period";
+import { readRememberedScheduleDate, rememberScheduleDate } from "@/lib/schedule/selected-date";
+import { seriesAccent, seriesLabel } from "@/lib/schedule/series-display";
+import { CaseOwnerStamp } from "@/components/schedule/CaseOwnerStamp";
 import {
   compareMembers,
   compareSchedulesForDisplay,
@@ -122,6 +125,7 @@ function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
     series_end: null,
     series_index: null,
     series_length: null,
+    case_owner: null,
     created_at: "",
     updated_at: "",
     member_ids: memberIds,
@@ -145,6 +149,8 @@ export function TodayBoard() {
   const today = todayDateKey();
   const paramDate = searchParams.get("date");
   const [clockDate, setClockDate] = useState(today);
+  const [heldDate, setHeldDate] = useState<string | null>(null);
+  const japanDayRef = useRef(today);
   useEffect(() => {
     if (!display.alwaysOn) return;
     setClockDate(todayDateKey());
@@ -154,8 +160,48 @@ export function TodayBoard() {
     }, 30000);
     return () => window.clearInterval(timer);
   }, [display.alwaysOn]);
-  const date = display.alwaysOn ? clockDate : isValidDateKey(paramDate) ? paramDate : today;
-  const isToday = date === today;
+
+  const applyHeldDate = useCallback((next: string) => {
+    setHeldDate(next);
+    rememberScheduleDate(next);
+    const url = next === todayDateKey() ? "/schedule" : `/schedule?date=${next}`;
+    if (`${window.location.pathname}${window.location.search}` !== url) {
+      window.history.replaceState(null, "", url);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (display.alwaysOn) return;
+    if (isValidDateKey(paramDate)) {
+      setHeldDate(paramDate);
+      rememberScheduleDate(paramDate);
+      return;
+    }
+    const remembered = readRememberedScheduleDate();
+    const next = remembered ?? todayDateKey();
+    applyHeldDate(next);
+  }, [paramDate, display.alwaysOn, applyHeldDate]);
+
+  useEffect(() => {
+    const syncJapanDay = () => {
+      const nextToday = todayDateKey();
+      if (japanDayRef.current === nextToday) return;
+      japanDayRef.current = nextToday;
+      setClockDate(nextToday);
+      if (!display.alwaysOn) applyHeldDate(nextToday);
+    };
+    const timer = window.setInterval(syncJapanDay, 30000);
+    document.addEventListener("visibilitychange", syncJapanDay);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", syncJapanDay);
+    };
+  }, [applyHeldDate, display.alwaysOn]);
+
+  const date = display.alwaysOn
+    ? clockDate
+    : heldDate ?? (isValidDateKey(paramDate) ? paramDate : today);
+  const isToday = date === todayDateKey();
   const readOnly = display.readOnly;
 
   const { members, memberById, schedules, loading, error, reload } = useScheduleData(date, date);
@@ -268,9 +314,8 @@ export function TodayBoard() {
   const conflictIds = useMemo(() => new Set(dayOffConflicts.map((c) => c.member.id)), [dayOffConflicts]);
 
   const goToDate = (nextDate: string) => {
-    const url = nextDate === today ? "/schedule" : `/schedule?date=${nextDate}`;
     setReturnError(null);
-    window.history.replaceState(null, "", url);
+    applyHeldDate(nextDate);
   };
 
   /** 帰社 ↔ 取り消し。DB に保存できてから読み直すので、失敗時は表示が変わらない */
@@ -712,7 +757,7 @@ const PlaceRow = memo(function PlaceRow({
             type="button"
             onClick={readOnly ? undefined : onOpen}
             disabled={readOnly}
-            className={`${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
+            className={`relative ${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
               returned
                 ? "border-r-emerald-600 bg-emerald-100"
                 : isVisit
@@ -720,9 +765,14 @@ const PlaceRow = memo(function PlaceRow({
                   : LABEL_CELL_COLORS[schedule.entry_type]
             }`}
           >
+            {schedule.case_owner && (
+              <span className="absolute right-1 top-1 z-10">
+                <CaseOwnerStamp name={schedule.case_owner} size="lg" />
+              </span>
+            )}
             {isVisit ? (
               <>
-                <span className="break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl">
+                <span className={`break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl ${schedule.case_owner ? "pr-16" : ""}`}>
                   {schedule.is_tentative && (
                     <span className="mr-1 inline-block rounded border border-orange-400 bg-amber-100 px-1.5 py-0.5 align-middle text-sm font-bold text-orange-800 sm:text-base">
                       仮
@@ -730,6 +780,17 @@ const PlaceRow = memo(function PlaceRow({
                   )}
                   {scheduleTitle(schedule)}
                 </span>
+                {seriesLabel(schedule) && (
+                  <span
+                    className="mt-1 inline-flex items-center text-sm font-bold text-slate-700 sm:text-base"
+                    style={{
+                      borderLeft: `6px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
+                      paddingLeft: 8,
+                    }}
+                  >
+                    {seriesLabel(schedule)}
+                  </span>
+                )}
                 {requester && (
                   <span className="mt-1 break-words text-sm leading-snug text-slate-600 sm:text-base">
                     依頼者：{requester}
@@ -740,7 +801,7 @@ const PlaceRow = memo(function PlaceRow({
               <span
                 className={`self-start rounded-lg px-3 py-1.5 text-xl font-bold text-white sm:text-2xl md:text-3xl ${
                   PLACE_CHIP_COLORS[schedule.entry_type]
-                }`}
+                } ${schedule.case_owner ? "mr-16" : ""}`}
               >
                   {schedule.is_tentative && (
                     <span className="mr-1 inline-block rounded border border-orange-400 bg-amber-100 px-1.5 py-0.5 align-middle text-sm font-bold text-orange-800">
@@ -748,6 +809,17 @@ const PlaceRow = memo(function PlaceRow({
                     </span>
                   )}
                 {scheduleTitle(schedule)}
+              </span>
+            )}
+            {!isVisit && seriesLabel(schedule) && (
+              <span
+                className="mt-1 inline-flex items-center text-sm font-bold text-slate-700 sm:text-base"
+                style={{
+                  borderLeft: `6px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
+                  paddingLeft: 8,
+                }}
+              >
+                {seriesLabel(schedule)}
               </span>
             )}
             {details.length > 0 && (

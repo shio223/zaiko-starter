@@ -102,10 +102,11 @@ export async function writeSeriesMeta(
   idsByDate: { id: string; date: string }[],
   start: string,
   end: string,
-  tentative: boolean
+  tentative: boolean,
+  existingSeriesId?: string | null
 ): Promise<void> {
   const multi = idsByDate.length > 1;
-  const seriesId = multi ? crypto.randomUUID() : null;
+  const seriesId = multi ? existingSeriesId || crypto.randomUUID() : null;
   for (let index = 0; index < idsByDate.length; index++) {
     const item = idsByDate[index];
     const { error } = await supabase
@@ -121,4 +122,32 @@ export async function writeSeriesMeta(
       .eq("id", item.id);
     if (error) throw new Error(error.message);
   }
+}
+
+export async function writeCaseOwner(
+  supabase: SupabaseClient,
+  ids: string[],
+  caseOwner: string | null
+): Promise<"ok" | "missing"> {
+  if (ids.length === 0) return "ok";
+  const { error } = await supabase.from("schedules").update({ case_owner: caseOwner }).in("id", ids);
+  if (!error) return "ok";
+  const message = error.message ?? "";
+  if (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    message.includes("case_owner")
+  ) {
+    return "missing";
+  }
+  throw new Error(error.message);
+}
+
+export async function readSeriesId(
+  supabase: SupabaseClient,
+  id: string
+): Promise<string | null> {
+  const { data, error } = await supabase.from("schedules").select("series_id").eq("id", id).maybeSingle();
+  if (error || !data) return null;
+  return (data as { series_id: string | null }).series_id ?? null;
 }

@@ -1,4 +1,5 @@
 import type { Schedule } from "@/lib/types/schedule";
+import { seriesPosition } from "@/lib/schedule/series-display";
 
 const CONTINUATION_COLORS = [
   "border-purple-200 border-l-purple-400 bg-purple-50 text-slate-900",
@@ -11,10 +12,9 @@ export function visitToneClass(schedule: Schedule, returned = Boolean(schedule.r
   if (returned) {
     return "border-emerald-300 border-l-emerald-600 bg-emerald-50 text-emerald-950";
   }
-  const length = schedule.series_length ?? 1;
-  const index = schedule.series_index ?? 1;
-  if (length > 1 && index > 1) {
-    return CONTINUATION_COLORS[(index - 2) % CONTINUATION_COLORS.length];
+  const position = seriesPosition(schedule);
+  if (position && position.index > 1) {
+    return CONTINUATION_COLORS[(position.index - 2) % CONTINUATION_COLORS.length];
   }
   return "border-sky-200 border-l-sky-500 bg-sky-50 text-slate-900";
 }
@@ -23,11 +23,10 @@ export function visitLabelClass(schedule: Schedule, returned: boolean): string {
   if (returned) {
     return "border-r-emerald-600 bg-emerald-100";
   }
-  const length = schedule.series_length ?? 1;
-  const index = schedule.series_index ?? 1;
-  if (length > 1 && index > 1) {
-    if ((index - 2) % 3 === 0) return "bg-purple-50";
-    if ((index - 2) % 3 === 1) return "bg-[#f7f3ea]";
+  const position = seriesPosition(schedule);
+  if (position && position.index > 1) {
+    if ((position.index - 2) % 3 === 0) return "bg-purple-50";
+    if ((position.index - 2) % 3 === 1) return "bg-[#f7f3ea]";
     return "bg-[#f8f1ea]";
   }
   return "bg-sky-50";

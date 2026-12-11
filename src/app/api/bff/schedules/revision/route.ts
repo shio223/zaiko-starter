@@ -21,21 +21,33 @@ export async function GET(request: Request) {
     return bffError("from / to は YYYY-MM-DD で指定してください。", 400);
   }
 
-  const schedules = await guard.supabase
-    .from("schedules")
-    .select("id,updated_at,returned_at,schedule_assignments(member_id)")
-    .gte("schedule_date", from)
-    .lte("schedule_date", to)
-    .order("id", { ascending: true });
+  const loadSchedules = (columns: string) =>
+    guard.supabase
+      .from("schedules")
+      .select(columns)
+      .gte("schedule_date", from)
+      .lte("schedule_date", to)
+      .order("id", { ascending: true });
+
+  let schedules = await loadSchedules(
+    "id,updated_at,returned_at,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)"
+  );
+  if (schedules.error) {
+    schedules = await loadSchedules("id,updated_at,returned_at,schedule_assignments(member_id)");
+  }
 
   if (schedules.error) {
     return bffError(schedules.error.message, 500, { code: schedules.error.code });
   }
 
-  const rows = (schedules.data ?? []) as {
+  const rows = (schedules.data ?? []) as unknown as {
     id: string;
     updated_at: string;
     returned_at: string | null;
+    case_owner?: string | null;
+    series_id?: string | null;
+    series_index?: number | null;
+    series_length?: number | null;
     schedule_assignments: { member_id: string }[] | null;
   }[];
   const ids = rows.map((row) => row.id);
@@ -88,6 +100,10 @@ export async function GET(request: Request) {
       id: row.id,
       updated_at: row.updated_at,
       returned_at: row.returned_at,
+      case_owner: row.case_owner ?? null,
+      series_id: row.series_id ?? null,
+      series_index: row.series_index ?? null,
+      series_length: row.series_length ?? null,
       members: (row.schedule_assignments ?? []).map((item) => item.member_id).sort(),
     })),
     members: members.error ? [] : members.data ?? [],

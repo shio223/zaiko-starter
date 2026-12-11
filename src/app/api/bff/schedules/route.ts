@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { isMissingSeriesColumn } from "@/lib/supabase/schedule-series";
+import { isMissingCaseOwnerColumn } from "@/lib/schedule/case-owner";
 import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
@@ -13,6 +14,7 @@ const BASE_SELECT =
 
 const SERIES_SELECT =
   BASE_SELECT + ",is_tentative,series_id,series_start,series_end,series_index,series_length";
+const CASE_OWNER_SELECT = SERIES_SELECT + ",case_owner";
 
 export async function GET(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -38,7 +40,12 @@ export async function GET(request: Request) {
       .order("schedule_date", { ascending: true })
       .order("start_time", { ascending: true, nullsFirst: false });
 
-  let { data, error } = await query(SERIES_SELECT);
+  let { data, error } = await query(CASE_OWNER_SELECT);
+  if (error && isMissingCaseOwnerColumn(error)) {
+    const withoutOwner = await query(SERIES_SELECT);
+    data = withoutOwner.data;
+    error = withoutOwner.error;
+  }
   if (error && isMissingSeriesColumn(error)) {
     const fallback = await query(BASE_SELECT);
     data = fallback.data;

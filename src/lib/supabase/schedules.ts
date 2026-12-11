@@ -48,6 +48,7 @@ type ScheduleRow = Omit<
   | "series_end"
   | "series_index"
   | "series_length"
+  | "case_owner"
 > & {
   start_time: string | null;
   end_time: string | null;
@@ -58,6 +59,7 @@ type ScheduleRow = Omit<
   series_end?: string | null;
   series_index?: number | null;
   series_length?: number | null;
+  case_owner?: string | null;
   schedule_assignments: { member_id: string }[] | null;
 };
 
@@ -118,6 +120,7 @@ function toSchedule(row: ScheduleRow): Schedule {
     series_end: seriesEnd,
     series_index: seriesIndex,
     series_length: seriesLength,
+    case_owner: caseOwner,
     ...rest
   } = row;
   return {
@@ -129,6 +132,7 @@ function toSchedule(row: ScheduleRow): Schedule {
     series_end: seriesEnd ?? null,
     series_index: seriesIndex ?? null,
     series_length: seriesLength ?? null,
+    case_owner: caseOwner ?? null,
     start_time: toHourMinute(row.start_time),
     end_time: toHourMinute(row.end_time),
     member_ids: (assignments ?? []).map((a) => a.member_id),
@@ -226,7 +230,8 @@ export async function fetchSchedulesInRange(
 
 /** 保存する内容を、DB の対応状況（022 適用の有無）に合わせる */
 async function toSchedulePayload(input: ScheduleInput): Promise<Record<string, unknown>> {
-  const { member_ids: _memberIds, red_note: redNote, ...schedule } = input;
+  const { member_ids: _memberIds, red_note: redNote, case_owner: _caseOwner, ...schedule } = input;
+  void _caseOwner;
   void _memberIds;
   if (redNote === undefined) {
     return schedule;
@@ -252,6 +257,8 @@ export async function saveSchedule(
       seriesStart: input.series_start ?? input.schedule_date,
       seriesEnd: input.series_end ?? input.schedule_date,
       isTentative: Boolean(input.is_tentative),
+      caseOwner: input.case_owner ?? null,
+      applyCaseOwner: input.case_owner !== undefined,
       syncMembersOnly: Boolean(options?.syncMembersOnly),
       applySeries: input.is_tentative !== undefined || input.series_start !== undefined,
     }),

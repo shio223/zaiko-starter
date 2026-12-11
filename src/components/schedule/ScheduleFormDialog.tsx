@@ -12,6 +12,7 @@ import {
 } from "@/lib/types/schedule";
 import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
 import { formatFullDate, isValidDateKey } from "@/lib/utils/schedule-date";
+import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
 
 /** 紙スキャン OCR から渡す新規予定の初期値（編集時は使わない） */
 export type ScheduleOcrFormDraft = {
@@ -111,6 +112,7 @@ export function ScheduleFormDialog({
     editingMulti ? editing?.series_end ?? editing?.schedule_date ?? target.date : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
   );
   const [tentative, setTentative] = useState(Boolean(editing?.is_tentative));
+  const [caseOwner, setCaseOwner] = useState(normalizeCaseOwner(editing?.case_owner) ?? "");
   const [siteName, setSiteName] = useState(editing?.site_name ?? ocr?.site_name ?? "");
   const [customerName, setCustomerName] = useState(
     editing?.customer_name ?? ocr?.customer_name ?? ""
@@ -252,6 +254,7 @@ export function ScheduleFormDialog({
           // 赤文字メモの欄が無い（022 適用前）ときは、紙スキャンの赤文字だけ備考に含めて保存する
           red_note: redSupported ? (isVisit ? redNote.trim() : "") : !editing && redNote.trim() ? redNote.trim() : undefined,
           member_ids: memberIds,
+          case_owner: normalizeCaseOwner(caseOwner),
         },
         editing?.id
       );
@@ -577,6 +580,48 @@ export function ScheduleFormDialog({
               </section>
             </div>
           )}
+
+          <div className={SECTION_CLASS}>
+            <section>
+              <span className={LABEL_CLASS}>案件担当者</span>
+              <p className="mb-2 text-base text-slate-600">
+                現場の作業担当者とは別です。案件の詳細を確認する相手を選びます。
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+                {CASE_OWNERS.map((name) => {
+                  const selected = caseOwner === name;
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setCaseOwner(selected ? "" : name)}
+                      className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
+                        selected
+                          ? "border-red-800 bg-red-700 text-white"
+                          : "border-red-200 bg-white text-red-800 hover:bg-red-50"
+                      }`}
+                    >
+                      {selected ? "✓ " : ""}
+                      {name}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  aria-pressed={!caseOwner}
+                  onClick={() => setCaseOwner("")}
+                  className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
+                    !caseOwner
+                      ? "border-slate-600 bg-slate-600 text-white"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  未設定
+                </button>
+              </div>
+            </section>
+          </div>
 
           <div className={SECTION_CLASS}>
             <section>

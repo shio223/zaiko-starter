@@ -48,6 +48,8 @@ export type Schedule = {
   /** 期間内の何日目か（初日 = 1） */
   series_index: number | null;
   series_length: number | null;
+  /** 案件担当者。未設定と既存予定は null。現場の作業担当者とは別 */
+  case_owner: string | null;
   created_at: string;
   updated_at: string;
   member_ids: string[];
@@ -101,6 +103,8 @@ export type ScheduleInput = {
   is_tentative?: boolean;
   series_start?: string | null;
   series_end?: string | null;
+  /** 案件担当者。未設定は null */
+  case_owner?: string | null;
 };
 
 export const SCHEDULE_ENTRY_TYPE_LABELS: Record<ScheduleEntryType, string> = {
