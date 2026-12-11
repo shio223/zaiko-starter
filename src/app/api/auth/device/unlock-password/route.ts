@@ -8,8 +8,10 @@ import { getDeviceTokenFromRequest } from "@/lib/device-auth/api-guard";
 import {
   getDeviceCookieName,
   getDeviceCookieOptions,
+  getUnlockCookieName,
+  getUnlockCookieOptions,
 } from "@/lib/device-auth/cookies";
-import { attemptPasswordUnlock } from "@/lib/device-auth/service";
+import { attemptPasswordUnlock, unlockCookieMaxAgeSec } from "@/lib/device-auth/service";
 
 function clientIp(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for");
@@ -91,6 +93,12 @@ export async function POST(request: Request) {
       getDeviceCookieOptions()
     );
   }
+
+  response.cookies.set(
+    getUnlockCookieName(),
+    result.unlockToken,
+    getUnlockCookieOptions(unlockCookieMaxAgeSec())
+  );
 
   // Supabase Auth Cookie は一切付与しない
   return response;

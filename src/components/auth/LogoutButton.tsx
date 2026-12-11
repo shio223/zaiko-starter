@@ -17,6 +17,11 @@ export function LogoutButton() {
     try {
       const supabase = createBrowserSupabaseClient();
       // 代表アカウント共有のため、この端末のセッションだけを破棄する（他端末は維持）
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+      });
       await supabase.auth.signOut({ scope: "local" });
       router.replace("/login");
       router.refresh();

@@ -4,13 +4,16 @@
  *
  * 解除トークンは publishUnlockToken で同期的に公開する。
  * React の useEffect 順に依存しないよう、値本体をモジュールに保持する。
+ * 再読み込み後は HttpOnly Cookie が送られるため、ヘッダーが無くてもよい。
  */
 
 let unlockTokenValue: string | null = null;
 
+export const COOKIE_UNLOCK_MARKER = "cookie";
+
 /** 解除トークンを業務 fetch から参照可能にする（render 外・イベントハンドラ／layout effect から呼ぶ） */
 export function publishUnlockToken(token: string | null): void {
-  unlockTokenValue = token;
+  unlockTokenValue = token && token !== COOKIE_UNLOCK_MARKER ? token : null;
 }
 
 export function getUnlockToken(): string | null {

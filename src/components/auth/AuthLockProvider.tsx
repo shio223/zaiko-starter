@@ -12,7 +12,11 @@ import {
 import { DeviceRegistrationScreen } from "@/components/auth/DeviceRegistrationScreen";
 import { PasswordUnlockScreen } from "@/components/auth/PasswordUnlockScreen";
 import { ForkliftLockPrototype } from "@/components/proto/ForkliftLockPrototype";
-import { publishUnlockToken } from "@/lib/api/authed-fetch";
+import {
+  authedFetch,
+  COOKIE_UNLOCK_MARKER,
+  publishUnlockToken,
+} from "@/lib/api/authed-fetch";
 
 type AuthLockContextValue = {
   unlockToken: string | null;
@@ -35,6 +39,10 @@ type StatusResponse = {
   registered?: boolean;
   unlocked?: boolean;
   requiresPassword?: boolean;
+  idleExpiresAt?: string | null;
+  absoluteExpiresAt?: string | null;
+  unlockedOn?: string | null;
+  reason?: string | null;
 };
 
 type AuthLockProviderProps = {
@@ -48,8 +56,8 @@ type AuthLockProviderProps = {
 
 /**
  * 端末登録・ロック解除ゲート
- * - 解除トークンはメモリのみ（Cookie / localStorage に保存しない）
- * - 再読み込み・新しいタブでは必ず再ロック
+ * - 解除トークンはメモリと HttpOnly Cookie で扱う。localStorage / sessionStorage には保存しない
+ * - 有効な解除は再読み込み・新しいタブ・ブラウザ再起動でも復元する
  * - 5回不正解後はサーバー管理の requiresPassword で ID・パスワード画面へ
  */
 export function AuthLockProvider({
@@ -61,7 +69,14 @@ export function AuthLockProvider({
   const [requiresPassword, setRequiresPassword] = useState(false);
   const [unlockToken, setUnlockToken] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [idleExpiresAt, setIdleExpiresAt] = useState<string | null>(null);
+  const [absoluteExpiresAt, setAbsoluteExpiresAt] = useState<string | null>(null);
+  const [unlockedOn, setUnlockedOn] = useState<string | null>(null);
   const mountCountRef = useRef(0);
+  const lastActivitySentRef = useRef(0);
+  const unlockTokenRef = useRef<string | null>(null);
+  unlockTokenRef.current = unlockToken;
+  const lockNowRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     mountCountRef.current += 1;
@@ -95,7 +110,7 @@ export function AuthLockProvider({
 
   const refreshStatus = useCallback(async () => {
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 2500);
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
     try {
       const res = await fetch("/api/auth/device/status", {
         credentials: "include",
@@ -110,6 +125,15 @@ export function AuthLockProvider({
       const data = (await res.json()) as StatusResponse;
       setRegistered(Boolean(data.registered));
       setRequiresPassword(Boolean(data.requiresPassword));
+      if (data.unlocked) {
+        setUnlockToken((current) => current ?? COOKIE_UNLOCK_MARKER);
+        setIdleExpiresAt(data.idleExpiresAt ?? null);
+        setAbsoluteExpiresAt(data.absoluteExpiresAt ?? null);
+        setUnlockedOn(data.unlockedOn ?? null);
+      } else if (unlockTokenRef.current) {
+        publishUnlockToken(null);
+        setUnlockToken(null);
+      }
       setStatusError(null);
       setReady(true);
     } catch {
@@ -125,7 +149,7 @@ export function AuthLockProvider({
     // hydration / HMR で useEffect が遅延しても固着しない
     const failSafe = window.setTimeout(() => {
       if (!cancelled) setReady(true);
-    }, 1500);
+    }, 10000);
 
     void (async () => {
       await refreshStatus();
@@ -134,42 +158,130 @@ export function AuthLockProvider({
       }
     })();
 
-    const handler = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        publishUnlockToken(null);
-        setUnlockToken(null);
+    const revalidate = () => {
+      void refreshStatus();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshStatus();
       }
     };
-    window.addEventListener("pageshow", handler);
+    window.addEventListener("pageshow", revalidate);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearTimeout(failSafe);
-      window.removeEventListener("pageshow", handler);
+      window.removeEventListener("pageshow", revalidate);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refreshStatus]);
+
+  useEffect(() => {
+    if (!unlockToken) return;
+
+    const sendActivity = () => {
+      const now = Date.now();
+      if (now - lastActivitySentRef.current < 60_000) return;
+      lastActivitySentRef.current = now;
+      void authedFetch("/api/auth/device/activity", { method: "POST" })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            idleExpiresAt?: string;
+            absoluteExpiresAt?: string;
+          };
+          if (data.idleExpiresAt) setIdleExpiresAt(data.idleExpiresAt);
+          if (data.absoluteExpiresAt) setAbsoluteExpiresAt(data.absoluteExpiresAt);
+        })
+        .catch(() => undefined);
+    };
+
+    const onActivity = () => {
+      sendActivity();
+    };
+
+    window.addEventListener("pointerdown", onActivity);
+    window.addEventListener("keydown", onActivity);
+    window.addEventListener("touchstart", onActivity);
+    window.addEventListener("click", onActivity);
+    window.addEventListener("input", onActivity);
+    window.addEventListener("scroll", onActivity, true);
+    window.addEventListener("wheel", onActivity);
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      if (idleExpiresAt && now >= new Date(idleExpiresAt).getTime()) {
+        void lockNowRef.current();
+        return;
+      }
+      if (absoluteExpiresAt && now >= new Date(absoluteExpiresAt).getTime()) {
+        void lockNowRef.current();
+        return;
+      }
+      if (unlockedOn) {
+        const today = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Tokyo",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date());
+        if (today !== unlockedOn) {
+          void lockNowRef.current();
+        }
+      }
+    }, 30_000);
+
+    const statusTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshStatus();
+      }
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener("pointerdown", onActivity);
+      window.removeEventListener("keydown", onActivity);
+      window.removeEventListener("touchstart", onActivity);
+      window.removeEventListener("click", onActivity);
+      window.removeEventListener("input", onActivity);
+      window.removeEventListener("scroll", onActivity, true);
+      window.removeEventListener("wheel", onActivity);
+      window.clearInterval(timer);
+      window.clearInterval(statusTimer);
+    };
+  }, [unlockToken, idleExpiresAt, absoluteExpiresAt, unlockedOn, refreshStatus]);
 
   /** 業務 API が参照できるよう、state 更新前にトークンを公開する */
   const acceptUnlockToken = useCallback((token: string) => {
     publishUnlockToken(token);
     setRequiresPassword(false);
     setUnlockToken(token);
+    lastActivitySentRef.current = 0;
   }, []);
 
   const lockNow = useCallback(async () => {
-    const token = unlockToken;
+    const token = unlockTokenRef.current;
     publishUnlockToken(null);
     setUnlockToken(null);
+    setIdleExpiresAt(null);
+    setAbsoluteExpiresAt(null);
+    setUnlockedOn(null);
     try {
+      const headers = new Headers();
+      if (token && token !== COOKIE_UNLOCK_MARKER) {
+        headers.set("X-Unlock-Token", token);
+      }
       await fetch("/api/auth/device/lock", {
         method: "POST",
         credentials: "include",
-        headers: token ? { "X-Unlock-Token": token } : undefined,
+        headers,
         cache: "no-store",
       });
     } catch {
       // ローカル状態は既にロック済み
     }
-  }, [unlockToken]);
+  }, []);
+
+  lockNowRef.current = lockNow;
 
   const value: AuthLockContextValue = {
     unlockToken,

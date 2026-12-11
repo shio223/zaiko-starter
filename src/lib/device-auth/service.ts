@@ -50,6 +50,40 @@ function addHours(date: Date, hours: number): Date {
   return new Date(date.getTime() + hours * 3_600_000);
 }
 
+/** 日本時間の日付キー。日付変更後の再認証判定に使う */
+export function japanDateKey(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+export function nextJapanMidnight(now: Date): Date {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const year = Number(parts.find((part) => part.type === "year")?.value);
+  const month = Number(parts.find((part) => part.type === "month")?.value);
+  const day = Number(parts.find((part) => part.type === "day")?.value);
+  // JST は UTC+9。翌日 00:00 JST は前日 15:00 UTC
+  return new Date(Date.UTC(year, month - 1, day + 1, 0, 0, 0) - 9 * 3_600_000);
+}
+
+export function unlockCookieMaxAgeSec(now: Date = new Date()): number {
+  const absoluteMs = getUnlockAbsoluteHours() * 3_600_000;
+  const untilMidnight = nextJapanMidnight(now).getTime() - now.getTime();
+  return Math.max(1, Math.floor(Math.min(absoluteMs, untilMidnight) / 1000));
+}
+
+function earlierDate(a: Date, b: Date): Date {
+  return a.getTime() <= b.getTime() ? a : b;
+}
+
 export type RegisterDeviceInput = {
   ownershipType: OwnershipType;
   externalLineNumber?: string;
@@ -353,9 +387,11 @@ async function issueUnlockSessionForDevice(
   const store = getDeviceStore();
   const now = new Date();
   const unlockToken = randomToken(32);
-  const idleExpires = addMinutes(now, getUnlockIdleMinutes());
-  const absoluteExpires = addHours(now, getUnlockAbsoluteHours());
+  const midnight = nextJapanMidnight(now);
+  const idleExpires = earlierDate(addMinutes(now, getUnlockIdleMinutes()), midnight);
+  const absoluteExpires = earlierDate(addHours(now, getUnlockAbsoluteHours()), midnight);
 
+  await store.revokeUnlockSessionsForDevice(device.id);
   await store.insertUnlockSession({
     device_id: device.id,
     session_token_hash: hashSecret(unlockToken),
@@ -668,41 +704,91 @@ export async function attemptPasswordUnlock(input: {
   }
 }
 
+export type UnlockRejectReason =
+  | "missing_unlock"
+  | "invalid_unlock"
+  | "revoked"
+  | "idle_expired"
+  | "absolute_expired"
+  | "date_changed"
+  | "device_inactive"
+  | "device_locked";
+
+export type UnlockInspection =
+  | { ok: true; session: UnlockSession; device: RegisteredDevice }
+  | { ok: false; reason: UnlockRejectReason };
+
+/**
+ * 解除セッションの有効性を確認する。
+ * 自動通信では無操作期限を延長しない。延長は touchUnlockIdle のみ。
+ */
+export async function inspectUnlockSession(
+  unlockToken: string | undefined | null
+): Promise<UnlockInspection> {
+  if (!unlockToken) return { ok: false, reason: "missing_unlock" };
+  const store = getDeviceStore();
+  const session = await store.findUnlockByHash(hashSecret(unlockToken));
+  if (!session) return { ok: false, reason: "invalid_unlock" };
+  if (session.revoked_at) return { ok: false, reason: "revoked" };
+
+  const now = Date.now();
+  const current = new Date();
+  if (japanDateKey(new Date(session.created_at)) !== japanDateKey(current)) {
+    return { ok: false, reason: "date_changed" };
+  }
+  if (new Date(session.idle_expires_at).getTime() < now) {
+    return { ok: false, reason: "idle_expired" };
+  }
+  if (new Date(session.absolute_expires_at).getTime() < now) {
+    return { ok: false, reason: "absolute_expired" };
+  }
+
+  const device = await store.getDevice(session.device_id);
+  if (!device || device.status !== "active") {
+    return { ok: false, reason: "device_inactive" };
+  }
+  if (new Date(device.expires_at).getTime() < now) {
+    return { ok: false, reason: "device_inactive" };
+  }
+  if (device.locked_until && new Date(device.locked_until).getTime() > now) {
+    return { ok: false, reason: "device_locked" };
+  }
+
+  return { ok: true, session, device };
+}
+
 export async function resolveUnlockSession(
   unlockToken: string | undefined | null
 ): Promise<{ session: UnlockSession; device: RegisteredDevice } | null> {
-  if (!unlockToken) return null;
+  const inspected = await inspectUnlockSession(unlockToken);
+  if (!inspected.ok) return null;
+  return { session: inspected.session, device: inspected.device };
+}
+
+/** 実際の利用者操作があったときだけ無操作期限を延長する */
+export async function touchUnlockIdle(
+  unlockToken: string | undefined | null
+): Promise<{ session: UnlockSession; device: RegisteredDevice } | null> {
+  const inspected = await inspectUnlockSession(unlockToken);
+  if (!inspected.ok) return null;
+
+  const now = new Date();
+  const nextIdle = earlierDate(
+    earlierDate(addMinutes(now, getUnlockIdleMinutes()), new Date(inspected.session.absolute_expires_at)),
+    nextJapanMidnight(now)
+  );
   const store = getDeviceStore();
-  const session = await store.findUnlockByHash(hashSecret(unlockToken));
-  if (!session || session.revoked_at) return null;
-
-  const now = Date.now();
-  if (new Date(session.idle_expires_at).getTime() < now) return null;
-  if (new Date(session.absolute_expires_at).getTime() < now) return null;
-
-  const device = await store.getDevice(session.device_id);
-  if (!device || device.status !== "active") return null;
-  if (new Date(device.expires_at).getTime() < now) return null;
-  if (device.locked_until && new Date(device.locked_until).getTime() > now) {
-    return null;
-  }
-
-  // アイドル期限の延長
-  const nextIdle = addMinutes(new Date(), getUnlockIdleMinutes());
-  const absolute = new Date(session.absolute_expires_at);
-  const idleExpiresAt =
-    nextIdle.getTime() > absolute.getTime() ? absolute : nextIdle;
-
-  await store.updateUnlockSession(session.id, {
-    last_seen_at: new Date().toISOString(),
-    idle_expires_at: idleExpiresAt.toISOString(),
+  const updated = await store.updateUnlockSession(inspected.session.id, {
+    last_seen_at: now.toISOString(),
+    idle_expires_at: nextIdle.toISOString(),
   });
-
-  await store.updateDevice(device.id, {
-    last_used_at: new Date().toISOString(),
+  await store.updateDevice(inspected.device.id, {
+    last_used_at: now.toISOString(),
   });
-
-  return { session, device };
+  return {
+    session: updated ?? { ...inspected.session, idle_expires_at: nextIdle.toISOString() },
+    device: inspected.device,
+  };
 }
 
 export async function revokeUnlockToken(
@@ -847,3 +933,50 @@ export async function resolveRegistrationClaim(claimId: string): Promise<{
 export function readUnlockHeader(request: Request): string | null {
   return request.headers.get(UNLOCK_HEADER_NAME);
 }
+
+function readCookieValue(request: Request, name: string): string | null {
+  const cookie = request.headers.get("cookie") ?? "";
+  const parts = cookie.split(/;\s*/);
+  for (const part of parts) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    if (part.slice(0, eq) === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1));
+      } catch {
+        return part.slice(eq + 1);
+      }
+    }
+  }
+  return null;
+}
+
+export function readUnlockCookie(request: Request): string | null {
+  return readCookieValue(request, "zaiko_unlock");
+}
+
+export async function resolveUnlockCredential(
+  request: Request
+): Promise<{ token: string | null; inspection: UnlockInspection }> {
+  const header = readUnlockHeader(request);
+  const cookie = readUnlockCookie(request);
+  if (header) {
+    const fromHeader = await inspectUnlockSession(header);
+    if (fromHeader.ok) return { token: header, inspection: fromHeader };
+    if (cookie && cookie !== header) {
+      const fromCookie = await inspectUnlockSession(cookie);
+      if (fromCookie.ok) return { token: cookie, inspection: fromCookie };
+    }
+    return { token: header, inspection: fromHeader };
+  }
+  return { token: cookie, inspection: await inspectUnlockSession(cookie) };
+}
+
+/**
+ * 解除資格情報。ヘッダーがあればそれを優先し、無効な場合は Cookie を確認する。
+ * 再読み込み後はヘッダーが無いため Cookie で復元する。
+ */
+export function readUnlockCredential(request: Request): string | null {
+  return readUnlockHeader(request) || readUnlockCookie(request);
+}
+

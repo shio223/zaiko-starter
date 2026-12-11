@@ -11,9 +11,8 @@ import {
 } from "@/lib/device-auth/config";
 import { getDeviceCookieName } from "@/lib/device-auth/cookies";
 import {
-  readUnlockHeader,
   resolveDeviceFromToken,
-  resolveUnlockSession,
+  resolveUnlockCredential,
 } from "@/lib/device-auth/service";
 import type { RegisteredDevice } from "@/lib/device-auth/types";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -106,20 +105,25 @@ export async function requireUnlockedDevice(
   }
 
   const deviceToken = readDeviceCookie(request);
-  const unlockToken = readUnlockHeader(request);
-  const resolved = await resolveUnlockSession(unlockToken);
-  if (!resolved) {
+  const resolved = await resolveUnlockCredential(request);
+  if (!resolved.inspection.ok) {
     return {
       ok: false,
-      response: jsonError(401, "ロック解除が必要です。"),
+      response: NextResponse.json(
+        { error: "ロック解除が必要です。", reason: resolved.inspection.reason },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      ),
     };
   }
 
   const cookieDevice = await resolveDeviceFromToken(deviceToken);
-  if (!cookieDevice || cookieDevice.id !== resolved.device.id) {
+  if (!cookieDevice || cookieDevice.id !== resolved.inspection.device.id) {
     return {
       ok: false,
-      response: jsonError(401, "端末の登録を確認してください。"),
+      response: NextResponse.json(
+        { error: "端末の登録を確認してください。", reason: "device_mismatch" },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      ),
     };
   }
 
@@ -127,8 +131,8 @@ export async function requireUnlockedDevice(
     ok: true,
     auth: {
       kind: "device",
-      device: resolved.device,
-      unlockSessionId: resolved.session.id,
+      device: resolved.inspection.device,
+      unlockSessionId: resolved.inspection.session.id,
     },
   };
 }

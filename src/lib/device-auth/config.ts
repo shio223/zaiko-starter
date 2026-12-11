@@ -140,4 +140,5 @@ export function getForkliftTarget(): ForkliftTarget {
 }
 
 export const DEVICE_COOKIE_NAME = "zaiko_device";
+export const UNLOCK_COOKIE_NAME = "zaiko_unlock";
 export const UNLOCK_HEADER_NAME = "x-unlock-token";

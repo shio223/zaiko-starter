@@ -8,8 +8,10 @@ import { getDeviceTokenFromRequest } from "@/lib/device-auth/api-guard";
 import {
   getDeviceCookieName,
   getDeviceCookieOptions,
+  getUnlockCookieName,
+  getUnlockCookieOptions,
 } from "@/lib/device-auth/cookies";
-import { attemptUnlock } from "@/lib/device-auth/service";
+import { attemptUnlock, unlockCookieMaxAgeSec } from "@/lib/device-auth/service";
 
 type Body = {
   vehicle?: unknown;
@@ -88,6 +90,12 @@ export async function POST(request: Request) {
       getDeviceCookieOptions()
     );
   }
+
+  response.cookies.set(
+    getUnlockCookieName(),
+    result.unlockToken,
+    getUnlockCookieOptions(unlockCookieMaxAgeSec())
+  );
 
   return response;
 }

@@ -7,9 +7,9 @@ import {
 import { getDeviceTokenFromRequest } from "@/lib/device-auth/api-guard";
 import {
   deviceRequiresPasswordUnlock,
-  readUnlockHeader,
+  japanDateKey,
   resolveDeviceFromToken,
-  resolveUnlockSession,
+  resolveUnlockCredential,
 } from "@/lib/device-auth/service";
 
 export async function GET(request: Request) {
@@ -39,13 +39,16 @@ export async function GET(request: Request) {
         requiresPassword: false,
         ownershipType: null,
         legacyBypassAllowed,
+        reason: "device_unregistered",
       },
       { headers: { "Cache-Control": "no-store" } }
     );
   }
 
-  const unlock = await resolveUnlockSession(readUnlockHeader(request));
-  const unlocked = Boolean(unlock && unlock.device.id === device.id);
+  const resolved = await resolveUnlockCredential(request);
+  const matched =
+    resolved.inspection.ok && resolved.inspection.device.id === device.id;
+  const unlocked = Boolean(matched);
 
   return NextResponse.json(
     {
@@ -57,6 +60,15 @@ export async function GET(request: Request) {
       deviceType: device.device_type,
       expiresAt: device.expires_at,
       legacyBypassAllowed,
+      reason: unlocked
+        ? null
+        : resolved.inspection.ok
+          ? "device_mismatch"
+          : resolved.inspection.reason,
+      idleExpiresAt: unlocked && resolved.inspection.ok ? resolved.inspection.session.idle_expires_at : null,
+      absoluteExpiresAt:
+        unlocked && resolved.inspection.ok ? resolved.inspection.session.absolute_expires_at : null,
+      unlockedOn: unlocked ? japanDateKey(new Date()) : null,
       // 外線番号は日常画面に出さない（状態APIでも返さない）
     },
     { headers: { "Cache-Control": "no-store" } }
