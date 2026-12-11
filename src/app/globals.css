@@ -546,6 +546,20 @@ body {
   width: 100%;
 }
 
+.inventory-shelf-select {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  background-color: #fff;
+  color: #000;
+  font-size: 14px;
+}
+
+.inventory-sort-header {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .access-input:focus {
   outline: 1px dotted #000;
   outline-offset: -3px;
@@ -885,6 +899,27 @@ body {
   overflow: hidden;
 }
 
+.keyence-scanner-stage-held {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.keyence-scanner-starting {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 46%;
+  margin: 0;
+  text-align: center;
+  color: #fff;
+  font-size: 14px;
+  pointer-events: none;
+}
+
 .keyence-scanner-video {
   display: block;
   width: 100%;
@@ -985,6 +1020,58 @@ body {
 
 .keyence-scanner-fallback {
   padding: 12px;
+}
+
+.keyence-scanner-staff {
+  padding: 16px 12px;
+}
+
+.keyence-scanner-staff label,
+.keyence-scanner-staff-bar label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+}
+
+.keyence-scanner-staff input,
+.keyence-scanner-staff-bar input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid #8a8a8a;
+  background: #fff;
+  color: #111;
+  font-size: 16px;
+}
+
+.keyence-scanner-staff-help {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.keyence-scanner-staff-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #161616;
+  font-size: 14px;
+}
+
+.keyence-scanner-staff-bar input {
+  width: auto;
+  min-width: 120px;
+  flex: 1 1 120px;
+  margin-bottom: 0;
+}
+
+.keyence-scanner-staff .btn-access {
+  min-height: 44px;
+  width: 100%;
 }
 
 .dialog-actions {
@@ -1280,6 +1367,91 @@ body {
   .menu-icon-box {
     width: 48px;
     height: 48px;
+  }
+}
+
+/* データ転送の一覧だけ、スマホで全文を折り返して表示する。PCの表組みは変えない */
+@media (max-width: 640px) {
+  .keyence-preview-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table {
+    width: max-content;
+    min-width: 100%;
+    font-size: 10px;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th:nth-child(1),
+  .keyence-preview-scroll .keyence-preview-table td:nth-child(1) {
+    min-width: 28px;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th:nth-child(2),
+  .keyence-preview-scroll .keyence-preview-table td:nth-child(2) {
+    min-width: 68px;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th:nth-child(3),
+  .keyence-preview-scroll .keyence-preview-table td:nth-child(3) {
+    min-width: 84px;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th:nth-child(5),
+  .keyence-preview-scroll .keyence-preview-table td:nth-child(5) {
+    min-width: 52px;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th:nth-child(6),
+  .keyence-preview-scroll .keyence-preview-table td:nth-child(6) {
+    min-width: 44px;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th:nth-child(10),
+  .keyence-preview-scroll .keyence-preview-table td:nth-child(10) {
+    min-width: 52px;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th:nth-child(11),
+  .keyence-preview-scroll .keyence-preview-table td:nth-child(11) {
+    min-width: 40px;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th,
+  .keyence-preview-scroll .keyence-preview-table td {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    word-break: normal;
+    overflow-wrap: anywhere;
+    padding: 2px 3px;
+    font-size: 10px;
+    line-height: 1.25;
+    vertical-align: top;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table th {
+    white-space: normal;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table select,
+  .keyence-preview-scroll .keyence-preview-table input {
+    max-width: 100%;
+    min-width: 0;
+    min-height: 28px;
+    padding: 2px;
+    font-size: 10px;
+  }
+
+  .keyence-preview-scroll .keyence-preview-table .btn-access {
+    min-width: 0;
+    min-height: 28px;
+    padding: 2px 4px;
+    font-size: 10px;
   }
 }
 
@@ -1623,5 +1795,153 @@ body {
     align-items: flex-start;
     gap: 2px;
     font-size: 13px;
+  }
+}
+
+.inventory-virtual-spacer td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  height: inherit;
+}
+
+.inventory-print-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 70;
+  overflow: auto;
+  background: #f4f4f4;
+  padding: 12px;
+}
+
+.inventory-print-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.inventory-print-title {
+  margin: 0 8px 0 0;
+  font-weight: bold;
+}
+
+.inventory-print-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.inventory-print-sheet {
+  background: #fff;
+  color: #000;
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.inventory-print-meta h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.inventory-print-meta p,
+.inventory-print-total {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.inventory-print-table {
+  width: 100%;
+  min-width: 960px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.inventory-print-table th,
+.inventory-print-table td {
+  border: 1px solid #666;
+  padding: 3px 4px;
+  vertical-align: top;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.inventory-print-table th {
+  background: #ffff99;
+  text-align: center;
+}
+
+.inventory-print-table thead {
+  display: table-header-group;
+}
+
+.inventory-print-table tr {
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+
+.inventory-print-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.inventory-print-note {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+@media print {
+  body.inventory-print-active,
+  body.inventory-print-active html {
+    width: auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  body.inventory-print-active .app-layout,
+  body.inventory-print-active .inventory-print-toolbar {
+    display: none !important;
+  }
+
+  body.inventory-print-active .inventory-print-overlay {
+    position: static;
+    overflow: visible;
+    background: #fff;
+    padding: 0;
+  }
+
+  body.inventory-print-active .inventory-print-sheet {
+    padding: 0;
+    overflow: visible;
+  }
+
+  body.inventory-print-active .inventory-print-table {
+    min-width: 0;
+  }
+
+  body.inventory-print-active .inventory-print-table {
+    width: 100%;
+    font-size: 9pt;
+  }
+
+  body.inventory-print-active .inventory-print-table thead {
+    display: table-header-group;
+  }
+
+  body.inventory-print-active .inventory-print-note,
+  body.inventory-print-active .inventory-print-table td {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
   }
 }

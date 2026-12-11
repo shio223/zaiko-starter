@@ -44,7 +44,7 @@ export default function ShelfNewPage() {
   };
 
   return (
-    <AppLayout>
+    <AppLayout backHref="/master?tab=shelf" backLabel="戻る">
       <PageHeader title="マスタ保守 - 棚番マスタ 新規登録">
         <AccessButton variant="green" onClick={handleSave} disabled={saving}>
           {saving ? "登録中..." : "登録"}

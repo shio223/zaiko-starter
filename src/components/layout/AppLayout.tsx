@@ -1,21 +1,40 @@
-/** サブ画面共通レイアウト（メインメニューへ戻るボタン付き） */
-import type { ReactNode } from "react";
+"use client";
+
+/** サブ画面共通レイアウト（親画面へ戻るボタン付き） */
+import type { MouseEvent, ReactNode } from "react";
 import Link from "next/link";
 import { AccessButton } from "@/components/ui/AccessButton";
 
 type AppLayoutProps = {
   children: ReactNode;
   showBackToMenu?: boolean;
+  /** 明示した親画面。未指定時は在庫管理メインメニュー */
+  backHref?: string;
+  backLabel?: string;
+  /** false を返すと遷移しない */
+  confirmLeave?: () => boolean;
 };
 
-export function AppLayout({ children, showBackToMenu = true }: AppLayoutProps) {
+export function AppLayout({
+  children,
+  showBackToMenu = true,
+  backHref = "/menu",
+  backLabel = "メインメニューへ",
+  confirmLeave,
+}: AppLayoutProps) {
+  const handleBackClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (confirmLeave && !confirmLeave()) {
+      event.preventDefault();
+    }
+  };
+
   return (
     <div className="app-layout">
       <div className="app-layout-inner">
         {showBackToMenu && (
           <div className="mb-2">
-            <Link href="/menu">
-              <AccessButton variant="blue">メインメニューへ</AccessButton>
+            <Link href={backHref} onClick={handleBackClick}>
+              <AccessButton variant="blue">{backLabel}</AccessButton>
             </Link>
           </div>
         )}

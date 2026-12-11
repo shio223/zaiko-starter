@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authedFetch } from "@/lib/api/authed-fetch";
 import { AccessPanel } from "@/components/ui/AccessPanel";
@@ -84,6 +84,90 @@ export function KeyenceDataTransferPanel() {
   const [stockByPart, setStockByPart] = useState<Record<string, number>>({});
   /** 確定済み手動／カメラ行（再確定時の二重登録防止） */
   const appliedManualIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    const preload = () => {
+      if (cancelled) return;
+      const ua = navigator.userAgent || "";
+      const edge = /(?:Edg|Edge)\/(\d+)/.exec(ua);
+      const skipLegacy =
+        /Windows NT 6\.1/.test(ua) ||
+        /MSIE |Trident\//.test(ua) ||
+        Boolean(edge && Number(edge[1]) <= 83);
+      if (skipLegacy || !navigator.mediaDevices?.getUserMedia) return;
+      void import("@/lib/barcode/scan-client")
+        .then((mod) => {
+          if (cancelled || !mod.shouldPreloadBarcodeScanner()) return;
+          void mod.preloadBarcodeScanner().catch(() => undefined);
+          void import("@/components/keyence/KeyenceCameraScanDialog");
+        })
+        .catch(() => undefined);
+    };
+    const idle = (
+      window as Window & {
+        requestIdleCallback?: (
+          cb: () => void,
+          opts?: { timeout: number }
+        ) => number;
+        cancelIdleCallback?: (id: number) => void;
+      }
+    ).requestIdleCallback;
+    if (typeof idle === "function") {
+      const id = idle(preload, { timeout: 1500 });
+      return () => {
+        cancelled = true;
+        (
+          window as Window & { cancelIdleCallback?: (id: number) => void }
+        ).cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(preload, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  const rowsRef = useRef(rows);
+  const stepRef = useRef(step);
+  rowsRef.current = rows;
+  stepRef.current = step;
+
+  const hasUnconfirmedTransfer = () => {
+    const currentRows = rowsRef.current;
+    const currentStep = stepRef.current;
+    if (currentRows.length === 0) return false;
+    if (currentStep === "done") {
+      return currentRows.some(
+        (row) =>
+          row.source === "manual" && !appliedManualIdsRef.current.has(row.id)
+      );
+    }
+    return true;
+  };
+
+  const confirmDiscardUnconfirmed = () => {
+    if (!hasUnconfirmedTransfer()) return true;
+    return window.confirm(
+      "未確定の入出庫データがあります。画面を離れると破棄されます。よろしいですか？"
+    );
+  };
+
+  const leaveDataTransfer = () => {
+    if (!confirmDiscardUnconfirmed()) return;
+    router.push("/menu");
+  };
+
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasUnconfirmedTransfer()) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
 
   const resetState = useCallback(() => {
     setStep("ready");
@@ -258,9 +342,18 @@ export function KeyenceDataTransferPanel() {
       | "movement_type"
       | "quantity"
       | "memo"
+      | "staff_code"
     >
   ) => {
-    const cameraRow = createManualKeyenceRow(input);
+    const staffCode = (input.staff_code ?? "").trim();
+    if (!staffCode) {
+      setError("カメラ読取の担当者番号が未入力です。");
+      return;
+    }
+    const cameraRow = createManualKeyenceRow({
+      ...input,
+      staff_code: staffCode,
+    });
     const nextRows = [...rows, cameraRow];
     const hash = await ensureSessionMeta("カメラ読取");
     await runValidation(nextRows, hash, validation?.alreadyImported ?? false);
@@ -490,7 +583,10 @@ export function KeyenceDataTransferPanel() {
           >
             手動入力
           </AccessButton>
-          <AccessButton variant="orange" onClick={() => router.push("/")}>
+          <AccessButton variant="blue" onClick={leaveDataTransfer}>
+            メインメニューへ
+          </AccessButton>
+          <AccessButton variant="orange" onClick={leaveDataTransfer}>
             閉じる
           </AccessButton>
           <AccessButton
@@ -501,7 +597,14 @@ export function KeyenceDataTransferPanel() {
             カメラで読み取り
           </AccessButton>
           {(step === "preview" || step === "done") && (
-            <AccessButton variant="orange" onClick={resetState} disabled={busy}>
+            <AccessButton
+              variant="orange"
+              onClick={() => {
+                if (!confirmDiscardUnconfirmed()) return;
+                resetState();
+              }}
+              disabled={busy}
+            >
               リセット
             </AccessButton>
           )}
@@ -577,8 +680,8 @@ export function KeyenceDataTransferPanel() {
         )}
 
         {(step === "preview" || step === "done") && rows.length > 0 && (
-          <div className="table-scroll-wrapper access-panel">
-            <table className="access-table">
+          <div className="table-scroll-wrapper access-panel keyence-preview-scroll">
+            <table className="access-table keyence-preview-table">
               <thead>
                 <tr>
                   <th>行</th>
@@ -693,7 +796,7 @@ export function KeyenceDataTransferPanel() {
                       </td>
                       <td>
                         {row.staff_code
-                          ? `担当:${row.staff_code}`
+                          ? `担当:${row.staff_code}${row.memo ? ` / ${row.memo}` : ""}`
                           : row.memo}
                       </td>
                       <td className="text-xs">

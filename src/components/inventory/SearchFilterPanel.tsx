@@ -16,6 +16,8 @@ type SearchFilterPanelProps = {
   /** 指定時: 棚番を DISTINCT 選択リストで先頭表示（文字列のまま） */
   shelfOptions?: string[];
   onShelfSelect?: (shelfCode: string) => void;
+  /** 在庫リスト: 棚番を先頭にし、選択と手入力の両方を使う */
+  shelfSearch?: "inventory";
 };
 
 export function SearchFilterPanel({
@@ -24,16 +26,60 @@ export function SearchFilterPanel({
   onClear,
   shelfOptions,
   onShelfSelect,
+  shelfSearch,
 }: SearchFilterPanelProps) {
   const update = (key: keyof SearchFilter, value: string) => {
     onChange({ ...filter, [key]: value });
   };
 
   const useShelfSelect = Array.isArray(shelfOptions);
+  const inventoryShelf = shelfSearch === "inventory";
 
   return (
     <AccessPanel title="検索・絞り込み" className="search-filter-panel">
-      {useShelfSelect && (
+      {inventoryShelf && (
+        <div className="mb-3">
+          <label htmlFor="search-shelf-select" className="access-label">
+            棚番
+          </label>
+          <select
+            id="search-shelf-select"
+            className="access-input inventory-shelf-select w-full mb-2"
+            value={filter.shelfExact ? filter.shelfNumber : ""}
+            onChange={(e) => {
+              const value = e.target.value;
+              onChange({
+                ...filter,
+                shelfNumber: value,
+                shelfExact: value !== "",
+              });
+              onShelfSelect?.(value);
+            }}
+          >
+            <option value="">すべて</option>
+            {(shelfOptions ?? []).map((shelf) => (
+              <option key={shelf} value={shelf}>
+                {shelf}
+              </option>
+            ))}
+          </select>
+          <AccessInput
+            id="search-shelf-number"
+            label="棚番（手入力）"
+            value={filter.shelfExact ? "" : filter.shelfNumber}
+            onChange={(e) =>
+              onChange({
+                ...filter,
+                shelfNumber: e.target.value,
+                shelfExact: false,
+              })
+            }
+            placeholder="棚番で検索"
+          />
+        </div>
+      )}
+
+      {useShelfSelect && !inventoryShelf && (
         <div className="mb-3">
           <label htmlFor="search-shelf-select" className="access-label">
             棚番（選択）
@@ -72,7 +118,7 @@ export function SearchFilterPanel({
         onChange={(e) => update("productName", e.target.value)}
         placeholder="品名で検索"
       />
-      {!useShelfSelect && (
+      {!useShelfSelect && !inventoryShelf && (
         <AccessInput
           id="search-shelf-number"
           label="棚番"

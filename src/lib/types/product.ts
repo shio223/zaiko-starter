@@ -44,6 +44,8 @@ export type SearchFilter = {
   supplier: string;
   department: string;
   mode: "AND" | "OR";
+  /** 棚番プルダウン選択時のみ完全一致。手入力時は部分一致 */
+  shelfExact?: boolean;
 };
 
 /** 新規登録フォームの初期値 */

@@ -79,7 +79,7 @@ export default function ShelfEditPage() {
 
   if (loading) {
     return (
-      <AppLayout>
+      <AppLayout backHref="/master?tab=shelf" backLabel="戻る">
         <PageHeader title="マスタ保守 - 棚番マスタ 編集" />
         <MasterTabNav active="shelf" />
         <div className="access-panel p-4 text-center text-sm">読み込み中...</div>
@@ -88,7 +88,7 @@ export default function ShelfEditPage() {
   }
 
   return (
-    <AppLayout>
+    <AppLayout backHref="/master?tab=shelf" backLabel="戻る">
       <PageHeader title="マスタ保守 - 棚番マスタ 編集">
         <AccessButton variant="green" onClick={handleSave} disabled={saving}>
           {saving ? "更新中..." : "更新"}

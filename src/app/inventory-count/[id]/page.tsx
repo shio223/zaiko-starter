@@ -112,7 +112,7 @@ export default function InventoryCountDetailPage() {
 
   if (loading) {
     return (
-      <AppLayout>
+      <AppLayout backHref="/inventory-count" backLabel="一覧へ戻る">
         <PageHeader title="棚卸明細" />
         <div className="access-panel p-4 text-center text-sm">読み込み中...</div>
       </AppLayout>
@@ -121,7 +121,7 @@ export default function InventoryCountDetailPage() {
 
   if (!count) {
     return (
-      <AppLayout>
+      <AppLayout backHref="/inventory-count" backLabel="一覧へ戻る">
         <PageHeader title="棚卸明細" />
         <div className="access-panel p-4 text-center text-sm text-red-700">
           {error ?? "棚卸が見つかりません。"}
@@ -132,8 +132,29 @@ export default function InventoryCountDetailPage() {
 
   const isCompleted = count.status === "completed";
 
+  const hasUnsavedCount = () => {
+    if (isCompleted) return false;
+    return count.lines.some((line) => {
+      const draft = drafts[line.id] ?? "";
+      const saved =
+        line.counted_quantity !== null ? String(line.counted_quantity) : "";
+      return draft !== saved;
+    });
+  };
+
+  const confirmLeaveCount = () => {
+    if (!hasUnsavedCount()) return true;
+    return window.confirm(
+      "未保存の実棚数があります。画面を離れると破棄されます。よろしいですか？"
+    );
+  };
+
   return (
-    <AppLayout>
+    <AppLayout
+      backHref="/inventory-count"
+      backLabel="一覧へ戻る"
+      confirmLeave={confirmLeaveCount}
+    >
       <PageHeader title={`棚卸明細 - ${count.title}`}>
         {!isCompleted && (
           <AccessButton
@@ -146,7 +167,10 @@ export default function InventoryCountDetailPage() {
         )}
         <AccessButton
           variant="orange"
-          onClick={() => router.push("/inventory-count")}
+          onClick={() => {
+            if (!confirmLeaveCount()) return;
+            router.push("/inventory-count");
+          }}
         >
           一覧へ戻る
         </AccessButton>

@@ -78,7 +78,7 @@ export default function MasterEditPage() {
 
   if (loading) {
     return (
-      <AppLayout>
+      <AppLayout backHref="/master?tab=product" backLabel="戻る">
         <PageHeader title="マスタ保守 - 製品マスタ 編集" />
         <MasterTabNav active="product" />
         <div className="access-panel p-4 text-center text-sm">読み込み中...</div>
@@ -87,7 +87,7 @@ export default function MasterEditPage() {
   }
 
   return (
-    <AppLayout>
+    <AppLayout backHref="/master?tab=product" backLabel="戻る">
       <PageHeader title="マスタ保守 - 製品マスタ 編集">
         <AccessButton variant="green" onClick={handleSave} disabled={saving}>
           {saving ? "更新中..." : "更新"}

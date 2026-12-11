@@ -10,12 +10,19 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SearchFilterPanel } from "@/components/inventory/SearchFilterPanel";
 import { InventoryTable } from "@/components/inventory/InventoryTable";
+import { InventoryPrintPreview } from "@/components/inventory/InventoryPrintPreview";
 import { SelectedProductPanel } from "@/components/inventory/SelectedProductPanel";
 import { StockMovementDialog } from "@/components/inventory/StockMovementDialog";
 import { AccessButton } from "@/components/ui/AccessButton";
 import { fetchProducts, isSupabaseConfigured } from "@/lib/supabase/client";
 import { performStockMovement } from "@/lib/supabase/stock-movements";
-import { filterProducts } from "@/lib/utils/product";
+import {
+  distinctShelfCodes,
+  filterProducts,
+  sortInventoryProducts,
+  type InventorySort,
+  type InventorySortKey,
+} from "@/lib/utils/product";
 import { exportProductsToCsv } from "@/lib/utils/product-export";
 import { formatSupabaseError } from "@/lib/utils/supabase-error";
 import { isBelowReorderPoint, type Product, type SearchFilter } from "@/lib/types/product";
@@ -38,6 +45,8 @@ export default function InventoryPage() {
   const [error, setError] = useState<string | null>(null);
   const [movementType, setMovementType] = useState<"in" | "out" | null>(null);
   const [showLowStockOnly, setShowLowStockOnly] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [sort, setSort] = useState<InventorySort>(null);
 
   const loadProducts = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -70,14 +79,35 @@ export default function InventoryPage() {
 
   const filteredProducts = useMemo(() => {
     const searched = filterProducts(products, filter);
-    if (!showLowStockOnly) {
-      return searched;
-    }
-    return searched.filter((p) => isBelowReorderPoint(p));
-  }, [products, filter, showLowStockOnly]);
+    const scoped = showLowStockOnly
+      ? searched.filter((p) => isBelowReorderPoint(p))
+      : searched;
+    return sortInventoryProducts(scoped, sort);
+  }, [products, filter, showLowStockOnly, sort]);
 
-  const selectedProduct =
-    products.find((p) => p.id === selectedId) ?? null;
+  const sortedAllProducts = useMemo(
+    () => sortInventoryProducts(products, sort),
+    [products, sort]
+  );
+
+  const handleHeaderSort = (key: InventorySortKey) => {
+    setSort((current) => {
+      if (current && current.key === key) {
+        return {
+          key,
+          direction: current.direction === "asc" ? "desc" : "asc",
+        };
+      }
+      return { key, direction: "asc" };
+    });
+  };
+
+  const shelfOptions = useMemo(() => distinctShelfCodes(products), [products]);
+
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === selectedId) ?? null,
+    [products, selectedId]
+  );
 
   const handleMovement = async (quantity: number, memo: string) => {
     if (!selectedProduct || !movementType) return;
@@ -92,6 +122,7 @@ export default function InventoryPage() {
   };
 
   return (
+    <>
     <AppLayout>
       <PageHeader title="在庫リスト">
         <AccessButton
@@ -125,6 +156,13 @@ export default function InventoryPage() {
         >
           CSV出力
         </AccessButton>
+        <AccessButton
+          variant="blue"
+          onClick={() => setPrintOpen(true)}
+          disabled={loading || products.length === 0}
+        >
+          印刷
+        </AccessButton>
         <AccessButton variant="orange" onClick={loadProducts} disabled={loading}>
           更新
         </AccessButton>
@@ -144,7 +182,13 @@ export default function InventoryPage() {
           <SearchFilterPanel
             filter={filter}
             onChange={setFilter}
-            onClear={() => setFilter(defaultFilter)}
+            onClear={() => {
+              setFilter(defaultFilter);
+              setShowLowStockOnly(false);
+              setSort(null);
+            }}
+            shelfOptions={shelfOptions}
+            shelfSearch="inventory"
           />
           <SelectedProductPanel product={selectedProduct} />
           <label className="access-panel p-3 text-sm flex items-center gap-2">
@@ -177,6 +221,8 @@ export default function InventoryPage() {
               products={filteredProducts}
               selectedId={selectedId}
               onSelect={(p) => setSelectedId(p.id)}
+              sort={sort}
+              onSort={handleHeaderSort}
             />
           )}
         </div>
@@ -191,5 +237,12 @@ export default function InventoryPage() {
         />
       )}
     </AppLayout>
+    <InventoryPrintPreview
+      open={printOpen}
+      allProducts={sortedAllProducts}
+      filteredProducts={filteredProducts}
+      onClose={() => setPrintOpen(false)}
+    />
+    </>
   );
 }

@@ -15,22 +15,51 @@ export async function GET(request: Request) {
 
   const supabase = createSupabaseAdmin();
   const pageSize = 1000;
-  let from = 0;
-  const all: unknown[] = [];
+  const first = await supabase
+    .from(PRODUCTS_TABLE)
+    .select(PRODUCTS_SELECT, { count: "exact" })
+    .order("part_number", { ascending: true })
+    .range(0, pageSize - 1);
+  if (first.error) {
+    return NextResponse.json({ error: first.error.message }, { status: 500 });
+  }
 
-  while (true) {
-    const { data, error } = await supabase
-      .from(PRODUCTS_TABLE)
-      .select(PRODUCTS_SELECT)
-      .order("part_number", { ascending: true })
-      .range(from, from + pageSize - 1);
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+  const all: unknown[] = [...(first.data ?? [])];
+  const total = first.count;
+  if (typeof total === "number" && total > pageSize) {
+    const requests = [];
+    for (let from = pageSize; from < total; from += pageSize) {
+      requests.push(
+        supabase
+          .from(PRODUCTS_TABLE)
+          .select(PRODUCTS_SELECT)
+          .order("part_number", { ascending: true })
+          .range(from, from + pageSize - 1)
+      );
     }
-    const page = data ?? [];
-    all.push(...page);
-    if (page.length < pageSize) break;
-    from += pageSize;
+    const pages = await Promise.all(requests);
+    for (const page of pages) {
+      if (page.error) {
+        return NextResponse.json({ error: page.error.message }, { status: 500 });
+      }
+      all.push(...(page.data ?? []));
+    }
+  } else if (typeof total !== "number" && (first.data?.length ?? 0) === pageSize) {
+    let from = pageSize;
+    while (true) {
+      const { data, error } = await supabase
+        .from(PRODUCTS_TABLE)
+        .select(PRODUCTS_SELECT)
+        .order("part_number", { ascending: true })
+        .range(from, from + pageSize - 1);
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      const page = data ?? [];
+      all.push(...page);
+      if (page.length < pageSize) break;
+      from += pageSize;
+    }
   }
 
   return NextResponse.json(
