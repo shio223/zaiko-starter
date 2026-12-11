@@ -24,6 +24,7 @@ async function getReader(): Promise<BrowserMultiFormatReader> {
         BarcodeFormat.CODE_128,
       ]);
       hints.set(DecodeHintType.TRY_HARDER, true);
+      hints.set(DecodeHintType.ENABLE_CODE_39_EXTENDED_MODE, true);
       return new BrowserMultiFormatReader(hints, {
         delayBetweenScanSuccess: 1200,
         delayBetweenScanAttempts: 250,
@@ -38,26 +39,29 @@ export function normalizeScannedPartNumber(raw: string): string {
   return raw.replace(/^\uFEFF/, "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
 }
 
-export async function decodeBarcodeFromImageFile(
-  file: File
-): Promise<ScanDecodeResult | null> {
-  const reader = await getReader();
-  const url = URL.createObjectURL(file);
-  try {
-    const result = await reader.decodeFromImageUrl(url);
-    const text = normalizeScannedPartNumber(result.getText());
-    if (!text) return null;
-    return { text, format: String(result.getBarcodeFormat()) };
-  } catch {
-    return null;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
 export type LiveScanControls = {
   stop: () => void;
+  isTorchSupported: () => boolean;
+  setTorch: (on: boolean) => Promise<boolean>;
 };
+
+function videoTrack(videoElement: HTMLVideoElement): MediaStreamTrack | null {
+  const stream = videoElement.srcObject;
+  if (!(stream instanceof MediaStream)) return null;
+  return stream.getVideoTracks()[0] ?? null;
+}
+
+function trackSupportsTorch(track: MediaStreamTrack | null): boolean {
+  if (!track || typeof track.getCapabilities !== "function") return false;
+  try {
+    const caps = track.getCapabilities() as MediaTrackCapabilities & {
+      torch?: boolean;
+    };
+    return Boolean(caps.torch);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * 背面カメラで連続デコード。controls.stop() でストリーム停止。
@@ -100,23 +104,39 @@ export async function startLiveBarcodeScan(
   return {
     stop: () => {
       stopped = true;
+      const track = videoTrack(videoElement);
+      if (track && trackSupportsTorch(track)) {
+        void track
+          .applyConstraints({
+            advanced: [{ torch: false } as MediaTrackConstraintSet],
+          })
+          .catch(() => undefined);
+      }
       try {
         controls?.stop();
       } catch {
         /* ignore */
       }
-      const stream = videoRefStream(videoElement);
-      if (stream) {
+      const stream = videoElement.srcObject;
+      if (stream instanceof MediaStream) {
         stream.getTracks().forEach((t) => t.stop());
       }
       videoElement.srcObject = null;
     },
+    isTorchSupported: () => trackSupportsTorch(videoTrack(videoElement)),
+    setTorch: async (on: boolean) => {
+      const track = videoTrack(videoElement);
+      if (!track || !trackSupportsTorch(track)) return false;
+      try {
+        await track.applyConstraints({
+          advanced: [{ torch: on } as MediaTrackConstraintSet],
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
   };
-}
-
-function videoRefStream(videoElement: HTMLVideoElement): MediaStream | null {
-  const stream = videoElement.srcObject;
-  return stream instanceof MediaStream ? stream : null;
 }
 
 export function canUseBarcodeCamera(): boolean {
