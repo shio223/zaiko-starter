@@ -70,9 +70,10 @@ $$;
 COMMENT ON FUNCTION public.save_day_off_requests_with_period(DATE, UUID[], TEXT[]) IS
   '休み希望を時間帯付きで保存する。既存の save_day_off_requests は変更しない';
 
+-- 028 と同じく業務 RPC は BFF（service_role）専用。authenticated からは直接呼べない。
 REVOKE ALL ON FUNCTION public.save_day_off_requests_with_period(DATE, UUID[], TEXT[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.save_day_off_requests_with_period(DATE, UUID[], TEXT[]) FROM anon;
-GRANT EXECUTE ON FUNCTION public.save_day_off_requests_with_period(DATE, UUID[], TEXT[]) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.save_day_off_requests_with_period(DATE, UUID[], TEXT[]) FROM anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.save_day_off_requests_with_period(DATE, UUID[], TEXT[]) TO service_role;
 
 INSERT INTO public.schedule_members (name, display_order, is_active)
 SELECT
