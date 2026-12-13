@@ -3,7 +3,7 @@ import { magnetColorClass } from "@/lib/utils/schedule";
 
 type NameMagnetProps = {
   member: Pick<ScheduleMember, "id" | "name">;
-  size?: "lg" | "md";
+  size?: "lg" | "md" | "sm";
   /** 名前の横の小さな印（休み希望の「希望」、休み希望なのに予定に入っている「⚠休み希望」） */
   badge?: { label: string; tone: "request" | "warn" };
   /** 休み希望の担当者は、淡いオレンジの背景と濃いオレンジの文字で目立たせる */
@@ -15,6 +15,7 @@ type NameMagnetProps = {
 const SIZE_CLASSES = {
   lg: "min-h-12 px-4 py-2 text-2xl md:min-h-14 md:px-5 md:text-3xl",
   md: "min-h-11 px-4 py-1.5 text-xl",
+  sm: "min-h-8 px-3 py-1 text-lg md:min-h-9 md:px-3.5 md:text-xl",
 } as const;
 
 const BADGE_CLASSES = {
