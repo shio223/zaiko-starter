@@ -34,7 +34,7 @@ import { scanCorrectionSource } from "@/lib/supabase/scan-corrections";
 import { fetchSchedulesInRange, saveScannedSchedule } from "@/lib/supabase/schedules";
 import type { ScheduleMember } from "@/lib/types/schedule";
 import { isValidDateKey, todayDateKey } from "@/lib/utils/schedule-date";
-import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
+import { getSelectableFieldMembers } from "@/lib/utils/schedule";
 import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
 
 type PaperScanDialogProps = {
@@ -384,7 +384,8 @@ export function PaperScanDialog({
   const photos = useRef(new Map<string, PhotoEntry>());
 
   const selectableMembers = useMemo(
-    () => getSelectableScheduleMembers(members),
+    // お客様先の現場作業担当者のみ（事務所勤務4名・ハンコ候補は自動登録しない）
+    () => getSelectableFieldMembers(members),
     [members]
   );
   const inspectionChoices = useMemo(() => dictionary.inspections.slice(0, 8), [dictionary]);

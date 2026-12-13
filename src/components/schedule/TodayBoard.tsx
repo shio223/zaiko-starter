@@ -47,6 +47,7 @@ import {
 import { readRememberedScheduleDate, rememberScheduleDate } from "@/lib/schedule/selected-date";
 import { seriesAccent, seriesLabel } from "@/lib/schedule/series-display";
 import { CaseOwnerStamp } from "@/components/schedule/CaseOwnerStamp";
+import { isOfficeStaffMemberName } from "@/lib/schedule/office-staff";
 import {
   compareMembers,
   compareSchedulesForDisplay,
@@ -87,11 +88,6 @@ const UNPLACED_LABEL_CELL_CLASS =
   "min-w-0 border-r-4 border-slate-400 bg-slate-100 px-3 py-1.5 sm:px-5";
 const UNPLACED_MAGNET_CELL_CLASS =
   "flex min-h-0 min-w-0 flex-wrap content-center items-center gap-1.5 px-3 py-1.5 sm:gap-2 sm:px-5";
-/**
- * 事務所勤務のため「予定が入っていない人」一覧から除外する名前。
- * 社員マスタ・担当者選択・ハンコ選択からは外さない。
- */
-const UNPLACED_EXCLUDED_NAMES = new Set(["衣笠", "深澤", "蔵元"]);
 
 const LABEL_CELL_COLORS: Record<ScheduleEntryType, string> = {
   visit: "bg-sky-50",
@@ -283,7 +279,7 @@ export function TodayBoard() {
   }, [loading, markUpdated]);
 
   // 休み・検定・研修・事務所・作業予定に配置されている人、休み希望の人は「予定が入っていない人」に出さない。
-  // 衣笠・深澤・蔵元は事務所勤務のため、この一覧からのみ除外する。
+  // 衣笠・深澤・蔵元・塩田は事務所勤務のため、この一覧からも除外する。
   const unplacedMembers = useMemo(() => {
     const fullDayOffIds = dayOffIds.filter((id) => normalizeDayOffPeriod(dayOffPeriods[id]) === "all_day");
     const placed = new Set([...daySchedules.flatMap((s) => s.member_ids), ...fullDayOffIds]);
@@ -292,7 +288,7 @@ export function TodayBoard() {
         (m) =>
           m.is_active &&
           !placed.has(m.id) &&
-          !UNPLACED_EXCLUDED_NAMES.has(m.name.trim())
+          !isOfficeStaffMemberName(m.name)
       )
       .sort(compareMembers);
   }, [daySchedules, dayOffIds, dayOffPeriods, members]);

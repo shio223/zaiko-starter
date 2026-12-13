@@ -8,7 +8,10 @@ import {
   type Schedule,
   type ScheduleMember,
 } from "@/lib/types/schedule";
-import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
+import {
+  getSelectableFieldMembers,
+  getSelectableScheduleMembers,
+} from "@/lib/utils/schedule";
 
 type MemberAssignDialogProps = {
   schedule: Schedule;
@@ -42,10 +45,13 @@ export function MemberAssignDialog({
   const [error, setError] = useState<string | null>(null);
   const isVisit = schedule.entry_type === "visit";
 
-  // 社員マスタの有効メンバー全員（非表示でもいま割り当てられていれば残す）
+  // お客様先は現場作業担当者のみ。事務所勤務4名は新規選択不可（既存割当は外せる）。
   const choices = useMemo(
-    () => getSelectableScheduleMembers(members, schedule.member_ids),
-    [members, schedule.member_ids]
+    () =>
+      isVisit
+        ? getSelectableFieldMembers(members, schedule.member_ids)
+        : getSelectableScheduleMembers(members, schedule.member_ids),
+    [isVisit, members, schedule.member_ids]
   );
 
   /** ほかの行に配置済みの人 → 行き先の名前 */

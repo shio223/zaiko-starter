@@ -11,7 +11,10 @@ import {
   type ScheduleEntryType,
   type ScheduleMember,
 } from "@/lib/types/schedule";
-import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
+import {
+  getSelectableFieldMembers,
+  getSelectableScheduleMembers,
+} from "@/lib/utils/schedule";
 import { formatFullDate, isValidDateKey } from "@/lib/utils/schedule-date";
 import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import {
@@ -221,10 +224,18 @@ export function ScheduleFormDialog({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [busy, onClose]);
 
-  // 社員マスタの有効メンバー全員（非表示でもこの予定に入っている人は残す）
+  // お客様先は現場作業担当者のみ（事務所勤務4名は除外。既存割当は外せるよう残す）。
+  // 事務所・休みなどは従来どおり全員から選べる。
   const selectableMembers = useMemo(
-    () => getSelectableScheduleMembers(members, memberIds),
-    [members, memberIds]
+    () =>
+      entryType === "visit"
+        ? getSelectableFieldMembers(members, memberIds)
+        : getSelectableScheduleMembers(members, memberIds),
+    [entryType, members, memberIds]
+  );
+  const selectableFieldMembers2 = useMemo(
+    () => getSelectableFieldMembers(members, memberIds2),
+    [members, memberIds2]
   );
 
   // 同じ日に他の予定へ配置済みの人 → その予定名
@@ -802,7 +813,7 @@ export function ScheduleFormDialog({
                   </label>
                   {separateMembers2 && (
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-                      {selectableMembers.map((member) => {
+                      {selectableFieldMembers2.map((member) => {
                         const selected = memberIds2.includes(member.id);
                         return (
                           <button
@@ -832,7 +843,7 @@ export function ScheduleFormDialog({
             <section>
               <span className={LABEL_CLASS}>案件担当者</span>
               <p className="mb-2 text-base text-slate-600">
-                現場の作業担当者とは別です。案件の詳細を確認する相手を選びます。
+                現場の作業担当者とは別です。ハンコを選んでも、下の現場作業担当者には自動では入りません。
               </p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
                 {CASE_OWNERS.map((name) => {

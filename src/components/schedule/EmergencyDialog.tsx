@@ -11,7 +11,7 @@ import {
   type ScheduleEmergency,
   type ScheduleMember,
 } from "@/lib/types/schedule";
-import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
+import { getSelectableFieldMembers } from "@/lib/utils/schedule";
 
 type EmergencyDialogProps = {
   emergency: ScheduleEmergency;
@@ -49,7 +49,7 @@ export function EmergencyDialog({
   const busyRef = useRef(false);
 
   const choices = useMemo(
-    () => getSelectableScheduleMembers(members, emergency.member_ids),
+    () => getSelectableFieldMembers(members, emergency.member_ids),
     [members, emergency.member_ids]
   );
 

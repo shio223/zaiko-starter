@@ -1,6 +1,7 @@
 /**
  * スケジュール表示用の並び替え・担当者まわりの共通処理
  */
+import { isOfficeStaffMemberName } from "@/lib/schedule/office-staff";
 import type { Schedule, ScheduleEntryType, ScheduleMember } from "@/lib/types/schedule";
 
 const ENTRY_TYPE_ORDER: Record<ScheduleEntryType, number> = {
@@ -64,6 +65,25 @@ export function getSelectableScheduleMembers(
   const selected = new Set(selectedIds);
   return members
     .filter((member) => member.is_active || selected.has(member.id))
+    .sort(compareMembers);
+}
+
+/**
+ * 現場作業担当者の候補。
+ * 事務所勤務（衣笠・蔵元・深澤・塩田）は出さない。
+ * すでに割り当て済みの場合だけ外せるよう残す（既存データを勝手に消さない）。
+ */
+export function getSelectableFieldMembers(
+  members: ScheduleMember[],
+  selectedIds: readonly string[] = []
+): ScheduleMember[] {
+  const selected = new Set(selectedIds);
+  return members
+    .filter((member) => {
+      if (!(member.is_active || selected.has(member.id))) return false;
+      if (selected.has(member.id)) return true;
+      return !isOfficeStaffMemberName(member.name);
+    })
     .sort(compareMembers);
 }
 
