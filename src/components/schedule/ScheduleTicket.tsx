@@ -9,7 +9,7 @@ import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
 import { seriesAccent, seriesLabel, seriesSoftBackground } from "@/lib/schedule/series-display";
-import { dualBackToneClass, hasDualEquipment } from "@/lib/schedule/dual-equipment";
+import { hasDualEquipment } from "@/lib/schedule/dual-equipment";
 
 type ScheduleTicketProps = {
   schedule: Schedule;
@@ -72,8 +72,7 @@ function spanRadius(span: "solo" | "start" | "mid" | "end"): string {
 
 /**
  * 月間予定の「紙のチケット」風カード（コンパクト版）。
- * 2台のときは背面チケットを右上にずらして重ね、「2台」と両機器の内容を出す。
- * 会社名・ハンコは前面に1つだけ。
+ * 2台のときは背面を上に広げて「1日2台」を出し、前面に会社名・機器・ハンコを重ねる。
  */
 export const ScheduleTicket = memo(function ScheduleTicket({
   schedule,
@@ -135,9 +134,14 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       />
     ) : null;
 
+  // 背面の上方向の帯（「1日2台」）＋右上への重ねずらし
+  const dualLabelBand =
+    boardWidth === null ? 20 : boardWidth < 640 ? 18 : boardWidth < 1024 ? 20 : 22;
   const dualOffset = boardWidth !== null && boardWidth < 640 ? 5 : 7;
-  const dualPadTop = dual ? dualOffset : 0;
+  const dualPadTop = dual ? dualLabelBand : 0;
   const dualPadRight = dual ? dualOffset : 0;
+  const dualLabelSize =
+    boardWidth !== null && boardWidth < 640 ? 10 : boardWidth !== null && boardWidth < 1024 ? 11 : 12;
 
   if (schedule.entry_type !== "visit") {
     return (
@@ -200,7 +204,8 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   }
 
   const frontTone = visitToneClass(schedule);
-  const backTone = dualBackToneClass(frontTone);
+  // 2台の背面は水色系で統一（続き日の淡色や帰社緑に引きずらない）
+  const backTone = "border-sky-400 bg-sky-200";
 
   const body = (
     <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="relative z-[2] min-w-0 overflow-hidden">
@@ -208,11 +213,6 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
           {schedule.is_tentative && (
             <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
-          )}
-          {dual && (
-            <span className="mr-0.5 inline-block rounded border border-slate-500 bg-slate-700 px-0.5 text-[11px] font-bold text-white">
-              2台
-            </span>
           )}
           {scheduleTitle(schedule)}
         </div>
@@ -227,11 +227,6 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       )}
       {!showHeader && (
         <div className={`text-[12px] font-bold text-slate-600 ${clamp1}`}>
-          {dual && (
-            <span className="mr-0.5 inline-block rounded border border-slate-500 bg-slate-700 px-0.5 text-[10px] font-bold text-white">
-              2台
-            </span>
-          )}
           {seriesLabel(schedule) ?? "続き"}
         </div>
       )}
@@ -304,15 +299,22 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       {dual && (
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute border shadow-sm ${radiusClass} ${backTone}`}
+          className={`pointer-events-none absolute flex flex-col overflow-hidden border shadow-sm ${radiusClass} ${backTone}`}
           style={{
             top: 0,
             right: 0,
-            bottom: dualPadTop,
+            bottom: dualOffset,
             left: dualPadRight,
             zIndex: 0,
           }}
-        />
+        >
+          <span
+            className="flex shrink-0 items-center justify-center px-0.5 text-center font-bold leading-none text-sky-950"
+            style={{ height: dualLabelBand, fontSize: dualLabelSize }}
+          >
+            1日2台
+          </span>
+        </span>
       )}
       <button
         type="button"

@@ -775,27 +775,32 @@ const PlaceRow = memo(function PlaceRow({
             {dual && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-1 right-1 left-2 -translate-y-1 translate-x-1 rounded-md border border-sky-400 bg-sky-200 opacity-80"
+                className="pointer-events-none absolute inset-y-1 left-1 right-0 translate-x-1.5 overflow-hidden rounded-md border border-sky-400 bg-sky-200 sm:translate-x-2"
                 style={{ zIndex: 0 }}
-              />
+              >
+                <span className="flex h-[18px] items-center justify-center px-1 text-center text-xs font-bold leading-none text-sky-950 sm:h-5 sm:text-sm md:h-[22px] md:text-base">
+                  1日2台
+                </span>
+              </span>
             )}
             {schedule.case_owner && (
-              <span className="absolute right-1 top-1 z-10">
+              <span
+                className={`absolute right-1 z-10 ${dual ? "top-6 sm:top-7 md:top-8" : "top-1"}`}
+              >
                 <CaseOwnerStamp name={schedule.case_owner} size="lg" />
               </span>
             )}
-            <span className="relative z-[1] flex min-w-0 flex-col">
+            <span
+              className={`relative z-[1] flex min-w-0 flex-col ${
+                dual ? "pt-[18px] sm:pt-5 md:pt-[22px]" : ""
+              }`}
+            >
             {isVisit ? (
               <>
                 <span className={`break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl ${schedule.case_owner ? "pr-16" : ""}`}>
                   {schedule.is_tentative && (
                     <span className="mr-1 inline-block rounded border border-orange-400 bg-amber-100 px-1.5 py-0.5 align-middle text-sm font-bold text-orange-800 sm:text-base">
                       仮
-                    </span>
-                  )}
-                  {dual && (
-                    <span className="mr-1 inline-block rounded border border-slate-600 bg-slate-700 px-1.5 py-0.5 align-middle text-sm font-bold text-white sm:text-base">
-                      2台
                     </span>
                   )}
                   {scheduleTitle(schedule)}
