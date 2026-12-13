@@ -53,7 +53,8 @@ function readDeviceCookie(request: Request): string | null {
   return null;
 }
 
-async function resolveAdmin(request?: Request): Promise<AuthorizedAdmin | null> {
+/** 管理者セッションの有無（BFF の canEdit 判定など）。業務解除には使わない */
+export async function resolveAdmin(request?: Request): Promise<AuthorizedAdmin | null> {
   // 開発専用: 署名付き管理者 Cookie（本番では無効）
   if (request && isDeviceAuthDevStoreEnabled()) {
     try {

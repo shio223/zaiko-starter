@@ -1,7 +1,12 @@
 -- 034: 営業日・休日の個別設定 + 訪問1件あたり2台目の機器欄
--- 既存予定・担当者・休み希望・認証データは変更しない（追加のみ）。
+-- 既存予定・担当者・休み希望・認証データ・在庫データは変更しない（追加のみ）。
 -- 営業日ルールの初期値（月〜金＋第1・第3土曜）はアプリ側の既定値。
 -- 後から営業日設定を変えても、登録済み予定は自動では直さない。
+--
+-- アクセス方針（028 と同じ BFF 経由）:
+--   schedule_business_day_overrides は service_role のみ。
+--   anon / authenticated / PUBLIC への直接権限は付与しない。
+--   閲覧・変更はアプリ BFF 経由（変更は管理者のみ）。
 
 BEGIN;
 
@@ -15,7 +20,7 @@ CREATE TABLE IF NOT EXISTS public.schedule_business_day_overrides (
 );
 
 COMMENT ON TABLE public.schedule_business_day_overrides IS
-  '会社の営業日・休日の個別設定。未登録の日はアプリ既定（月〜金＋第1・第3土曜）を使う。';
+  '会社の営業日・休日の個別設定。未登録の日はアプリ既定（月〜金＋第1・第3土曜）を使う。直接アクセス不可・BFF（service_role）のみ。';
 COMMENT ON COLUMN public.schedule_business_day_overrides.is_business_day IS
   'true=営業日（臨時出勤含む） / false=休日（祝日・お盆・年末年始など）';
 
@@ -24,19 +29,13 @@ CREATE INDEX IF NOT EXISTS idx_schedule_business_day_overrides_is_business
 
 ALTER TABLE public.schedule_business_day_overrides ENABLE ROW LEVEL SECURITY;
 
+-- 旧ドラフトで付けた開放ポリシーがあれば削除（直接 SELECT させない）
 DROP POLICY IF EXISTS "zaiko_web_schedule_business_day_overrides_select"
   ON public.schedule_business_day_overrides;
-CREATE POLICY "zaiko_web_schedule_business_day_overrides_select"
-  ON public.schedule_business_day_overrides
-  FOR SELECT
-  TO authenticated, anon, service_role
-  USING (true);
 
--- 書き込みは BFF（service_role）のみ
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE
-  ON public.schedule_business_day_overrides FROM anon, authenticated;
-GRANT SELECT ON public.schedule_business_day_overrides TO anon, authenticated;
-GRANT ALL ON public.schedule_business_day_overrides TO service_role;
+-- ブラウザ直アクセス禁止（028 方針）。service_role のみ（BFF）。
+REVOKE ALL ON TABLE public.schedule_business_day_overrides FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.schedule_business_day_overrides TO service_role;
 
 -- ----- 2台目の機器（既存予定は空文字＝1台扱い） -----
 ALTER TABLE public.schedules

@@ -42,6 +42,7 @@ export function BusinessDaysPanel() {
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [overrides, setOverrides] = useState<BusinessDayOverridesMap>({});
   const [supported, setSupported] = useState(true);
+  const [canEdit, setCanEdit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export function BusinessDaysPanel() {
       const result = await fetchBusinessDayOverrides(from, to);
       setOverrides(result.overrides);
       setSupported(result.supported);
+      setCanEdit(result.canEdit);
     } catch (err) {
       setError(err instanceof Error ? err.message : "読み込めませんでした。");
     } finally {
@@ -77,7 +79,7 @@ export function BusinessDaysPanel() {
     : false;
 
   const applyOverride = async (isBusinessDayValue: boolean) => {
-    if (!selected) return;
+    if (!selected || !canEdit) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -103,7 +105,7 @@ export function BusinessDaysPanel() {
   };
 
   const clearOverride = async () => {
-    if (!selected) return;
+    if (!selected || !canEdit) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -135,11 +137,17 @@ export function BusinessDaysPanel() {
         <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">営業日設定</h1>
         <p className="mt-2 text-lg text-slate-700">
           既定：月〜金と第1・第3土曜日が営業日。日曜とその他の土曜は休日。
-          祝日・お盆・年末年始・臨時出勤は、下のカレンダーで日付ごとに変更できます。
+          祝日・お盆・年末年始・臨時出勤は、管理者がカレンダーで日付ごとに変更します。
         </p>
         <p className="mt-1 text-base font-bold text-amber-900">
           設定を後から変えても、すでに登録した予定は自動では増えたり消えたりしません。
         </p>
+        {!canEdit && (
+          <p className="mt-2 text-base font-bold text-slate-800">
+            閲覧のみです。営業日・休日の変更は管理者だけが行えます（管理者ログインが必要です）。
+            予定登録時に休日を作業日へ含める操作は、これまでどおり一般利用者もできます。
+          </p>
+        )}
       </div>
 
       {!supported && (
@@ -239,43 +247,54 @@ export function BusinessDaysPanel() {
               ? "（個別設定あり）"
               : `（既定：${isDefaultBusinessDay(selected) ? "営業日" : "休日"}）`}
           </p>
-          <label className="block">
-            <span className="mb-1 block text-lg font-bold text-slate-800">メモ（任意）</span>
-            <input
-              type="text"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder="例：祝日 / お盆 / 臨時出勤"
-              className="w-full rounded-xl border-2 border-slate-300 px-4 py-3 text-xl"
-              disabled={busy}
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={busy || !supported}
-              onClick={() => void applyOverride(true)}
-              className="min-h-14 rounded-xl bg-emerald-700 px-5 text-xl font-bold text-white disabled:opacity-50"
-            >
-              営業日にする
-            </button>
-            <button
-              type="button"
-              disabled={busy || !supported}
-              onClick={() => void applyOverride(false)}
-              className="min-h-14 rounded-xl bg-rose-700 px-5 text-xl font-bold text-white disabled:opacity-50"
-            >
-              休日にする
-            </button>
-            <button
-              type="button"
-              disabled={busy || !supported || !selectedOverride}
-              onClick={() => void clearOverride()}
-              className="min-h-14 rounded-xl border-2 border-slate-300 bg-white px-5 text-xl font-bold text-slate-800 disabled:opacity-50"
-            >
-              既定に戻す
-            </button>
-          </div>
+          {selectedOverride?.note && !canEdit && (
+            <p className="text-base text-slate-700">メモ：{selectedOverride.note}</p>
+          )}
+          {canEdit ? (
+            <>
+              <label className="block">
+                <span className="mb-1 block text-lg font-bold text-slate-800">メモ（任意）</span>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  placeholder="例：祝日 / お盆 / 臨時出勤"
+                  className="w-full rounded-xl border-2 border-slate-300 px-4 py-3 text-xl"
+                  disabled={busy}
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busy || !supported}
+                  onClick={() => void applyOverride(true)}
+                  className="min-h-14 rounded-xl bg-emerald-700 px-5 text-xl font-bold text-white disabled:opacity-50"
+                >
+                  営業日にする
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !supported}
+                  onClick={() => void applyOverride(false)}
+                  className="min-h-14 rounded-xl bg-rose-700 px-5 text-xl font-bold text-white disabled:opacity-50"
+                >
+                  休日にする
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !supported || !selectedOverride}
+                  onClick={() => void clearOverride()}
+                  className="min-h-14 rounded-xl border-2 border-slate-300 bg-white px-5 text-xl font-bold text-slate-800 disabled:opacity-50"
+                >
+                  既定に戻す
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="rounded-xl bg-slate-100 px-4 py-3 text-base font-bold text-slate-800">
+              この日の設定変更は管理者のみ可能です。
+            </p>
+          )}
         </div>
       )}
     </div>
