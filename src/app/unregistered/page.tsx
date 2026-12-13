@@ -120,7 +120,7 @@ export default function UnregisteredPage() {
           </div>
 
           {loading ? (
-            <div className="access-panel p-4 text-center text-sm">読込中...</div>
+            <div className="access-panel p-4 text-center text-sm">読み込み中です。お待ちください。</div>
           ) : (
             <UnregisteredTable entries={entries} />
           )}

@@ -31,6 +31,10 @@ import {
   type KeyenceRowIssue,
   type KeyenceValidationResult,
 } from "@/lib/types/keyence-import";
+import {
+  PROCESS_STATUS_MESSAGES,
+  ProcessStatusBanner,
+} from "@/components/ui/ProcessStatusBanner";
 
 /** ZXing を含むカメラUIは開いたときだけ読み込む（Edge83 既存画面への影響を避ける） */
 const KeyenceCameraScanDialog = dynamic(
@@ -213,7 +217,7 @@ export function KeyenceDataTransferPanel() {
         setError(KEYENCE_DUPLICATE_FILE_MESSAGE);
       } else {
         setStatusMessage(
-          `解析完了: ${result.rows.length} 件（有効 ${result.validCount} / 未登録 ${result.unregisteredCount} / 棚卸スキップ ${result.mode3Count} / エラー ${result.errorCount} / 警告 ${result.warningCount}）`
+          `${PROCESS_STATUS_MESSAGES.importDone} ${result.rows.length} 件（有効 ${result.validCount} / 未登録 ${result.unregisteredCount} / 棚卸スキップ ${result.mode3Count} / エラー ${result.errorCount} / 警告 ${result.warningCount}）`
         );
       }
       return result;
@@ -248,8 +252,9 @@ export function KeyenceDataTransferPanel() {
     await runValidation(parsed.rows, hash, alreadyImported);
   };
 
+  /** 確認ダイアログなしで受信開始 → 処理中表示 → プレビュー */
   const handleBridgeReceive = async () => {
-    if (receiving) {
+    if (receiving || step === "parsing" || step === "applying") {
       return;
     }
     if (!isSupabaseConfigured()) {
@@ -259,21 +264,29 @@ export function KeyenceDataTransferPanel() {
 
     setReceiving(true);
     resetState();
-    setStatusMessage("BT-600から受信中…（BT-600を通信ユニットにセットしたままお待ちください）");
+    setStatusMessage(
+      `${PROCESS_STATUS_MESSAGES.importing} BT-600を通信ユニットにセットしたままお待ちください。`
+    );
 
     try {
       const received = await receiveFromKeyenceBridge();
       setStep("parsing");
-      setStatusMessage(`受信したデータを解析中: ${received.fileName}`);
+      setStatusMessage(
+        `${PROCESS_STATUS_MESSAGES.importing} 受信データを解析中: ${received.fileName}`
+      );
       await analyzeLogText(received.content, received.fileName);
     } catch (err) {
       setStep("ready");
       if (err instanceof KeyenceBridgeError) {
-        setError(err.message);
+        setError(
+          `${err.message} 「BT-600から受信」をもう一度押して再試行してください。`
+        );
         setStatusMessage(READY_MESSAGE);
       } else {
-        setError(err instanceof Error ? err.message : "受信したデータの解析に失敗しました。");
-        setStatusMessage("取り込みに失敗しました。");
+        setError(
+          `${err instanceof Error ? err.message : "受信したデータの解析に失敗しました。"} 「BT-600から受信」または「ファイルから取り込み」で再試行してください。`
+        );
+        setStatusMessage("データの取り込みに失敗しました。再試行してください。");
       }
     } finally {
       setReceiving(false);
@@ -281,6 +294,9 @@ export function KeyenceDataTransferPanel() {
   };
 
   const handleFileSelect = async (file: File) => {
+    if (receiving || step === "parsing" || step === "applying") {
+      return;
+    }
     if (!isSupabaseConfigured()) {
       setError("Supabase（Zaiko STARTER）が未設定です。");
       return;
@@ -290,14 +306,18 @@ export function KeyenceDataTransferPanel() {
       setStep("parsing");
       setError(null);
       setApplyResult(null);
-      setStatusMessage(`ファイルを解析中: ${file.name}`);
+      setStatusMessage(
+        `${PROCESS_STATUS_MESSAGES.importing} ファイルを解析中: ${file.name}`
+      );
 
       const text = await file.text();
       await analyzeLogText(text, file.name);
     } catch (err) {
       setStep("ready");
-      setError(err instanceof Error ? err.message : "ファイル解析に失敗しました。");
-      setStatusMessage("取り込みに失敗しました。");
+      setError(
+        `${err instanceof Error ? err.message : "ファイル解析に失敗しました。"} 「ファイルから取り込み」で再試行してください。`
+      );
+      setStatusMessage("データの取り込みに失敗しました。再試行してください。");
     } finally {
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -450,7 +470,9 @@ export function KeyenceDataTransferPanel() {
 
     try {
       setStep("applying");
-      setStatusMessage("Supabaseへ反映中...");
+      setStatusMessage(
+        `${PROCESS_STATUS_MESSAGES.importing} 在庫へ反映しています…`
+      );
       setError(null);
 
       let result: KeyenceApplyResult = {
@@ -526,12 +548,14 @@ export function KeyenceDataTransferPanel() {
       setApplyResult(result);
       setStep("done");
       setStatusMessage(
-        `反映完了: 成功 ${result.success} / 未登録 ${result.unregistered} / 棚卸スキップ ${result.mode3Skipped} / エラー ${result.failed}`
+        `${PROCESS_STATUS_MESSAGES.stockApplied} 成功 ${result.success} 件 / 未登録 ${result.unregistered} 件 / 棚卸スキップ ${result.mode3Skipped} 件 / エラー ${result.failed} 件`
       );
     } catch (err) {
-      setError(formatSupabaseError(err));
+      setError(
+        `${formatSupabaseError(err)} 「確定して反映」で再試行してください。`
+      );
       setStep("preview");
-      setStatusMessage("反映に失敗しました。");
+      setStatusMessage("在庫への反映に失敗しました。再試行してください。");
     }
   };
 
@@ -558,7 +582,22 @@ export function KeyenceDataTransferPanel() {
         <p className="keyence-guide text-sm mb-3">
           BT-600を通信ユニットにしっかりセットして、「BT-600から受信」ボタンをクリックしてください。
         </p>
-        <p className="text-sm mb-3 keyence-status">{statusMessage}</p>
+        <ProcessStatusBanner
+          className="mb-3 keyence-status"
+          tone={
+            error
+              ? "error"
+              : step === "done"
+                ? "success"
+                : receiving || step === "parsing" || step === "applying"
+                  ? "progress"
+                  : step === "preview"
+                    ? "success"
+                    : "info"
+          }
+        >
+          {statusMessage}
+        </ProcessStatusBanner>
 
         <div className="page-header-actions mb-1">
           <AccessButton

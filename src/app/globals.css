@@ -1218,9 +1218,42 @@ body {
 }
 
 .keyence-status {
-  background: #ffffcc;
-  border: 1px solid #808080;
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  color: #1e3a8a;
   padding: 8px;
+}
+
+/* 処理状況バナー（読み込み・取込・反映） */
+.process-status {
+  border: 1px solid #93c5fd;
+  background: #eff6ff;
+  color: #1e3a8a;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: bold;
+  line-height: 1.4;
+}
+
+.process-status-progress {
+  background: #dbeafe;
+  border-color: #60a5fa;
+}
+
+.process-status-success {
+  background: #eff6ff;
+  border-color: #3b82f6;
+}
+
+.process-status-error {
+  background: #fef2f2;
+  border-color: #dc2626;
+  color: #b91c1c;
+}
+
+.process-status-info {
+  background: #eff6ff;
+  border-color: #93c5fd;
 }
 
 .row-import-error td {
@@ -1339,6 +1372,35 @@ body {
   .content-sidebar-stack {
     width: 220px;
     flex-shrink: 0;
+  }
+
+  /* 在庫リスト: 左の検索条件を画面に固定し、右の一覧だけ縦スクロール */
+  .inventory-page .content-sidebar-stack {
+    position: sticky;
+    top: 16px;
+    align-self: flex-start;
+    max-height: calc(100vh - 32px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    z-index: 3;
+  }
+
+  .inventory-page .content-main {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .inventory-page .content-main .table-scroll-wrapper {
+    max-height: calc(100vh - 160px);
+    overflow: auto;
+  }
+
+  .inventory-page .content-main .access-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
   }
 }
 

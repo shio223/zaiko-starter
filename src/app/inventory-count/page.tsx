@@ -141,7 +141,7 @@ export default function InventoryCountPage() {
             表示件数: {filtered.length} / {counts.length} 件
           </div>
           {loading ? (
-            <div className="access-panel p-4 text-center text-sm">読み込み中...</div>
+            <div className="access-panel p-4 text-center text-sm">読み込み中です。お待ちください。</div>
           ) : (
             <InventoryCountTable
               counts={filtered}

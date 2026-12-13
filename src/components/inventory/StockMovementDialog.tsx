@@ -85,7 +85,7 @@ export function StockMovementDialog({
 
         <div className="dialog-actions">
           <AccessButton variant="green" onClick={handleSubmit} disabled={saving}>
-            {saving ? "処理中..." : label}
+            {saving ? "処理中です。お待ちください。" : label}
           </AccessButton>
           <AccessButton variant="orange" onClick={onCancel} disabled={saving}>
             キャンセル

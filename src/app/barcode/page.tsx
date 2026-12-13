@@ -222,7 +222,7 @@ export default function BarcodePage() {
           </div>
 
           {loading ? (
-            <div className="access-panel p-4 text-center text-sm">読み込み中...</div>
+            <div className="access-panel p-4 text-center text-sm">読み込み中です。お待ちください。</div>
           ) : !selectedShelf ? (
             <div className="access-panel p-4 text-center text-sm">
               左側で棚番を選択すると、その棚の商品一覧が表示されます。

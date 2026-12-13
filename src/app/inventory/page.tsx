@@ -18,6 +18,10 @@ const InventoryPrintPreview = dynamic(
 import { SelectedProductPanel } from "@/components/inventory/SelectedProductPanel";
 import { StockMovementDialog } from "@/components/inventory/StockMovementDialog";
 import { AccessButton } from "@/components/ui/AccessButton";
+import {
+  PROCESS_STATUS_MESSAGES,
+  ProcessStatusBanner,
+} from "@/components/ui/ProcessStatusBanner";
 import { fetchProducts, isSupabaseConfigured } from "@/lib/supabase/client";
 import { performStockMovement } from "@/lib/supabase/stock-movements";
 import {
@@ -181,7 +185,7 @@ export default function InventoryPage() {
         </div>
       )}
 
-      <div className="content-layout">
+      <div className="content-layout inventory-page">
         <div className="content-sidebar-stack">
           <SearchFilterPanel
             filter={filter}
@@ -217,9 +221,9 @@ export default function InventoryPage() {
           </div>
 
           {loading ? (
-            <div className="access-panel p-4 text-center text-sm">
-              読み込み中...
-            </div>
+            <ProcessStatusBanner tone="progress" className="access-panel text-center">
+              {PROCESS_STATUS_MESSAGES.loading}
+            </ProcessStatusBanner>
           ) : (
             <InventoryTable
               products={filteredProducts}

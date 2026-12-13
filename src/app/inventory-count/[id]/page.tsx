@@ -114,7 +114,7 @@ export default function InventoryCountDetailPage() {
     return (
       <AppLayout backHref="/inventory-count" backLabel="一覧へ戻る">
         <PageHeader title="棚卸明細" />
-        <div className="access-panel p-4 text-center text-sm">読み込み中...</div>
+        <div className="access-panel p-4 text-center text-sm">読み込み中です。お待ちください。</div>
       </AppLayout>
     );
   }

@@ -91,11 +91,16 @@ function InventoryTableInner({
         rowHeightRef.current = sample.offsetHeight;
       }
       const rowHeight = rowHeightRef.current || 28;
-      const rect = wrap.getBoundingClientRect();
-      const scrolledPast = Math.max(0, -rect.top);
+      const wrapScrolls = wrap.scrollHeight > wrap.clientHeight + 1;
+      // iPad以上は一覧ラッパー内スクロール、スマホはページ全体スクロール
+      const scrolledPast = wrapScrolls
+        ? wrap.scrollTop
+        : Math.max(0, -wrap.getBoundingClientRect().top);
+      const viewportHeight = wrapScrolls
+        ? wrap.clientHeight || window.innerHeight || 800
+        : window.innerHeight || 800;
       const start = Math.max(0, Math.floor(scrolledPast / rowHeight) - OVERSCAN);
-      const visibleCount =
-        Math.ceil((window.innerHeight || 800) / rowHeight) + OVERSCAN * 2;
+      const visibleCount = Math.ceil(viewportHeight / rowHeight) + OVERSCAN * 2;
       const end = Math.min(products.length, start + visibleCount);
       setRange((prev) =>
         prev.start === start && prev.end === end ? prev : { start, end }

@@ -81,7 +81,7 @@ export default function MasterEditPage() {
       <AppLayout backHref="/master?tab=product" backLabel="戻る">
         <PageHeader title="マスタ保守 - 製品マスタ 編集" />
         <MasterTabNav active="product" />
-        <div className="access-panel p-4 text-center text-sm">読み込み中...</div>
+        <div className="access-panel p-4 text-center text-sm">読み込み中です。お待ちください。</div>
       </AppLayout>
     );
   }
