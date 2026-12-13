@@ -1,0 +1,13 @@
+.venv-mdb/
+.venv/
+venv/
+.miniforge/
+.mdbtools/
+mdbtools/
+mdbtools-*/
+node_modules/
+.next/
+tmp-shots/
+data/
+backups/
+.git/
