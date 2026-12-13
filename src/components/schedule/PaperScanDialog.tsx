@@ -35,6 +35,7 @@ import { fetchSchedulesInRange, saveScannedSchedule } from "@/lib/supabase/sched
 import type { ScheduleMember } from "@/lib/types/schedule";
 import { isValidDateKey, todayDateKey } from "@/lib/utils/schedule-date";
 import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
+import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
 
 type PaperScanDialogProps = {
   onClose: () => void;
@@ -60,6 +61,8 @@ type CardForm = {
   /** 赤文字メモ（「3日目/3日」など）。備考とは別に保存する */
   redNote: string;
   memberIds: string[];
+  /** 案件担当者。OCR では自動確定しない（空＝指定なし） */
+  caseOwner: string;
 };
 
 type CardStatus = "editing" | "saving" | "registered";
@@ -307,6 +310,8 @@ function formFromScan(scan: ScannedSlip): CardForm {
     notes: scan.notes,
     redNote: scan.red ? normalizeRedText(scan.red.text) : "",
     memberIds: [],
+    // OCR 結果から案件担当者は確定しない
+    caseOwner: "",
   };
 }
 
@@ -740,6 +745,7 @@ export function PaperScanDialog({
         notes: form.notes.trim(),
         red_note: normalizeRedText(form.redNote),
         member_ids: form.memberIds,
+        case_owner: normalizeCaseOwner(form.caseOwner),
       });
       scheduleId = result.id;
       created = result.created;
@@ -824,6 +830,7 @@ export function PaperScanDialog({
       member_ids: card.form.memberIds,
       notes: card.form.notes,
       red_note: normalizeRedText(card.form.redNote),
+      case_owner: normalizeCaseOwner(card.form.caseOwner),
       dateYearAssumed: card.scan.date.yearAssumed,
       dateMissing: !card.form.date,
     });
@@ -1305,6 +1312,48 @@ export function PaperScanDialog({
                             current={form.inspection}
                             onPick={(v) => updateForm(card.key, { inspection: v })}
                           />
+                        </div>
+
+                        <div>
+                          <span className={LABEL_CLASS}>案件担当者（ハンコ）</span>
+                          <p className="mb-2 text-base text-slate-600">
+                            現場の作業担当者とは別です。読み取り結果からは自動で決めません。
+                          </p>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+                            {CASE_OWNERS.map((name) => {
+                              const selected = form.caseOwner === name;
+                              return (
+                                <button
+                                  key={name}
+                                  type="button"
+                                  aria-pressed={selected}
+                                  onClick={() =>
+                                    updateForm(card.key, { caseOwner: selected ? "" : name })
+                                  }
+                                  className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
+                                    selected
+                                      ? "border-red-800 bg-red-700 text-white"
+                                      : "border-red-200 bg-white text-red-800 hover:bg-red-50"
+                                  }`}
+                                >
+                                  {selected ? "✓ " : ""}
+                                  {name}
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              aria-pressed={!form.caseOwner}
+                              onClick={() => updateForm(card.key, { caseOwner: "" })}
+                              className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
+                                !form.caseOwner
+                                  ? "border-slate-600 bg-slate-600 text-white"
+                                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                              }`}
+                            >
+                              指定なし
+                            </button>
+                          </div>
                         </div>
 
                         <div>

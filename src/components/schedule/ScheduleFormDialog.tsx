@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { deleteSchedule, isRedNoteSupported, saveSchedule } from "@/lib/supabase/schedules";
+import { fetchBusinessDayOverrides } from "@/lib/supabase/business-days";
 import {
   INSPECTION_TYPE_PRESETS,
   SCHEDULE_ENTRY_TYPE_LABELS,
@@ -13,6 +14,12 @@ import {
 import { getSelectableScheduleMembers } from "@/lib/utils/schedule";
 import { formatFullDate, isValidDateKey } from "@/lib/utils/schedule-date";
 import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
+import {
+  holidayDatesBetween,
+  weekdayLabelJa,
+  workDatesBetween,
+  type BusinessDayOverridesMap,
+} from "@/lib/schedule/business-days";
 
 /** 紙スキャン OCR から渡す新規予定の初期値（編集時は使わない） */
 export type ScheduleOcrFormDraft = {
@@ -29,6 +36,8 @@ export type ScheduleOcrFormDraft = {
   notes?: string;
   /** 赤文字メモ（「3日目/3日」など） */
   red_note?: string;
+  /** 案件担当者。OCR では自動確定しない（空＝指定なし） */
+  case_owner?: string | null;
   /** 年を月間予定から補完した */
   dateYearAssumed?: boolean;
   /** 日付が未確定（利用者が日付を選ぶまで保存不可） */
@@ -112,7 +121,9 @@ export function ScheduleFormDialog({
     editingMulti ? editing?.series_end ?? editing?.schedule_date ?? target.date : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
   );
   const [tentative, setTentative] = useState(Boolean(editing?.is_tentative));
-  const [caseOwner, setCaseOwner] = useState(normalizeCaseOwner(editing?.case_owner) ?? "");
+  const [caseOwner, setCaseOwner] = useState(
+    normalizeCaseOwner(editing?.case_owner ?? ocr?.case_owner) ?? ""
+  );
   const [siteName, setSiteName] = useState(editing?.site_name ?? ocr?.site_name ?? "");
   const [customerName, setCustomerName] = useState(
     editing?.customer_name ?? ocr?.customer_name ?? ""
@@ -123,6 +134,17 @@ export function ScheduleFormDialog({
   const [inspectionType, setInspectionType] = useState(
     editing?.inspection_type ?? ocr?.inspection_type ?? ""
   );
+  const [showEquipment2, setShowEquipment2] = useState(
+    Boolean(editing?.equipment_name_2?.trim())
+  );
+  const [equipmentName2, setEquipmentName2] = useState(editing?.equipment_name_2 ?? "");
+  const [inspectionType2, setInspectionType2] = useState(editing?.inspection_type_2 ?? "");
+  const [separateMembers2, setSeparateMembers2] = useState(
+    Boolean(editing?.equipment2_member_ids?.length)
+  );
+  const [memberIds2, setMemberIds2] = useState<string[]>(editing?.equipment2_member_ids ?? []);
+  const [includeHolidayDates, setIncludeHolidayDates] = useState<string[]>([]);
+  const [overrides, setOverrides] = useState<BusinessDayOverridesMap>({});
   const [startTime, setStartTime] = useState(
     editing?.start_time ?? ocr?.start_time ?? ""
   );
@@ -148,6 +170,41 @@ export function ScheduleFormDialog({
       active = false;
     };
   }, []);
+
+  const rangeStart = multiDay ? startDate : date;
+  const rangeEnd = multiDay ? endDate : date;
+
+  useEffect(() => {
+    if (!isValidDateKey(rangeStart) || !isValidDateKey(rangeEnd) || rangeEnd < rangeStart) {
+      return;
+    }
+    let active = true;
+    fetchBusinessDayOverrides(rangeStart, rangeEnd)
+      .then((result) => {
+        if (active) setOverrides(result.overrides);
+      })
+      .catch(() => {
+        if (active) setOverrides({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [rangeStart, rangeEnd]);
+
+  const workPreview = useMemo(() => {
+    if (!multiDay || !isValidDateKey(startDate) || !isValidDateKey(endDate) || endDate < startDate) {
+      return { workDates: [] as string[], holidays: [] as string[] };
+    }
+    const holidays = holidayDatesBetween(startDate, endDate, overrides);
+    const workDates = workDatesBetween(startDate, endDate, overrides, includeHolidayDates) ?? [];
+    return { workDates, holidays };
+  }, [multiDay, startDate, endDate, overrides, includeHolidayDates]);
+
+  useEffect(() => {
+    setIncludeHolidayDates((current) =>
+      current.filter((day) => workPreview.holidays.includes(day))
+    );
+  }, [workPreview.holidays]);
 
   // 入力を直したら、前回の入力エラー表示は消す
   useEffect(() => {
@@ -192,6 +249,20 @@ export function ScheduleFormDialog({
     );
   };
 
+  const toggleMember2 = (memberId: string) => {
+    setMemberIds2((current) =>
+      current.includes(memberId)
+        ? current.filter((id) => id !== memberId)
+        : [...current, memberId]
+    );
+  };
+
+  const toggleIncludeHoliday = (day: string) => {
+    setIncludeHolidayDates((current) =>
+      current.includes(day) ? current.filter((item) => item !== day) : [...current, day]
+    );
+  };
+
   const validate = (): string | null => {
     if (multiDay) {
       if (!isValidDateKey(startDate) || !isValidDateKey(endDate)) {
@@ -199,6 +270,12 @@ export function ScheduleFormDialog({
       }
       if (endDate < startDate) {
         return "終了日は開始日以降にしてください。";
+      }
+      if (workPreview.workDates.length === 0) {
+        return "期間内に作業日がありません。休日を作業日に含めるか、期間を見直してください。";
+      }
+      if (workPreview.workDates.length > 31) {
+        return "作業日は31日以内にしてください。";
       }
     } else if (!isValidDateKey(date)) {
       return "日付を選んでください。";
@@ -208,6 +285,9 @@ export function ScheduleFormDialog({
     }
     if (entryType === "other" && !customerName.trim()) {
       return "項目名を入力してください。";
+    }
+    if (entryType === "visit" && showEquipment2 && !equipmentName2.trim()) {
+      return "2台目の機器名を入力するか、「機器を1台に戻す」を選んでください。";
     }
     if (entryType !== "visit" && memberIds.length === 0) {
       return entryType === "other"
@@ -248,6 +328,11 @@ export function ScheduleFormDialog({
           site_name: isVisit ? siteName.trim() : "",
           equipment_name: isVisit ? equipmentName.trim() : "",
           inspection_type: isVisit ? inspectionType.trim() : "",
+          equipment_name_2: isVisit && showEquipment2 ? equipmentName2.trim() : "",
+          inspection_type_2: isVisit && showEquipment2 ? inspectionType2.trim() : "",
+          equipment2_member_ids:
+            isVisit && showEquipment2 && separateMembers2 ? memberIds2 : [],
+          include_holiday_dates: multiDay ? includeHolidayDates : [],
           start_time: startTime || null,
           end_time: endTime || null,
           notes: notes.trim(),
@@ -462,8 +547,57 @@ export function ScheduleFormDialog({
               )}
               {editingMulti && (
                 <p className="mt-2 text-base text-slate-600">
-                  複数日の予定は、期間内の各日へまとめて反映します。
+                  複数日の予定は、期間内の作業日へまとめて反映します（休日は原則除く）。
                 </p>
+              )}
+              {multiDay && isValidDateKey(startDate) && isValidDateKey(endDate) && endDate >= startDate && (
+                <div className="mt-4 rounded-xl border-2 border-sky-200 bg-white px-4 py-3">
+                  <p className="text-lg font-bold text-slate-900">
+                    作業日：{workPreview.workDates.length}日
+                    <span className="ml-2 text-base font-normal text-slate-600">
+                      （休日は作業日数に含みません）
+                    </span>
+                  </p>
+                  {workPreview.workDates.length > 0 ? (
+                    <p className="mt-2 text-base leading-relaxed text-slate-800">
+                      {workPreview.workDates
+                        .map((day) => `${day.slice(5).replace("-", "/")}（${weekdayLabelJa(day)}）`)
+                        .join("、")}
+                    </p>
+                  ) : (
+                    <p className="mt-2 text-base font-bold text-red-700">
+                      期間内に営業日がありません。下の休日を作業日に含めるか、期間を変えてください。
+                    </p>
+                  )}
+                  {workPreview.holidays.length > 0 && (
+                    <div className="mt-3 border-t border-slate-200 pt-3">
+                      <p className="mb-2 text-base font-bold text-slate-800">
+                        休日を作業日に含める（必要なときだけ）
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {workPreview.holidays.map((day) => {
+                          const selected = includeHolidayDates.includes(day);
+                          return (
+                            <button
+                              key={day}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => toggleIncludeHoliday(day)}
+                              className={`min-h-12 rounded-xl border-2 px-3 text-base font-bold ${
+                                selected
+                                  ? "border-amber-700 bg-amber-600 text-white"
+                                  : "border-slate-300 bg-slate-50 text-slate-800"
+                              }`}
+                            >
+                              {day.slice(5).replace("-", "/")}（{weekdayLabelJa(day)}）
+                              {selected ? " 含める" : ""}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </section>
           </div>
@@ -530,10 +664,13 @@ export function ScheduleFormDialog({
 
           {entryType === "visit" && (
             <div className={SECTION_CLASS}>
+              <p className="text-lg font-bold text-slate-900">
+                {showEquipment2 ? "1台目の機器" : "作業・機器"}
+              </p>
               <section>
                 <label htmlFor="schedule-equipment" className={LABEL_CLASS}>
-                  作業・機器
-                  <span className="ml-2 text-lg font-normal text-slate-600">（型番など）</span>
+                  機器名
+                  <span className="ml-2 text-lg font-normal text-slate-600">（型番・機器番号など）</span>
                 </label>
                 <input
                   id="schedule-equipment"
@@ -547,7 +684,7 @@ export function ScheduleFormDialog({
 
               <section>
                 <label htmlFor="schedule-inspection" className={LABEL_CLASS}>
-                  点検区分
+                  作業内容
                 </label>
                 <div className="mb-2 flex flex-wrap gap-2">
                   {INSPECTION_TYPE_PRESETS.map((preset) => {
@@ -578,6 +715,116 @@ export function ScheduleFormDialog({
                   className={INPUT_CLASS}
                 />
               </section>
+
+              {!showEquipment2 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowEquipment2(true)}
+                  className="min-h-14 w-full rounded-xl border-2 border-dashed border-sky-500 bg-sky-50 px-4 text-xl font-bold text-sky-900 hover:bg-sky-100"
+                >
+                  ＋ 機器を追加
+                </button>
+              ) : (
+                <div className="space-y-4 rounded-2xl border-2 border-sky-300 bg-sky-50/70 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-lg font-bold text-slate-900">2台目の機器</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowEquipment2(false);
+                        setEquipmentName2("");
+                        setInspectionType2("");
+                        setSeparateMembers2(false);
+                        setMemberIds2([]);
+                      }}
+                      className="min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
+                    >
+                      機器を1台に戻す
+                    </button>
+                  </div>
+                  <section>
+                    <label htmlFor="schedule-equipment-2" className={LABEL_CLASS}>
+                      機器名
+                    </label>
+                    <input
+                      id="schedule-equipment-2"
+                      type="text"
+                      value={equipmentName2}
+                      onChange={(event) => setEquipmentName2(event.target.value)}
+                      placeholder="例：2台目の型番"
+                      className={INPUT_CLASS}
+                    />
+                  </section>
+                  <section>
+                    <label htmlFor="schedule-inspection-2" className={LABEL_CLASS}>
+                      作業内容
+                    </label>
+                    <div className="mb-2 flex flex-wrap gap-2">
+                      {INSPECTION_TYPE_PRESETS.map((preset) => {
+                        const selected = inspectionType2 === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setInspectionType2(selected ? "" : preset)}
+                            aria-pressed={selected}
+                            className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
+                              selected
+                                ? "border-orange-700 bg-orange-600 text-white"
+                                : "border-orange-300 bg-white text-orange-800"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      id="schedule-inspection-2"
+                      type="text"
+                      value={inspectionType2}
+                      onChange={(event) => setInspectionType2(event.target.value)}
+                      placeholder="2台目の作業内容"
+                      className={INPUT_CLASS}
+                    />
+                  </section>
+                  <label className="flex items-center gap-3 text-lg font-bold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={separateMembers2}
+                      onChange={(event) => {
+                        setSeparateMembers2(event.target.checked);
+                        if (!event.target.checked) setMemberIds2([]);
+                      }}
+                      className="h-5 w-5"
+                    />
+                    2台目の担当者を別に指定する
+                  </label>
+                  {separateMembers2 && (
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                      {selectableMembers.map((member) => {
+                        const selected = memberIds2.includes(member.id);
+                        return (
+                          <button
+                            key={member.id}
+                            type="button"
+                            onClick={() => toggleMember2(member.id)}
+                            aria-pressed={selected}
+                            className={`flex min-h-14 items-center justify-center rounded-xl border-2 px-2 text-xl font-bold ${
+                              selected
+                                ? "border-sky-800 bg-sky-700 text-white"
+                                : "border-slate-300 bg-white text-slate-900"
+                            }`}
+                          >
+                            {selected ? "✓ " : ""}
+                            {member.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -617,7 +864,7 @@ export function ScheduleFormDialog({
                       : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                   }`}
                 >
-                  未設定
+                  指定なし
                 </button>
               </div>
             </section>
@@ -627,7 +874,9 @@ export function ScheduleFormDialog({
             <section>
               <span className={LABEL_CLASS}>
                 {entryType === "visit"
-                  ? "担当者"
+                  ? showEquipment2
+                    ? "作業担当者（共通）"
+                    : "担当者"
                   : entryType === "other"
                     ? "担当者・参加者"
                     : `${SCHEDULE_ENTRY_TYPE_LABELS[entryType]}の人`}

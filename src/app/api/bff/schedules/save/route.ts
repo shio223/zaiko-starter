@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { isIsoDate } from "@/lib/bff/guard";
+import { workDatesBetween, type BusinessDayOverridesMap } from "@/lib/schedule/business-days";
+import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import {
   datesBetween,
   loadSeriesRows,
@@ -9,9 +11,9 @@ import {
   seriesColumnsReady,
   syncSeriesMembers,
   writeCaseOwner,
+  writeDualEquipment,
   writeSeriesMeta,
 } from "@/lib/supabase/schedule-series";
-import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
@@ -28,7 +30,46 @@ type SaveBody = {
   applySeries?: boolean;
   caseOwner?: string | null;
   applyCaseOwner?: boolean;
+  includeHolidayDates?: string[];
+  equipmentName2?: string;
+  inspectionType2?: string;
+  equipment2MemberIds?: string[];
+  applyDualEquipment?: boolean;
 };
+
+async function loadOverrides(
+  supabase: ReturnType<typeof createSupabaseAdmin>,
+  start: string,
+  end: string
+): Promise<BusinessDayOverridesMap> {
+  const { data, error } = await supabase
+    .from("schedule_business_day_overrides")
+    .select("override_date,is_business_day,note")
+    .gte("override_date", start)
+    .lte("override_date", end);
+  if (error) {
+    const missing =
+      error.code === "42P01" ||
+      error.code === "PGRST205" ||
+      error.message.includes("does not exist");
+    if (missing) return {};
+    throw new Error(error.message);
+  }
+  const map: BusinessDayOverridesMap = {};
+  for (const row of data ?? []) {
+    const item = row as {
+      override_date: string;
+      is_business_day: boolean;
+      note: string | null;
+    };
+    map[item.override_date] = {
+      override_date: item.override_date,
+      is_business_day: Boolean(item.is_business_day),
+      note: item.note ?? "",
+    };
+  }
+  return map;
+}
 
 export async function POST(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -72,6 +113,26 @@ export async function POST(request: Request) {
     }
   };
 
+  const persistDualEquipment = async (ids: string[]) => {
+    if (!body.applyDualEquipment || body.syncMembersOnly) return;
+    const equipment2 = typeof body.equipmentName2 === "string" ? body.equipmentName2.trim() : "";
+    const inspection2 =
+      typeof body.inspectionType2 === "string" ? body.inspectionType2.trim() : "";
+    const memberIds2 = Array.isArray(body.equipment2MemberIds)
+      ? [...new Set(body.equipment2MemberIds.filter((id) => typeof id === "string" && id))]
+      : [];
+    const written = await writeDualEquipment(supabase, ids, {
+      equipment_name_2: equipment2,
+      inspection_type_2: equipment2 ? inspection2 : "",
+      equipment2_member_ids: equipment2 ? memberIds2 : [],
+    });
+    if (written === "missing" && equipment2) {
+      throw new Error(
+        "2台目の機器を保存する準備がまだできていません。supabase/migrations/034_business_days_and_dual_equipment.sql を適用してください。"
+      );
+    }
+  };
+
   try {
     if (body.syncMembersOnly || !body.applySeries) {
       const id = await saveOne(body.id ?? null, body.schedule);
@@ -80,17 +141,38 @@ export async function POST(request: Request) {
       }
       if (!body.syncMembersOnly) {
         const seriesRows = (await seriesColumnsReady(supabase)) ? await loadSeriesRows(supabase, id) : [];
-        await persistCaseOwner(seriesRows.length > 0 ? seriesRows.map((row) => row.id) : [id]);
+        const ids = seriesRows.length > 0 ? seriesRows.map((row) => row.id) : [id];
+        await persistCaseOwner(ids);
+        await persistDualEquipment(ids);
       }
       return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
     }
 
     const start = isIsoDate(body.seriesStart) ? body.seriesStart : String(body.schedule.schedule_date ?? "");
     const end = isIsoDate(body.seriesEnd) ? body.seriesEnd : start;
-    const dates = isIsoDate(start) && isIsoDate(end) ? datesBetween(start, end) : null;
-    if (!dates) {
+    const includeHolidays = Array.isArray(body.includeHolidayDates)
+      ? body.includeHolidayDates.filter((date) => isIsoDate(date))
+      : [];
+
+    let dates: string[] | null = null;
+    if (isIsoDate(start) && isIsoDate(end)) {
+      const overrides = await loadOverrides(supabase, start, end);
+      dates = workDatesBetween(start, end, overrides, includeHolidays);
+      // 営業日テーブル未適用でも既定ルールで動く。1日予定で休日だけ選んだ場合は従来どおりその日を残す。
+      if (dates && dates.length === 0 && start === end) {
+        dates = [start];
+      }
+      if (!dates) {
+        dates = datesBetween(start, end);
+      }
+    }
+
+    if (!dates || dates.length === 0) {
       return NextResponse.json(
-        { error: "開始日と終了日を確認してください。期間は31日以内にしてください。" },
+        {
+          error:
+            "開始日と終了日を確認してください。期間内に作業日（営業日）がありません。休日を作業日に含めるか、期間を見直してください。期間の作業日は31日以内です。",
+        },
         { status: 400 }
       );
     }
@@ -103,13 +185,15 @@ export async function POST(request: Request) {
       }
       const id = await saveOne(body.id ?? null, { ...body.schedule, schedule_date: dates[0] });
       await persistCaseOwner([id]);
+      await persistDualEquipment([id]);
       return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (!wantsSeries && dates.length === 1 && !body.id) {
       const id = await saveOne(null, { ...body.schedule, schedule_date: dates[0] });
-      await writeSeriesMeta(supabase, [{ id, date: dates[0] }], dates[0], dates[0], false);
+      await writeSeriesMeta(supabase, [{ id, date: dates[0] }], start, end, false);
       await persistCaseOwner([id]);
+      await persistDualEquipment([id]);
       return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -155,15 +239,17 @@ export async function POST(request: Request) {
       }
     }
 
+    // series_start/end は利用者が選んだ暦日の範囲。series_length は作業日数。
     await writeSeriesMeta(
       supabase,
       saved,
-      dates[0],
-      dates[dates.length - 1],
+      start,
+      end,
       Boolean(body.isTentative),
       existingSeriesId
     );
     await persistCaseOwner(saved.map((row) => row.id));
+    await persistDualEquipment(saved.map((row) => row.id));
 
     const kept = saved.find((row) => existingIds.has(row.id)) ?? saved[0];
     return NextResponse.json({ id: kept?.id ?? saved[0]?.id }, { headers: { "Cache-Control": "no-store" } });

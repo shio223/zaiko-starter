@@ -9,6 +9,7 @@ import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
 import { seriesAccent, seriesLabel, seriesSoftBackground } from "@/lib/schedule/series-display";
+import { dualBackToneClass, hasDualEquipment } from "@/lib/schedule/dual-equipment";
 
 type ScheduleTicketProps = {
   schedule: Schedule;
@@ -71,9 +72,8 @@ function spanRadius(span: "solo" | "start" | "mid" | "end"): string {
 
 /**
  * 月間予定の「紙のチケット」風カード（コンパクト版）。
- * 幅が狭いときはカード全体（文字・行間・余白・作業内容ラベル）を縮小し、各項目の行数を制限して
- * 縦長にならないようにする。入りきらない文字は「…」で省略し、カードを押すと全文を確認できる。
- * 同じ日のカードは横並びで高さがそろう（親が items-stretch）。
+ * 2台のときは背面チケットを右上にずらして重ね、「2台」と両機器の内容を出す。
+ * 会社名・ハンコは前面に1つだけ。
  */
 export const ScheduleTicket = memo(function ScheduleTicket({
   schedule,
@@ -85,19 +85,25 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   rowPad = 0,
   boardWidth = null,
 }: ScheduleTicketProps) {
-  const names = members.map((member) => member.name).join("・");
+  const sharedNames = members.map((member) => member.name).join("・");
+  const memberById = new Map(members.map((member) => [member.id, member.name]));
+  const dual = hasDualEquipment(schedule);
+  const equipment2Members =
+    dual && schedule.equipment2_member_ids.length > 0
+      ? schedule.equipment2_member_ids
+          .map((id) => memberById.get(id))
+          .filter((name): name is string => Boolean(name))
+          .join("・")
+      : sharedNames;
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
   const requester = scheduleRequesterNote(schedule);
   const { scale, designWidth, compact } = ticketScaleFor(width);
 
-  // 縮小時は項目ごとに行数を制限する（超えた分は「…」）。等倍のときは制限しない
   const clamp1 = compact ? "line-clamp-1" : "";
   const clamp2 = compact ? "line-clamp-2" : "";
-  // かなり小さいとき（幅が約90px未満）は、機器・赤文字メモも1行までにして、正方形に近づける
   const clampSmall = compact ? (scale < 0.6 ? "line-clamp-1" : "line-clamp-2") : "";
   const gapTop = compact ? "mt-px" : "mt-0.5";
 
-  // zoom は見た目だけでなく、レイアウト上の大きさも縮める（高さもカード幅に連動して小さくなる）
   const innerStyle = {
     zoom: scale,
     width: designWidth,
@@ -128,6 +134,10 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         }}
       />
     ) : null;
+
+  const dualOffset = boardWidth !== null && boardWidth < 640 ? 5 : 7;
+  const dualPadTop = dual ? dualOffset : 0;
+  const dualPadRight = dual ? dualOffset : 0;
 
   if (schedule.entry_type !== "visit") {
     return (
@@ -161,8 +171,8 @@ export const ScheduleTicket = memo(function ScheduleTicket({
                 <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
               )}
               {schedule.entry_type === "other"
-                ? `${scheduleTitle(schedule)}：${names || "—"}`
-                : `${SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}：${names || "—"}`}
+                ? `${scheduleTitle(schedule)}：${sharedNames || "—"}`
+                : `${SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}：${sharedNames || "—"}`}
             </div>
           )}
           {seriesText && (
@@ -179,9 +189,9 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             </div>
           )}
           {timeRange && <div className={`mt-0.5 text-[13px] text-slate-600 ${clamp1}`}>{timeRange}</div>}
-          {!showHeader && names && (
+          {!showHeader && sharedNames && (
             <div className={`mt-0.5 text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
-              担当：{names}
+              担当：{sharedNames}
             </div>
           )}
         </div>
@@ -189,77 +199,143 @@ export const ScheduleTicket = memo(function ScheduleTicket({
     );
   }
 
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      style={{
-        width,
-        backgroundColor: softBg,
-        borderLeftWidth: compact ? 2 : connected ? 3 : 4,
-        borderTopWidth: span === "mid" || span === "end" ? 0 : connected ? 4 : undefined,
-        borderBottomWidth: span === "start" || span === "mid" ? 0 : undefined,
-        borderTopColor: span === "start" || span === "solo" ? accent : undefined,
-        borderLeftColor: connected ? accent : undefined,
-        zIndex: connected ? 2 : undefined,
-      }}
-      className={`relative flex h-full min-h-[3rem] shrink-0 overflow-visible border text-left shadow-sm transition ${radiusClass} ${visitToneClass(schedule)}`}
-    >
-      {bridge}
-      {schedule.case_owner && showHeader && (
-        <span className="absolute right-0.5 top-0.5 z-10">
-          <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
-        </span>
+  const frontTone = visitToneClass(schedule);
+  const backTone = dualBackToneClass(frontTone);
+
+  const body = (
+    <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="relative z-[2] min-w-0 overflow-hidden">
+      {showHeader && (
+        <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
+          {schedule.is_tentative && (
+            <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
+          )}
+          {dual && (
+            <span className="mr-0.5 inline-block rounded border border-slate-500 bg-slate-700 px-0.5 text-[11px] font-bold text-white">
+              2台
+            </span>
+          )}
+          {scheduleTitle(schedule)}
+        </div>
       )}
-      <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="min-w-0 overflow-hidden">
-        {showHeader && (
-          <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
-            {schedule.is_tentative && (
-              <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
-            )}
-            {scheduleTitle(schedule)}
-          </div>
-        )}
-        {seriesText && (
-          <div
-            className={`${gapTop} text-[12px] font-bold text-slate-700 ${clamp1}`}
-            style={{ borderLeft: `4px solid ${accent}`, paddingLeft: 4 }}
-          >
-            {seriesText}
-          </div>
-        )}
-        {!showHeader && (
-          <div className={`text-[12px] font-bold text-slate-600 ${clamp1}`}>
-            {seriesLabel(schedule) ?? "続き"}
-          </div>
-        )}
-        {showHeader && requester && (
-          <div className={`${gapTop} text-[13px] text-slate-600 ${PLACE_TEXT} ${clamp1}`}>依頼者：{requester}</div>
-        )}
-        {schedule.equipment_name && (
+      {seriesText && (
+        <div
+          className={`${gapTop} text-[12px] font-bold text-slate-700 ${clamp1}`}
+          style={{ borderLeft: `4px solid ${accent}`, paddingLeft: 4 }}
+        >
+          {seriesText}
+        </div>
+      )}
+      {!showHeader && (
+        <div className={`text-[12px] font-bold text-slate-600 ${clamp1}`}>
+          {dual && (
+            <span className="mr-0.5 inline-block rounded border border-slate-500 bg-slate-700 px-0.5 text-[10px] font-bold text-white">
+              2台
+            </span>
+          )}
+          {seriesLabel(schedule) ?? "続き"}
+        </div>
+      )}
+      {showHeader && requester && (
+        <div className={`${gapTop} text-[13px] text-slate-600 ${PLACE_TEXT} ${clamp1}`}>依頼者：{requester}</div>
+      )}
+      {dual ? (
+        <>
+          {(schedule.equipment_name || schedule.inspection_type) && (
+            <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
+              <span className="font-bold">1:</span>{" "}
+              {[schedule.equipment_name, schedule.inspection_type].filter(Boolean).join(" / ")}
+            </div>
+          )}
+          {(schedule.equipment_name_2 || schedule.inspection_type_2) && (
+            <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
+              <span className="font-bold">2:</span>{" "}
+              {[schedule.equipment_name_2, schedule.inspection_type_2].filter(Boolean).join(" / ")}
+            </div>
+          )}
+        </>
+      ) : (
+        schedule.equipment_name && (
           <div className={`${gapTop} text-[13px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
             機器：{schedule.equipment_name}
           </div>
-        )}
-        {schedule.red_note && (
-          <div className={`${gapTop} text-sm font-bold text-red-600 ${PLACE_TEXT} ${clampSmall}`}>{schedule.red_note}</div>
-        )}
-        {(schedule.inspection_type || timeRange) && (
-          <div className={`${compact ? "mt-0.5" : "mt-1"} flex flex-wrap items-center gap-x-1.5 gap-y-0.5`}>
-            {schedule.inspection_type && (
-              <span
-                className={`min-w-0 max-w-full rounded bg-sky-700 px-1.5 text-[13px] font-bold text-white ${PLACE_TEXT} ${clamp1}`}
-              >
-                {schedule.inspection_type}
-              </span>
-            )}
-            {timeRange && <span className="text-[13px] text-slate-700">{timeRange}</span>}
-          </div>
-        )}
-        <div className={`${compact ? "mt-0.5" : "mt-1"} text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
-          担当：{names || "未定"}
+        )
+      )}
+      {schedule.red_note && (
+        <div className={`${gapTop} text-sm font-bold text-red-600 ${PLACE_TEXT} ${clampSmall}`}>{schedule.red_note}</div>
+      )}
+      {!dual && (schedule.inspection_type || timeRange) && (
+        <div className={`${compact ? "mt-0.5" : "mt-1"} flex flex-wrap items-center gap-x-1.5 gap-y-0.5`}>
+          {schedule.inspection_type && (
+            <span
+              className={`min-w-0 max-w-full rounded bg-sky-700 px-1.5 text-[13px] font-bold text-white ${PLACE_TEXT} ${clamp1}`}
+            >
+              {schedule.inspection_type}
+            </span>
+          )}
+          {timeRange && <span className="text-[13px] text-slate-700">{timeRange}</span>}
         </div>
+      )}
+      {dual && timeRange && (
+        <div className={`${gapTop} text-[13px] text-slate-700 ${clamp1}`}>{timeRange}</div>
+      )}
+      <div className={`${compact ? "mt-0.5" : "mt-1"} text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
+        {dual && schedule.equipment2_member_ids.length > 0 ? (
+          <>
+            <span className="block">1担当：{sharedNames || "未定"}</span>
+            <span className="block">2担当：{equipment2Members || "未定"}</span>
+          </>
+        ) : (
+          <>担当：{sharedNames || "未定"}</>
+        )}
       </div>
-    </button>
+    </div>
+  );
+
+  return (
+    <div
+      className="relative shrink-0"
+      style={{
+        width: width + dualPadRight,
+        paddingTop: dualPadTop,
+        paddingRight: dualPadRight,
+        zIndex: connected ? 2 : undefined,
+      }}
+    >
+      {dual && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute border shadow-sm ${radiusClass} ${backTone}`}
+          style={{
+            top: 0,
+            right: 0,
+            bottom: dualPadTop,
+            left: dualPadRight,
+            zIndex: 0,
+          }}
+        />
+      )}
+      <button
+        type="button"
+        onClick={onOpen}
+        style={{
+          width,
+          backgroundColor: softBg,
+          borderLeftWidth: compact ? 2 : connected ? 3 : 4,
+          borderTopWidth: span === "mid" || span === "end" ? 0 : connected ? 4 : undefined,
+          borderBottomWidth: span === "start" || span === "mid" ? 0 : undefined,
+          borderTopColor: span === "start" || span === "solo" ? accent : undefined,
+          borderLeftColor: connected ? accent : undefined,
+        }}
+        className={`relative z-[1] flex h-full min-h-[3rem] overflow-visible border text-left shadow-sm transition ${radiusClass} ${frontTone}`}
+      >
+        {bridge}
+        {schedule.case_owner && showHeader && (
+          <span className="absolute right-0.5 top-0.5 z-10">
+            <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
+          </span>
+        )}
+        {body}
+      </button>
+    </div>
   );
 });

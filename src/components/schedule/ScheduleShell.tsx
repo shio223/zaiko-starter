@@ -75,7 +75,8 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
     router.prefetch("/");
   }, [router]);
   const onMembers = pathname === "/schedule/members";
-  /** 社員マスタではボードが無いため紙スキャンは無効（今日／月間でのみ開く） */
+  const onBusinessDays = pathname === "/schedule/business-days";
+  /** 社員マスタ・営業日設定ではボードが無いため紙スキャンは無効（今日／月間でのみ開く） */
   const paperScanAvailable =
     pathname === "/schedule" || pathname === "/schedule/month";
 
@@ -166,9 +167,20 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
           </button>
 
           <Link
+            href="/schedule/business-days"
+            aria-current={onBusinessDays ? "page" : undefined}
+            className={`ml-auto inline-flex min-h-16 items-center rounded-xl border-2 px-4 text-xl font-bold ${
+              onBusinessDays
+                ? "border-sky-800 bg-sky-800 text-white shadow"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            営業日設定
+          </Link>
+          <Link
             href="/schedule/members"
             aria-current={onMembers ? "page" : undefined}
-            className={`ml-auto inline-flex min-h-16 items-center rounded-xl border-2 px-4 text-xl font-bold ${
+            className={`inline-flex min-h-16 items-center rounded-xl border-2 px-4 text-xl font-bold ${
               onMembers
                 ? "border-sky-800 bg-sky-800 text-white shadow"
                 : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"

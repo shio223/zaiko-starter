@@ -29,6 +29,12 @@ export type Schedule = {
   site_name: string;
   equipment_name: string;
   inspection_type: string;
+  /** 2台目の機器名。空＝1台のみ（既存・034 適用前も空） */
+  equipment_name_2: string;
+  /** 2台目の作業内容 */
+  inspection_type_2: string;
+  /** 2台目専用の担当者。空配列＝共通の member_ids を使う */
+  equipment2_member_ids: string[];
   /** HH:MM（未入力は null） */
   start_time: string | null;
   end_time: string | null;
@@ -94,6 +100,10 @@ export type ScheduleInput = {
   site_name: string;
   equipment_name: string;
   inspection_type: string;
+  /** 2台目。省略時は更新しない。空文字で1台に戻す */
+  equipment_name_2?: string;
+  inspection_type_2?: string;
+  equipment2_member_ids?: string[];
   start_time: string | null;
   end_time: string | null;
   notes: string;
@@ -105,6 +115,11 @@ export type ScheduleInput = {
   series_end?: string | null;
   /** 案件担当者。未設定は null */
   case_owner?: string | null;
+  /**
+   * 複数日予定で、休日を手動で作業日に含める日付。
+   * 営業日設定の変更では登録済み予定を直さない。新規・更新の保存時だけ使う。
+   */
+  include_holiday_dates?: string[];
 };
 
 export const SCHEDULE_ENTRY_TYPE_LABELS: Record<ScheduleEntryType, string> = {

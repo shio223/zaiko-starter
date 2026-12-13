@@ -19,7 +19,8 @@ export type MonthLaneDay = {
 /**
  * 月間予定の列を決める。
  * 同一 series_id の複数日予定は同じレーンに置き、重なる案件は隣の列へずらす。
- * 会社名が同じだけでは結合しない。
+ * 休日を挟んでもレーンは確保したまま（休日行にはチケットを置かない）。
+ * 縦のつながり（span / bridge）は、隣の暦日に同じ series があるときだけ続ける。
  */
 export function buildMonthLaneDays(
   dates: string[],
@@ -119,12 +120,14 @@ export function buildMonthLaneDays(
         const block = seriesBlocks.get(schedule.series_id);
         const lane = laneBySeries.get(schedule.series_id);
         if (!block || lane === undefined) continue;
-        const isStart = dayIndex === block.start;
-        const isEnd = dayIndex === block.end;
+        const prevDate = dayIndex > 0 ? dates[dayIndex - 1] : null;
+        const nextDate = dayIndex < dates.length - 1 ? dates[dayIndex + 1] : null;
+        const hasPrev = Boolean(prevDate && block.byDate.has(prevDate));
+        const hasNext = Boolean(nextDate && block.byDate.has(nextDate));
         const span =
-          block.start === block.end ? "solo" : isStart ? "start" : isEnd ? "end" : "mid";
-        // 原則は案件初日。月の途中から始まる表示でも、この月で最初に出る日に見出しを出す。
-        const showHeader = isStart;
+          !hasPrev && !hasNext ? "solo" : !hasPrev ? "start" : !hasNext ? "end" : "mid";
+        // 案件の最初の表示日（この月で最初にチケットがある日）だけ会社名・ハンコ
+        const showHeader = dayIndex === block.start;
         cells[lane] = { schedule, span, showHeader, lane };
       } else {
         const lane = singleLaneById.get(schedule.id);

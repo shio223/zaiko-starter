@@ -49,6 +49,9 @@ type ScheduleRow = Omit<
   | "series_index"
   | "series_length"
   | "case_owner"
+  | "equipment_name_2"
+  | "inspection_type_2"
+  | "equipment2_member_ids"
 > & {
   start_time: string | null;
   end_time: string | null;
@@ -60,6 +63,9 @@ type ScheduleRow = Omit<
   series_index?: number | null;
   series_length?: number | null;
   case_owner?: string | null;
+  equipment_name_2?: string | null;
+  inspection_type_2?: string | null;
+  equipment2_member_ids?: string[] | null;
   schedule_assignments: { member_id: string }[] | null;
 };
 
@@ -121,6 +127,9 @@ function toSchedule(row: ScheduleRow): Schedule {
     series_index: seriesIndex,
     series_length: seriesLength,
     case_owner: caseOwner,
+    equipment_name_2: equipmentName2,
+    inspection_type_2: inspectionType2,
+    equipment2_member_ids: equipment2MemberIds,
     ...rest
   } = row;
   return {
@@ -133,6 +142,9 @@ function toSchedule(row: ScheduleRow): Schedule {
     series_index: seriesIndex ?? null,
     series_length: seriesLength ?? null,
     case_owner: caseOwner ?? null,
+    equipment_name_2: equipmentName2 ?? "",
+    inspection_type_2: inspectionType2 ?? "",
+    equipment2_member_ids: Array.isArray(equipment2MemberIds) ? equipment2MemberIds : [],
     start_time: toHourMinute(row.start_time),
     end_time: toHourMinute(row.end_time),
     member_ids: (assignments ?? []).map((a) => a.member_id),
@@ -230,9 +242,22 @@ export async function fetchSchedulesInRange(
 
 /** 保存する内容を、DB の対応状況（022 適用の有無）に合わせる */
 async function toSchedulePayload(input: ScheduleInput): Promise<Record<string, unknown>> {
-  const { member_ids: _memberIds, red_note: redNote, case_owner: _caseOwner, ...schedule } = input;
+  const {
+    member_ids: _memberIds,
+    red_note: redNote,
+    case_owner: _caseOwner,
+    equipment_name_2: _equipment2,
+    inspection_type_2: _inspection2,
+    equipment2_member_ids: _equipment2Members,
+    include_holiday_dates: _includeHolidays,
+    ...schedule
+  } = input;
   void _caseOwner;
   void _memberIds;
+  void _equipment2;
+  void _inspection2;
+  void _equipment2Members;
+  void _includeHolidays;
   if (redNote === undefined) {
     return schedule;
   }
@@ -248,6 +273,7 @@ export async function saveSchedule(
   id?: string,
   options?: { syncMembersOnly?: boolean }
 ): Promise<string> {
+  const applyDual = input.equipment_name_2 !== undefined;
   const res = await authedFetch("/api/bff/schedules/save", {
     method: "POST",
     body: JSON.stringify({
@@ -259,6 +285,11 @@ export async function saveSchedule(
       isTentative: Boolean(input.is_tentative),
       caseOwner: input.case_owner ?? null,
       applyCaseOwner: input.case_owner !== undefined,
+      includeHolidayDates: input.include_holiday_dates ?? [],
+      equipmentName2: input.equipment_name_2 ?? "",
+      inspectionType2: input.inspection_type_2 ?? "",
+      equipment2MemberIds: input.equipment2_member_ids ?? [],
+      applyDualEquipment: applyDual,
       syncMembersOnly: Boolean(options?.syncMembersOnly),
       applySeries: input.is_tentative !== undefined || input.series_start !== undefined,
     }),
@@ -286,6 +317,8 @@ export async function saveScannedSchedule(scanKey: string, input: ScheduleInput)
       scanKey,
       schedule: await toSchedulePayload(input),
       memberIds: input.member_ids,
+      caseOwner: input.case_owner ?? null,
+      applyCaseOwner: input.case_owner !== undefined,
     }),
   });
   const body = (await res.json()) as {

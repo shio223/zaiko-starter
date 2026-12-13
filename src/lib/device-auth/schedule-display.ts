@@ -5,6 +5,7 @@ const DISPLAY_READ_PATHS = new Set([
   "/api/bff/schedule-emergencies",
   "/api/bff/schedules/revision",
   "/api/bff/schedules/capabilities",
+  "/api/bff/schedule-business-days",
 ]);
 
 export function isScheduleDisplayDevice(device: {

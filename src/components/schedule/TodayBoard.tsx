@@ -112,6 +112,9 @@ function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
     site_name: "",
     equipment_name: "",
     inspection_type: "",
+    equipment_name_2: "",
+    inspection_type_2: "",
+    equipment2_member_ids: [],
     start_time: null,
     end_time: null,
     notes: "",
@@ -743,7 +746,11 @@ const PlaceRow = memo(function PlaceRow({
   const returned = isVisit && returnedAt !== null;
   const requester = scheduleRequesterNote(schedule);
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
-  const details = [timeRange, schedule.equipment_name, schedule.inspection_type].filter(Boolean);
+  const dual =
+    isVisit && Boolean(schedule.equipment_name_2 && schedule.equipment_name_2.trim());
+  const details = dual
+    ? []
+    : [timeRange, schedule.equipment_name, schedule.inspection_type].filter(Boolean);
 
   return (
     <div className="border-b-2 border-slate-300 last:border-b-0">
@@ -765,17 +772,30 @@ const PlaceRow = memo(function PlaceRow({
                   : LABEL_CELL_COLORS[schedule.entry_type]
             }`}
           >
+            {dual && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-1 right-1 left-2 -translate-y-1 translate-x-1 rounded-md border border-sky-400 bg-sky-200 opacity-80"
+                style={{ zIndex: 0 }}
+              />
+            )}
             {schedule.case_owner && (
               <span className="absolute right-1 top-1 z-10">
                 <CaseOwnerStamp name={schedule.case_owner} size="lg" />
               </span>
             )}
+            <span className="relative z-[1] flex min-w-0 flex-col">
             {isVisit ? (
               <>
                 <span className={`break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl ${schedule.case_owner ? "pr-16" : ""}`}>
                   {schedule.is_tentative && (
                     <span className="mr-1 inline-block rounded border border-orange-400 bg-amber-100 px-1.5 py-0.5 align-middle text-sm font-bold text-orange-800 sm:text-base">
                       仮
+                    </span>
+                  )}
+                  {dual && (
+                    <span className="mr-1 inline-block rounded border border-slate-600 bg-slate-700 px-1.5 py-0.5 align-middle text-sm font-bold text-white sm:text-base">
+                      2台
                     </span>
                   )}
                   {scheduleTitle(schedule)}
@@ -794,6 +814,19 @@ const PlaceRow = memo(function PlaceRow({
                 {requester && (
                   <span className="mt-1 break-words text-sm leading-snug text-slate-600 sm:text-base">
                     依頼者：{requester}
+                  </span>
+                )}
+                {dual && (
+                  <span className="mt-1.5 space-y-0.5 break-words text-sm leading-snug text-slate-700 sm:text-base">
+                    <span className="block">
+                      1台目：
+                      {[schedule.equipment_name, schedule.inspection_type].filter(Boolean).join("　") || "—"}
+                    </span>
+                    <span className="block">
+                      2台目：
+                      {[schedule.equipment_name_2, schedule.inspection_type_2].filter(Boolean).join("　") || "—"}
+                    </span>
+                    {timeRange && <span className="block">{timeRange}</span>}
                   </span>
                 )}
               </>
@@ -827,6 +860,7 @@ const PlaceRow = memo(function PlaceRow({
                 {details.join("　")}
               </span>
             )}
+            </span>
           </button>
           <button
             type="button"

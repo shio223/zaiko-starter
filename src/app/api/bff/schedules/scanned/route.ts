@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
+import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
+import { writeCaseOwner } from "@/lib/supabase/schedule-series";
 import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
@@ -16,6 +18,8 @@ export async function POST(request: Request) {
     scanKey?: string;
     schedule?: Record<string, unknown>;
     memberIds?: string[];
+    caseOwner?: string | null;
+    applyCaseOwner?: boolean;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -55,6 +59,18 @@ export async function POST(request: Request) {
       { error: "予定の登録結果を確認できませんでした。" },
       { status: 500 }
     );
+  }
+
+  // OCR からは案件担当者を推測しない。確認画面で選んだ値だけを保存する。
+  if (body.applyCaseOwner && row.was_created) {
+    const owner = normalizeCaseOwner(body.caseOwner);
+    const written = await writeCaseOwner(supabase, [row.saved_id], owner);
+    if (written === "missing" && owner) {
+      return NextResponse.json(
+        { error: "案件担当者を保存する準備がまだできていません。" },
+        { status: 503 }
+      );
+    }
   }
 
   return NextResponse.json(

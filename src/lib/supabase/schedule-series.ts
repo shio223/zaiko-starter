@@ -143,6 +143,55 @@ export async function writeCaseOwner(
   throw new Error(error.message);
 }
 
+export type DualEquipmentFields = {
+  equipment_name_2: string;
+  inspection_type_2: string;
+  equipment2_member_ids: string[];
+};
+
+export async function writeDualEquipment(
+  supabase: SupabaseClient,
+  ids: string[],
+  fields: DualEquipmentFields
+): Promise<"ok" | "missing"> {
+  if (ids.length === 0) return "ok";
+  const { error } = await supabase
+    .from("schedules")
+    .update({
+      equipment_name_2: fields.equipment_name_2,
+      inspection_type_2: fields.inspection_type_2,
+      equipment2_member_ids: fields.equipment2_member_ids,
+    })
+    .in("id", ids);
+  if (!error) return "ok";
+  const message = error.message ?? "";
+  if (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    message.includes("equipment_name_2") ||
+    message.includes("inspection_type_2") ||
+    message.includes("equipment2_member_ids")
+  ) {
+    return "missing";
+  }
+  throw new Error(error.message);
+}
+
+export function isMissingDualEquipmentColumn(error: {
+  message?: string;
+  code?: string;
+} | null): boolean {
+  if (!error) return false;
+  const message = error.message ?? "";
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    message.includes("equipment_name_2") ||
+    message.includes("inspection_type_2") ||
+    message.includes("equipment2_member_ids")
+  );
+}
+
 export async function readSeriesId(
   supabase: SupabaseClient,
   id: string
