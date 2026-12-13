@@ -18,8 +18,20 @@ export function dayOffPeriodLabel(value: unknown): string {
   return "終日";
 }
 
+/** 終日は名前のみ。AM / PM のときだけ括弧を付ける */
 export function formatDayOffName(name: string, period: unknown): string {
-  return `${name}（${dayOffPeriodLabel(period)}）`;
+  const normalized = normalizeDayOffPeriod(period);
+  if (normalized === "am") return `${name}（AM）`;
+  if (normalized === "pm") return `${name}（PM）`;
+  return name;
+}
+
+/** マグネット用。終日は null（名前だけ表示） */
+export function dayOffPeriodBadge(period: unknown): "AM" | "PM" | null {
+  const normalized = normalizeDayOffPeriod(period);
+  if (normalized === "am") return "AM";
+  if (normalized === "pm") return "PM";
+  return null;
 }
 
 /** AM・PM の休み希望は、終日の予定割り当てを一律には警告対象にしない */

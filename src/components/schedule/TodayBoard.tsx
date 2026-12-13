@@ -41,7 +41,7 @@ import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { visitLabelClass } from "@/lib/utils/schedule-colors";
 import {
   dayOffConflictsWithSchedule,
-  dayOffPeriodLabel,
+  dayOffPeriodBadge,
   normalizeDayOffPeriod,
 } from "@/lib/schedule/day-off-period";
 import { readRememberedScheduleDate, rememberScheduleDate } from "@/lib/schedule/selected-date";
@@ -841,7 +841,7 @@ const PlaceRow = memo(function PlaceRow({
                   member={member}
                   holidayRequest={requestedIds.has(member.id)}
                   periodLabel={
-                    requestedIds.has(member.id) ? dayOffPeriodLabel(dayOffPeriods[member.id]) : undefined
+                    requestedIds.has(member.id) ? dayOffPeriodBadge(dayOffPeriods[member.id]) : null
                   }
                   badge={
                     requestedIds.has(member.id)

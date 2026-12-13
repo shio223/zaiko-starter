@@ -25,6 +25,7 @@ import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
 import { formatDayOffName } from "@/lib/schedule/day-off-period";
+import { buildMonthLaneDays, type MonthLaneCell } from "@/lib/schedule/month-lanes";
 import {
   addMonths,
   datesOfMonth,
@@ -112,6 +113,15 @@ export function MonthBoard() {
     dates[dates.length - 1]
   );
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
+  const monthLanes = useMemo(
+    () => buildMonthLaneDays(dates, schedulesByDate),
+    [dates, schedulesByDate]
+  );
+  const laneDayByDate = useMemo(() => {
+    const map = new Map<string, (MonthLaneCell | undefined)[]>();
+    for (const day of monthLanes.days) map.set(day.date, day.cells);
+    return map;
+  }, [monthLanes.days]);
   const {
     dayOffByDate,
     dayOffPeriodByDate,
@@ -248,7 +258,8 @@ export function MonthBoard() {
               key={date}
               date={date}
               isToday={date === today}
-              schedules={schedulesByDate.get(date) ?? []}
+              laneCells={laneDayByDate.get(date) ?? []}
+              laneCount={monthLanes.laneCount}
               memberById={memberById}
               dayOffIds={dayOffByDate.get(date) ?? []}
               dayOffPeriods={dayOffPeriodByDate.get(date) ?? {}}
@@ -312,7 +323,8 @@ export function MonthBoard() {
 type DayRowProps = {
   date: string;
   isToday: boolean;
-  schedules: Schedule[];
+  laneCells: (MonthLaneCell | undefined)[];
+  laneCount: number;
   memberById: Map<string, ScheduleMember>;
   /** この日の休み希望者の社員ID */
   dayOffIds: string[];
@@ -329,7 +341,8 @@ type DayRowProps = {
 const DayRow = memo(function DayRow({
   date,
   isToday,
-  schedules,
+  laneCells,
+  laneCount,
   memberById,
   dayOffIds,
   dayOffPeriods,
@@ -341,7 +354,7 @@ const DayRow = memo(function DayRow({
   onEditNote,
 }: DayRowProps) {
   const colors = dayRowColors(date);
-  const layout = dayLayoutFor(availableWidth, schedules.length);
+  const layout = dayLayoutFor(availableWidth, laneCount);
   const dayOffMembers = dayOffIds
     .map((id) => memberById.get(id))
     .filter((member): member is ScheduleMember => Boolean(member))
@@ -349,6 +362,7 @@ const DayRow = memo(function DayRow({
   const shownDayOff = dayOffMembers.slice(0, DAY_OFF_VISIBLE);
   const hiddenDayOff = dayOffMembers.length - shownDayOff.length;
   const requestText = "text-orange-800";
+  const slots = Array.from({ length: Math.max(laneCount, 1) }, (_, index) => laneCells[index]);
 
   return (
     <div
@@ -359,7 +373,7 @@ const DayRow = memo(function DayRow({
       {/* 日付・曜日・休み希望は左に固定（横スクロールしても見える）。背景は不透明にして、下の予定が透けないようにする */}
       <div
         style={{ width: DATE_COL_WIDTH }}
-        className={`sticky left-0 z-10 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1.5 ${
+        className={`sticky left-0 z-20 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1.5 ${
           isToday ? "bg-sky-200 text-sky-950" : colors.dateCell
         }`}
       >
@@ -408,23 +422,35 @@ const DayRow = memo(function DayRow({
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* 予定カード → 追加ボタン の順に、折り返さず横一列。同じ日のカードは高さをそろえる */}
+      <div className="flex min-h-full min-w-0 flex-1 flex-col">
+        {/* 同一 series_id は同じ列に置き、行の高さまで伸ばして日付境界で縦につながる */}
         <div
-          className={`flex flex-nowrap ${layout.compact ? "items-start" : "min-h-[4.75rem] items-stretch"}`}
-          style={{ gap: layout.gap, padding: layout.pad }}
+          className="flex min-h-[4.75rem] flex-1 flex-nowrap items-stretch"
+          style={{ gap: layout.gap, paddingLeft: layout.pad, paddingRight: layout.pad, paddingTop: layout.pad, paddingBottom: note ? layout.pad : layout.pad }}
         >
-          {/* 同じ日のカードは、いちばん高いカードに高さをそろえる（追加ボタンの高さには合わせない） */}
-          <div className="flex flex-nowrap items-stretch" style={{ gap: layout.gap }}>
-            {schedules.map((schedule) => (
-              <ScheduleTicket
-                key={schedule.id}
-                schedule={schedule}
-                members={membersOfSchedule(schedule, memberById)}
-                onOpen={() => onOpen(schedule)}
-                width={layout.cardWidth}
-              />
-            ))}
+          <div className="flex min-h-full flex-1 flex-nowrap items-stretch" style={{ gap: layout.gap }}>
+            {slots.map((cell, lane) =>
+              cell ? (
+                <ScheduleTicket
+                  key={`${cell.schedule.id}-${lane}`}
+                  schedule={cell.schedule}
+                  members={membersOfSchedule(cell.schedule, memberById)}
+                  onOpen={() => onOpen(cell.schedule)}
+                  width={layout.cardWidth}
+                  span={cell.span}
+                  showHeader={cell.showHeader}
+                  rowPad={layout.pad}
+                  boardWidth={availableWidth}
+                />
+              ) : (
+                <div
+                  key={`empty-${date}-${lane}`}
+                  aria-hidden="true"
+                  style={{ width: layout.cardWidth }}
+                  className="min-h-[3rem] shrink-0"
+                />
+              )
+            )}
           </div>
           <div className={`flex shrink-0 flex-col ${layout.compact ? "gap-0.5" : "gap-1"}`} style={{ width: layout.addWidth }}>
             <button
@@ -469,7 +495,7 @@ const DayRow = memo(function DayRow({
                   ? undefined
                   : Math.max(160, availableWidth - DATE_COL_WIDTH - ROW_PADDING),
             }}
-            className="sticky mx-1.5 mb-1.5 flex items-start gap-1.5 rounded-md bg-slate-200/80 px-1.5 py-1 text-left hover:bg-slate-300/70 active:bg-slate-300"
+            className="sticky z-10 mx-1.5 mb-1.5 flex items-start gap-1.5 rounded-md bg-slate-200/80 px-1.5 py-1 text-left hover:bg-slate-300/70 active:bg-slate-300"
           >
             <span className="mt-px shrink-0 rounded bg-slate-500 px-1 text-[11px] font-bold leading-snug text-white">
               備考

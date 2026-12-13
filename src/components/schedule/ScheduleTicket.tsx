@@ -7,8 +7,8 @@ import {
 import { formatTimeRange } from "@/lib/utils/schedule-date";
 import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
-import { CaseOwnerStamp } from "@/components/schedule/CaseOwnerStamp";
-import { seriesAccent, seriesLabel } from "@/lib/schedule/series-display";
+import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
+import { seriesAccent, seriesLabel, seriesSoftBackground } from "@/lib/schedule/series-display";
 
 type ScheduleTicketProps = {
   schedule: Schedule;
@@ -16,6 +16,14 @@ type ScheduleTicketProps = {
   onOpen: () => void;
   /** カードの横幅（px）。画面幅とその日の件数に合わせて、月間予定の側で決める */
   width: number;
+  /** 複数日をつなぐときの位置。省略時は単独チケット */
+  span?: "solo" | "start" | "mid" | "end";
+  /** 会社名・ハンコを出すか。複数日の初日以外は false */
+  showHeader?: boolean;
+  /** 日付行の上下余白。縦につながるように食い込ませる */
+  rowPad?: number;
+  /** 月間ボードの表示幅。スマホだけハンコを小さくするのに使う */
+  boardWidth?: number | null;
 };
 
 const PLACE_TICKET_COLORS: Record<Exclude<ScheduleEntryType, "visit">, string> = {
@@ -54,13 +62,29 @@ export function ticketScaleFor(width: number): TicketScale {
 
 const PLACE_TEXT = "[overflow-wrap:anywhere]";
 
+function spanRadius(span: "solo" | "start" | "mid" | "end"): string {
+  if (span === "start") return "rounded-t-md rounded-b-none";
+  if (span === "mid") return "rounded-none";
+  if (span === "end") return "rounded-b-md rounded-t-none";
+  return "rounded-md";
+}
+
 /**
  * 月間予定の「紙のチケット」風カード（コンパクト版）。
  * 幅が狭いときはカード全体（文字・行間・余白・作業内容ラベル）を縮小し、各項目の行数を制限して
  * 縦長にならないようにする。入りきらない文字は「…」で省略し、カードを押すと全文を確認できる。
  * 同じ日のカードは横並びで高さがそろう（親が items-stretch）。
  */
-export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, onOpen, width }: ScheduleTicketProps) {
+export const ScheduleTicket = memo(function ScheduleTicket({
+  schedule,
+  members,
+  onOpen,
+  width,
+  span = "solo",
+  showHeader = true,
+  rowPad = 0,
+  boardWidth = null,
+}: ScheduleTicketProps) {
   const names = members.map((member) => member.name).join("・");
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
   const requester = scheduleRequesterNote(schedule);
@@ -81,8 +105,29 @@ export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, 
     lineHeight: compact ? 1.2 : 1.3,
   } as const;
 
-  const seriesText = seriesLabel(schedule);
-  const stampPad = schedule.case_owner ? (compact ? 30 : 38) : 0;
+  const seriesText = showHeader ? seriesLabel(schedule) : null;
+  const stampBox =
+    schedule.case_owner && showHeader ? stampBoxForTicketWidth(width, boardWidth) : 0;
+  const stampPad = stampBox ? Math.ceil(stampBox / scale) + 4 : 0;
+  const connected = span !== "solo";
+  const softBg = connected ? seriesSoftBackground(schedule.series_id) ?? undefined : undefined;
+  const accent = seriesAccent(schedule.series_id) ?? "#94a3b8";
+  const radiusClass = spanRadius(span);
+  const bridgeHeight = rowPad * 2 + 2;
+  const bridge =
+    connected && (span === "start" || span === "mid") ? (
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 right-0"
+        style={{
+          top: "100%",
+          height: bridgeHeight,
+          backgroundColor: softBg,
+          borderLeft: `3px solid ${accent}`,
+          zIndex: 3,
+        }}
+      />
+    ) : null;
 
   if (schedule.entry_type !== "visit") {
     return (
@@ -91,36 +136,54 @@ export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, 
         onClick={onOpen}
         style={{
           width,
-          borderTopWidth: seriesText ? 4 : undefined,
-          borderTopColor: seriesText ? seriesAccent(schedule.series_id) ?? "#94a3b8" : undefined,
+          backgroundColor: softBg,
+          borderTopWidth: span === "mid" || span === "end" ? 0 : connected ? 4 : undefined,
+          borderBottomWidth: span === "start" || span === "mid" ? 0 : undefined,
+          borderTopColor: connected && span === "start" ? accent : undefined,
+          borderLeftColor: connected ? accent : undefined,
+          borderLeftWidth: connected ? 3 : undefined,
+          zIndex: connected ? 2 : undefined,
         }}
-        className={`relative flex shrink-0 overflow-hidden rounded-md border text-left shadow-sm ${
+        className={`relative flex h-full min-h-[3rem] shrink-0 overflow-visible border text-left shadow-sm ${radiusClass} ${
           PLACE_TICKET_COLORS[schedule.entry_type]
         }`}
       >
-        {schedule.case_owner && (
+        {bridge}
+        {schedule.case_owner && showHeader && (
           <span className="absolute right-0.5 top-0.5 z-10">
-            <CaseOwnerStamp name={schedule.case_owner} size="sm" />
+            <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
           </span>
         )}
-        <div style={{ ...innerStyle, paddingRight: stampPad || innerStyle.padding }} className="min-w-0">
-          <div className={`text-[15px] font-bold ${PLACE_TEXT} ${clamp2}`}>
-            {schedule.is_tentative && (
-              <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
-            )}
-            {schedule.entry_type === "other"
-              ? `${scheduleTitle(schedule)}：${names || "—"}`
-              : `${SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}：${names || "—"}`}
-          </div>
+        <div style={{ ...innerStyle, paddingRight: stampPad || innerStyle.padding }} className="min-w-0 overflow-hidden">
+          {showHeader && (
+            <div className={`text-[15px] font-bold ${PLACE_TEXT} ${clamp2}`}>
+              {schedule.is_tentative && (
+                <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
+              )}
+              {schedule.entry_type === "other"
+                ? `${scheduleTitle(schedule)}：${names || "—"}`
+                : `${SCHEDULE_ENTRY_TYPE_LABELS[schedule.entry_type]}：${names || "—"}`}
+            </div>
+          )}
           {seriesText && (
             <div
               className={`mt-0.5 text-[12px] font-bold text-slate-700 ${clamp1}`}
-              style={{ borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`, paddingLeft: 4 }}
+              style={{ borderLeft: `4px solid ${accent}`, paddingLeft: 4 }}
             >
               {seriesText}
             </div>
           )}
+          {!showHeader && (
+            <div className={`text-[12px] font-bold text-slate-600 ${clamp1}`}>
+              {seriesLabel(schedule) ?? "続き"}
+            </div>
+          )}
           {timeRange && <div className={`mt-0.5 text-[13px] text-slate-600 ${clamp1}`}>{timeRange}</div>}
+          {!showHeader && names && (
+            <div className={`mt-0.5 text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
+              担当：{names}
+            </div>
+          )}
         </div>
       </button>
     );
@@ -132,33 +195,45 @@ export const ScheduleTicket = memo(function ScheduleTicket({ schedule, members, 
       onClick={onOpen}
       style={{
         width,
-        borderLeftWidth: compact ? 2 : 4,
-        borderTopWidth: seriesText ? 4 : undefined,
-        borderTopColor: seriesText ? seriesAccent(schedule.series_id) ?? "#94a3b8" : undefined,
+        backgroundColor: softBg,
+        borderLeftWidth: compact ? 2 : connected ? 3 : 4,
+        borderTopWidth: span === "mid" || span === "end" ? 0 : connected ? 4 : undefined,
+        borderBottomWidth: span === "start" || span === "mid" ? 0 : undefined,
+        borderTopColor: span === "start" || span === "solo" ? accent : undefined,
+        borderLeftColor: connected ? accent : undefined,
+        zIndex: connected ? 2 : undefined,
       }}
-      className={`relative flex shrink-0 overflow-hidden rounded-md border text-left shadow-sm transition ${visitToneClass(schedule)}`}
+      className={`relative flex h-full min-h-[3rem] shrink-0 overflow-visible border text-left shadow-sm transition ${radiusClass} ${visitToneClass(schedule)}`}
     >
-      {schedule.case_owner && (
+      {bridge}
+      {schedule.case_owner && showHeader && (
         <span className="absolute right-0.5 top-0.5 z-10">
-          <CaseOwnerStamp name={schedule.case_owner} size={compact ? "sm" : "md"} />
+          <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
         </span>
       )}
-      <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="min-w-0">
-        <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
-          {schedule.is_tentative && (
-            <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
-          )}
-          {scheduleTitle(schedule)}
-        </div>
+      <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="min-w-0 overflow-hidden">
+        {showHeader && (
+          <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
+            {schedule.is_tentative && (
+              <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
+            )}
+            {scheduleTitle(schedule)}
+          </div>
+        )}
         {seriesText && (
           <div
             className={`${gapTop} text-[12px] font-bold text-slate-700 ${clamp1}`}
-            style={{ borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`, paddingLeft: 4 }}
+            style={{ borderLeft: `4px solid ${accent}`, paddingLeft: 4 }}
           >
             {seriesText}
           </div>
         )}
-        {requester && (
+        {!showHeader && (
+          <div className={`text-[12px] font-bold text-slate-600 ${clamp1}`}>
+            {seriesLabel(schedule) ?? "続き"}
+          </div>
+        )}
+        {showHeader && requester && (
           <div className={`${gapTop} text-[13px] text-slate-600 ${PLACE_TEXT} ${clamp1}`}>依頼者：{requester}</div>
         )}
         {schedule.equipment_name && (

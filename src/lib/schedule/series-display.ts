@@ -33,13 +33,26 @@ export function seriesLabel(
   return `連続 ${position.index}/${position.length}日目・続き`;
 }
 
-/** 同じ複数日予定を、日をまたいでも同じ印で見分けられるようにする */
-export function seriesAccent(seriesId: string | null | undefined): string | null {
-  if (!seriesId) return null;
-  const palette = ["#7c6a9a", "#a08b6a", "#b08978", "#6d8aa8"];
+const SERIES_ACCENTS = ["#7c6a9a", "#a08b6a", "#b08978", "#6d8aa8"] as const;
+/** Edge 83 でも使える淡い背景（color-mix は使わない） */
+const SERIES_SOFT_BACKGROUNDS = ["#f3f0f7", "#f7f3ea", "#f8f1ea", "#eef3f7"] as const;
+
+function seriesToneIndex(seriesId: string): number {
   let hash = 0;
   for (let index = 0; index < seriesId.length; index++) {
     hash = (hash * 31 + seriesId.charCodeAt(index)) >>> 0;
   }
-  return palette[hash % palette.length];
+  return hash % SERIES_ACCENTS.length;
+}
+
+/** 同じ複数日予定を、日をまたいでも同じ印で見分けられるようにする */
+export function seriesAccent(seriesId: string | null | undefined): string | null {
+  if (!seriesId) return null;
+  return SERIES_ACCENTS[seriesToneIndex(seriesId)] ?? null;
+}
+
+/** 複数日予定の統一された淡い背景色 */
+export function seriesSoftBackground(seriesId: string | null | undefined): string | null {
+  if (!seriesId) return null;
+  return SERIES_SOFT_BACKGROUNDS[seriesToneIndex(seriesId)] ?? null;
 }
