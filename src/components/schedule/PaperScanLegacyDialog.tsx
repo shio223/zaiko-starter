@@ -317,17 +317,17 @@ export function PaperScanLegacyDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      className="app-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="paper-scan-title"
       onClick={handleBackdropClick}
     >
       <div
-        className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-5xl sm:rounded-2xl"
+        className="app-modal-panel sm:max-w-5xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="app-modal-header flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <h2 id="paper-scan-title" className="text-2xl font-bold sm:text-3xl">
             紙の予定を読み取る
           </h2>
@@ -341,7 +341,7 @@ export function PaperScanLegacyDialog({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="app-modal-body px-5 py-5">
           <input
             ref={cameraInputRef}
             type="file"
@@ -398,7 +398,7 @@ export function PaperScanLegacyDialog({
                   <img
                     src={image.url}
                     alt="選んだ紙の写真"
-                    className={`h-auto w-full object-contain ${step === "result" ? "max-h-[50dvh] lg:max-h-[70dvh]" : "max-h-[55dvh]"}`}
+                    className={`h-auto w-full object-contain ${step === "result" ? "paper-scan-preview-result" : "paper-scan-preview-tall"}`}
                     onError={() =>
                       setError("この画像は表示できませんでした。別の写真を選んでください。")
                     }
@@ -673,7 +673,7 @@ export function PaperScanLegacyDialog({
         </div>
 
         {step !== "select" && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
+          <div className="app-modal-footer flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
             {(step === "preview" || step === "recognizing") && (
               <>
                 <button

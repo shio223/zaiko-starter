@@ -115,7 +115,7 @@ export function DayOffDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      className="app-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="day-off-dialog-title"
@@ -126,17 +126,17 @@ export function DayOffDialog({
       }}
     >
       <div
-        className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-2xl sm:rounded-2xl"
+        className="app-modal-panel sm:max-w-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="border-b-4 border-red-300 bg-red-50 px-5 py-4 sm:rounded-t-2xl">
+        <div className="app-modal-header border-b-4 border-red-300 bg-red-50 px-5 py-4 sm:rounded-t-2xl">
           <h2 id="day-off-dialog-title" className="text-2xl font-bold text-red-800 sm:text-3xl">
             休み希望
           </h2>
           <p className="mt-1 text-xl text-slate-700">{formatFullDate(date)}</p>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="app-modal-body px-5 py-5">
           <p className="mb-3 text-base text-slate-600">
             休み希望を出した人を選んでください（複数選べます）。時間帯は終日・AM・PMから選べます。予定の有無に関係なく、日付ごとに保存されます。
           </p>
@@ -229,7 +229,7 @@ export function DayOffDialog({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
+        <div className="app-modal-footer flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
           <button
             type="button"
             onClick={save}

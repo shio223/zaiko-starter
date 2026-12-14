@@ -73,7 +73,7 @@ export function DayNoteDialog({ date, note, onClose, onChanged }: DayNoteDialogP
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      className="app-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="day-note-dialog-title"
@@ -84,17 +84,17 @@ export function DayNoteDialog({ date, note, onClose, onChanged }: DayNoteDialogP
       }}
     >
       <div
-        className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-2xl sm:rounded-2xl"
+        className="app-modal-panel sm:max-w-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="border-b-4 border-slate-300 bg-slate-100 px-5 py-4 sm:rounded-t-2xl">
+        <div className="app-modal-header border-b-4 border-slate-300 bg-slate-100 px-5 py-4 sm:rounded-t-2xl">
           <h2 id="day-note-dialog-title" className="text-2xl font-bold text-slate-900 sm:text-3xl">
             この日の備考
           </h2>
           <p className="mt-1 text-xl text-slate-700">{formatFullDate(date)}</p>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="app-modal-body px-5 py-5">
           <label htmlFor="day-note-text" className="mb-2 block text-base text-slate-600">
             車検、使用不可のトラック、社内行事など、この日全体に関わることを書けます（複数行OK）。個別の予定の備考とは別です。
           </label>
@@ -142,7 +142,7 @@ export function DayNoteDialog({ date, note, onClose, onChanged }: DayNoteDialogP
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
+        <div className="app-modal-footer flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
           <button
             type="button"
             onClick={save}

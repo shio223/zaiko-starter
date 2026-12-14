@@ -125,7 +125,7 @@ export function MemberAssignDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      className="app-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="member-assign-title"
@@ -136,17 +136,17 @@ export function MemberAssignDialog({
       }}
     >
       <div
-        className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl"
+        className="app-modal-panel sm:max-w-3xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="border-b border-slate-200 px-5 py-4">
+        <div className="app-modal-header border-b border-slate-200 px-5 py-4">
           <h2 id="member-assign-title" className="text-2xl font-bold sm:text-3xl">
             担当者を選ぶ
           </h2>
           <p className="mt-1 break-words text-xl text-slate-700">{placeLabel(schedule)}</p>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="app-modal-body px-5 py-5">
           {choices.length === 0 ? (
             <p className="text-lg text-slate-600">社員マスタがありません。</p>
           ) : (
@@ -195,7 +195,7 @@ export function MemberAssignDialog({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
+        <div className="app-modal-footer flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
           <button
             type="button"
             onClick={() => void save()}

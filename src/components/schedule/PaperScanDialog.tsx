@@ -878,7 +878,7 @@ export function PaperScanDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      className="app-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="paper-scan-title"
@@ -889,10 +889,10 @@ export function PaperScanDialog({
       }}
     >
       <div
-        className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-6xl sm:rounded-2xl"
+        className="app-modal-panel sm:max-w-6xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="app-modal-header flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <h2 id="paper-scan-title" className="text-2xl font-bold sm:text-3xl">
             紙の予定を読み取る
           </h2>
@@ -907,7 +907,7 @@ export function PaperScanDialog({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="app-modal-body px-5 py-5">
           {fileInputs}
           {cameraOpen && (
             <CameraCapture
@@ -1567,7 +1567,7 @@ export function PaperScanDialog({
         </div>
 
         {phase.kind === "result" && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
+          <div className="app-modal-footer flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
             <button
               type="button"
               onClick={() => libraryInputRef.current?.click()}

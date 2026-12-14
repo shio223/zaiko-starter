@@ -115,7 +115,7 @@ export function EmergencyDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      className="app-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="emergency-dialog-title"
@@ -126,10 +126,10 @@ export function EmergencyDialog({
       }}
     >
       <div
-        className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl"
+        className="app-modal-panel sm:max-w-3xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="border-b-4 border-orange-400 bg-orange-50 px-5 py-4 sm:rounded-t-2xl">
+        <div className="app-modal-header border-b-4 border-orange-400 bg-orange-50 px-5 py-4 sm:rounded-t-2xl">
           <h2 id="emergency-dialog-title" className="text-2xl font-bold text-orange-900 sm:text-3xl">
             突発対応
           </h2>
@@ -138,7 +138,7 @@ export function EmergencyDialog({
           </p>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+        <div className="app-modal-body space-y-5 px-5 py-5">
           <div>
             <label htmlFor="emergency-site" className={LABEL_CLASS}>
               突発対応先（出頭先）
@@ -273,7 +273,7 @@ export function EmergencyDialog({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
+        <div className="app-modal-footer flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
           <button
             type="button"
             onClick={save}

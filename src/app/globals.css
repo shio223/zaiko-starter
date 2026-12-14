@@ -62,6 +62,154 @@ body {
 }
 
 /*
+ * 共通モーダル（予定追加・編集など）
+ * Windows / Edge 83 で flex 子が max-height を無視してはみ出すのを防ぐ。
+ * - パネルに min-height:0 + overflow:hidden
+ * - 中央だけ overflow-y:scroll（スクロールバーを常時確保）
+ * - ヘッダー／フッターは flex-shrink:0 で固定
+ * dvh / scrollbar-gutter など新仕様だけには依存しない。
+ */
+.app-modal-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 50;
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-align: end;
+  -ms-flex-align: end;
+  align-items: flex-end;
+  -webkit-box-pack: center;
+  -ms-flex-pack: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+@media (min-width: 640px) {
+  .app-modal-overlay {
+    -webkit-box-align: center;
+    -ms-flex-align: center;
+    align-items: center;
+    padding: 16px;
+  }
+}
+
+.app-modal-panel {
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-orient: vertical;
+  -webkit-box-direction: normal;
+  -ms-flex-direction: column;
+  flex-direction: column;
+  width: 100%;
+  -webkit-box-flex: 0;
+  -ms-flex: 0 1 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  max-height: 100vh;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+  box-sizing: border-box;
+}
+
+@supports (max-height: 100dvh) {
+  .app-modal-panel {
+    max-height: 100dvh;
+  }
+}
+
+@media (min-width: 640px) {
+  .app-modal-panel {
+    max-height: 94vh;
+    border-radius: 16px;
+  }
+
+  @supports (max-height: 94dvh) {
+    .app-modal-panel {
+      max-height: 94dvh;
+    }
+  }
+}
+
+.app-modal-header {
+  -webkit-box-flex: 0;
+  -ms-flex: 0 0 auto;
+  flex: 0 0 auto;
+  -ms-flex-negative: 0;
+  flex-shrink: 0;
+}
+
+.app-modal-body {
+  -webkit-box-flex: 1;
+  -ms-flex: 1 1 auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.app-modal-body::-webkit-scrollbar {
+  width: 12px;
+}
+
+.app-modal-body::-webkit-scrollbar-track {
+  background: #e2e8f0;
+}
+
+.app-modal-body::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 6px;
+}
+
+.paper-scan-preview-tall {
+  max-height: 55vh;
+}
+@supports (max-height: 55dvh) {
+  .paper-scan-preview-tall {
+    max-height: 55dvh;
+  }
+}
+.paper-scan-preview-result {
+  max-height: 50vh;
+}
+@supports (max-height: 50dvh) {
+  .paper-scan-preview-result {
+    max-height: 50dvh;
+  }
+}
+@media (min-width: 1024px) {
+  .paper-scan-preview-result {
+    max-height: 70vh;
+  }
+  @supports (max-height: 70dvh) {
+    .paper-scan-preview-result {
+      max-height: 70dvh;
+    }
+  }
+}
+
+.app-modal-footer {
+  -webkit-box-flex: 0;
+  -ms-flex: 0 0 auto;
+  flex: 0 0 auto;
+  -ms-flex-negative: 0;
+  flex-shrink: 0;
+  background: #fff;
+}
+
+/*
  * ログイン画面（/login）— 共通トップと同系の業務用スタイル
  */
 .auth-login-page {
@@ -831,18 +979,37 @@ body {
 
 .dialog-overlay {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 50;
+  display: -webkit-box;
+  display: -ms-flexbox;
   display: flex;
+  -webkit-box-align: center;
+  -ms-flex-align: center;
   align-items: center;
+  -webkit-box-pack: center;
+  -ms-flex-pack: center;
   justify-content: center;
+  box-sizing: border-box;
   background: rgba(0, 0, 0, 0.4);
   padding: 16px;
+  overflow: hidden;
 }
 
 .dialog-panel {
   width: 100%;
   max-width: 420px;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  max-height: 94vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
 }
 
 /* 業務用バーコード読取画面（スマホ縦向き） */

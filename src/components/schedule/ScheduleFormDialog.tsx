@@ -390,13 +390,13 @@ export function ScheduleFormDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      className="app-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="schedule-dialog-title"
     >
-      <div className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+      <div className="app-modal-panel sm:max-w-3xl">
+        <div className="app-modal-header flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <h2 id="schedule-dialog-title" className="text-2xl font-bold sm:text-3xl">
             {readOnly ? "予定の詳細" : editing ? "予定を見る・直す" : "予定を追加"}
           </h2>
@@ -410,9 +410,11 @@ export function ScheduleFormDialog({
           </button>
         </div>
 
+        {/* fieldset はスクロール容器にしない（Windows / Edge で flex+overflow が効かないため） */}
+        <div className="app-modal-body px-4 py-4 sm:px-5 sm:py-5">
         <fieldset
           disabled={readOnly}
-          className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain border-0 p-0 px-4 py-4 disabled:opacity-100 sm:px-5 sm:py-5"
+          className="m-0 min-w-0 space-y-5 border-0 p-0 disabled:opacity-100"
         >
           {readOnly && (
             <p className="rounded-xl bg-slate-100 px-4 py-3 text-lg font-bold text-slate-700">
@@ -1019,8 +1021,9 @@ export function ScheduleFormDialog({
             </section>
           </div>
         </fieldset>
+        </div>
 
-        <div className="border-t-2 border-slate-200 bg-white px-4 py-4 sm:px-5">
+        <div className="app-modal-footer border-t-2 border-slate-200 px-4 py-4 sm:px-5">
           {error && (
             <p className="mb-3 rounded-xl border-2 border-red-200 bg-red-50 px-4 py-3 text-lg font-bold text-red-800" role="alert">
               {error}
