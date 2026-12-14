@@ -84,8 +84,11 @@ const BOUNDS = {
 
 const STAGE_ASPECT = 2; // width / height
 const STAGE_CHROME_RESERVE_PX = 185;
+const STAGE_CHROME_RESERVE_MOBILE_PX = 140;
 const STAGE_MAX_WIDTH_PX = 1140;
 const STAGE_MIN_WIDTH_PX = 280;
+/** スマホ（短い辺）ではステージと車両を大きくする */
+const MOBILE_SHORTEST_MAX = 640;
 
 const TAP_MOVE_THRESHOLD_PX = 8;
 const DRIVE_DURATION_MS = 420;
@@ -146,12 +149,30 @@ function viewportSize(): { width: number; height: number } {
   return { width, height };
 }
 
-/** CSS min()/max()/dvh/aspect-ratio に依存しないステージ寸法 */
-function computeStageSize(): { width: number; height: number } {
+function isMobileLockLayout(): boolean {
   const { width: vw, height: vh } = viewportSize();
-  // 左右 padding（px-2 / sm:px-5）分を差し引く
-  const byViewport = vw - 40;
-  const byHeight = (vh - STAGE_CHROME_RESERVE_PX) * STAGE_ASPECT;
+  const shortest = Math.min(vw, vh);
+  if (shortest <= MOBILE_SHORTEST_MAX) return true;
+  try {
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: coarse)").matches &&
+      shortest <= 900
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** CSS min()/max()/dvh/aspect-ratio に依存しないステージ寸法 */
+function computeStageSize(): { width: number; height: number; mobile: boolean } {
+  const { width: vw, height: vh } = viewportSize();
+  const mobile = isMobileLockLayout();
+  // スマホは左右余白を最小にして幅を最大限使う。PC/iPad は従来どおり。
+  const sidePad = mobile ? 8 : 40;
+  const chrome = mobile ? STAGE_CHROME_RESERVE_MOBILE_PX : STAGE_CHROME_RESERVE_PX;
+  const byViewport = vw - sidePad;
+  const byHeight = (vh - chrome) * STAGE_ASPECT;
   const width = Math.max(
     STAGE_MIN_WIDTH_PX,
     Math.min(byViewport, STAGE_MAX_WIDTH_PX, byHeight)
@@ -160,6 +181,7 @@ function computeStageSize(): { width: number; height: number } {
   return {
     width: Math.round(width),
     height: Math.round(height),
+    mobile,
   };
 }
 
@@ -224,8 +246,10 @@ export function ForkliftLockPrototype({
   const usePointerRef = useRef(true);
   const verifyInFlightRef = useRef(false);
   const endDragListenersRef = useRef<(() => void) | null>(null);
+  /** ピンチ（2本指）とドラッグの干渉防止 */
+  const activePointersRef = useRef(new Set<number>());
 
-  const [stageSize, setStageSize] = useState({ width: 640, height: 320 });
+  const [stageSize, setStageSize] = useState({ width: 640, height: 320, mobile: false });
   const [viewportMinHeight, setViewportMinHeight] = useState("100vh");
   const [positions, setPositions] = useState<Record<VehicleId, Point>>(initialPositions);
   const positionsRef = useRef(positions);
@@ -304,6 +328,10 @@ export function ForkliftLockPrototype({
     const onResize = () => refreshStageSize();
     window.addEventListener("resize", onResize);
     window.addEventListener("orientationchange", onResize);
+    // ピンチズーム後もステージ寸法・正規化座標を合わせる
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", onResize);
+    vv?.addEventListener("scroll", onResize);
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
@@ -314,6 +342,8 @@ export function ForkliftLockPrototype({
     return () => {
       window.removeEventListener("resize", onResize);
       window.removeEventListener("orientationchange", onResize);
+      vv?.removeEventListener("resize", onResize);
+      vv?.removeEventListener("scroll", onResize);
       ro?.disconnect();
     };
   }, [refreshStageSize]);
@@ -737,6 +767,14 @@ export function ForkliftLockPrototype({
   ) => {
     if (!usePointerRef.current) return;
     if (event.button !== 0 && event.pointerType === "mouse") return;
+    activePointersRef.current.add(event.pointerId);
+    // 2本指以上はピンチズーム優先（ドラッグ開始しない／既存ドラッグは取消）
+    if (activePointersRef.current.size > 1) {
+      if (dragStateRef.current && !dragStateRef.current.finishing) {
+        finishDrag(true);
+      }
+      return;
+    }
     event.stopPropagation();
     event.preventDefault();
     beginDragOnVehicle(
@@ -753,6 +791,12 @@ export function ForkliftLockPrototype({
     event: React.PointerEvent<HTMLButtonElement>
   ) => {
     if (!usePointerRef.current) return;
+    if (activePointersRef.current.size > 1) {
+      if (dragStateRef.current && !dragStateRef.current.finishing) {
+        finishDrag(true);
+      }
+      return;
+    }
     const drag = dragStateRef.current;
     if (!drag || drag.finishing) return;
     if (drag.pointerId !== event.pointerId) return;
@@ -766,6 +810,7 @@ export function ForkliftLockPrototype({
     event: React.PointerEvent<HTMLButtonElement>
   ) => {
     if (!usePointerRef.current) return;
+    activePointersRef.current.delete(event.pointerId);
     const drag = dragStateRef.current;
     if (!drag || drag.finishing) return;
     if (drag.pointerId !== event.pointerId) return;
@@ -788,6 +833,7 @@ export function ForkliftLockPrototype({
     event: React.PointerEvent<HTMLButtonElement>
   ) => {
     if (!usePointerRef.current) return;
+    activePointersRef.current.delete(event.pointerId);
     const drag = dragStateRef.current;
     if (!drag || drag.finishing) return;
     if (drag.pointerId !== event.pointerId) return;
@@ -908,18 +954,38 @@ export function ForkliftLockPrototype({
           </AdminLogoTap>
         </div>
       )}
-      <header className="z-10 flex w-full max-w-4xl flex-col items-center px-4 pt-5 pb-2 text-center [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-1">
-        <p className="text-xl font-bold tracking-wide text-[#5a4e3f] sm:text-2xl [@media(max-height:500px)]:text-base">
+      <header
+        className={`z-10 flex w-full max-w-4xl flex-col items-center text-center ${
+          stageSize.mobile
+            ? "px-2 pt-2 pb-1"
+            : "px-4 pt-5 pb-2 [@media(max-height:500px)]:pt-2 [@media(max-height:500px)]:pb-1"
+        }`}
+      >
+        <p
+          className={`font-bold tracking-wide text-[#5a4e3f] ${
+            stageSize.mobile
+              ? "text-base"
+              : "text-xl sm:text-2xl [@media(max-height:500px)]:text-base"
+          }`}
+        >
           お疲れ様です！
         </p>
-        <h1 className="mt-1 text-lg font-bold leading-snug text-[#3a3127] sm:text-2xl md:text-[26px] [@media(max-height:500px)]:mt-0.5 [@media(max-height:500px)]:text-base">
+        <h1
+          className={`mt-1 font-bold leading-snug text-[#3a3127] ${
+            stageSize.mobile
+              ? "text-sm"
+              : "text-lg sm:text-2xl md:text-[26px] [@media(max-height:500px)]:mt-0.5 [@media(max-height:500px)]:text-base"
+          }`}
+        >
           いつもの位置に戻してください。
         </h1>
       </header>
 
       <section
         aria-label="会社の建物"
-        className="flex w-full flex-1 flex-col items-center justify-center px-2 py-1 sm:px-5"
+        className={`flex w-full flex-1 flex-col items-center justify-center py-1 ${
+          stageSize.mobile ? "px-1" : "px-2 sm:px-5"
+        }`}
       >
         <div
           ref={stageRef}
@@ -975,18 +1041,20 @@ export function ForkliftLockPrototype({
             const bob = driving || dragging ? bobOffsetPx : 0;
             const zIndex = activeId === vehicle.id ? 24 : 20;
             const src = `${assetBase}/${VEHICLE_FILES[vehicle.id]}`;
-            // 旧 CSS max(minPx, pct%) と同等（pct はヒット領域基準＝従来の包含ブロック）
+            // スマホは見た目・タッチ判定を拡大（正規化座標・判定ロジックは変更しない）
+            const sizeBoost = stageSize.mobile ? 1.55 : 1;
+            const hitBoost = stageSize.mobile ? 1.75 : 1;
             const hitW = Math.max(
-              vehicle.hitMinPx,
-              (vehicle.hitWidthPct / 100) * stageSize.width
+              vehicle.hitMinPx * hitBoost,
+              (vehicle.hitWidthPct / 100) * stageSize.width * hitBoost
             );
             const hitH = Math.max(
-              vehicle.hitMinPx,
-              (vehicle.hitHeightPct / 100) * stageSize.height
+              vehicle.hitMinPx * hitBoost,
+              (vehicle.hitHeightPct / 100) * stageSize.height * hitBoost
             );
             const visualW = Math.max(
-              vehicle.visualMinPx,
-              (vehicle.visualWidthPct / 100) * hitW
+              vehicle.visualMinPx * sizeBoost,
+              (vehicle.visualWidthPct / 100) * hitW * (stageSize.mobile ? 1.15 : 1)
             );
 
             return (

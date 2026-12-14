@@ -25,7 +25,10 @@ export function stampBoxForTicketWidth(width: number, boardWidth?: number | null
     if (width <= 100) return 24;
     return 28;
   }
-  if (width <= 130) return 34;
+  // iPad の「小」など狭いチケット幅ではハンコも追従して文字と重ならないようにする
+  if (width <= 96) return 26;
+  if (width <= 120) return 30;
+  if (width <= 140) return 34;
   if (width <= 160) return 34;
   return 44;
 }

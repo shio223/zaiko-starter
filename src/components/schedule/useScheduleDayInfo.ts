@@ -24,10 +24,10 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
         return;
       }
       setDayOffRequests((current) =>
-        JSON.stringify(current) === JSON.stringify(result.dayOffRequests) ? current : result.dayOffRequests
+        sameDayOffList(current, result.dayOffRequests) ? current : result.dayOffRequests
       );
       setDayNotes((current) =>
-        JSON.stringify(current) === JSON.stringify(result.dayNotes) ? current : result.dayNotes
+        sameDayNoteList(current, result.dayNotes) ? current : result.dayNotes
       );
       setSupported(result.supported);
       setError(null);
@@ -73,4 +73,34 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
   );
 
   return { dayOffByDate, dayOffPeriodByDate, noteByDate, supported, error, reload };
+}
+
+function sameDayOffList(a: DayOffRequest[], b: DayOffRequest[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.member_id !== right.member_id ||
+      left.request_date !== right.request_date ||
+      left.period !== right.period
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameDayNoteList(a: ScheduleDayNote[], b: ScheduleDayNote[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (left.note_date !== right.note_date || left.note !== right.note) {
+      return false;
+    }
+  }
+  return true;
 }

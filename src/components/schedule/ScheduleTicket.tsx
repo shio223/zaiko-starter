@@ -25,6 +25,13 @@ type ScheduleTicketProps = {
   rowPad?: number;
   /** 月間ボードの表示幅。スマホだけハンコを小さくするのに使う */
   boardWidth?: number | null;
+  /**
+   * month = 月間の簡素表示（機器名・依頼者・時刻は出さない）。
+   * full = 詳細寄りの表示（既定）。
+   */
+  variant?: "full" | "month";
+  /** 表示サイズ「小」のときなど、カード内文字の等倍基準を広げる（小さく見える） */
+  fullSizeWidth?: number;
 };
 
 const PLACE_TICKET_COLORS: Record<Exclude<ScheduleEntryType, "visit">, string> = {
@@ -36,7 +43,7 @@ const PLACE_TICKET_COLORS: Record<Exclude<ScheduleEntryType, "visit">, string> =
 };
 
 /** この幅（px）以上は、これまでと同じ大きさ（等倍）。これより狭いときは、カード全体を縮小する */
-const FULL_SIZE_WIDTH = 150;
+const DEFAULT_FULL_SIZE_WIDTH = 150;
 /**
  * 縮小率の下限。これより小さくはしない（実際の文字は 見出し約4.2px・詳細約3.6px まで）。
  * 下限に達したあとは、カードの中身の幅を広げて（その分だけ折り返しを減らして）収める。
@@ -56,8 +63,9 @@ type TicketScale = {
  * カード幅から縮小率を決める。文字・行間・余白・作業内容ラベルを含むカード全体を、同じ率で縮める
  * （横幅だけを縮めて折り返す方式にしない）。幅と高さが連動し、正方形に近い形になる。
  */
-export function ticketScaleFor(width: number): TicketScale {
-  const scale = Math.min(1, Math.max(MIN_SCALE, width / FULL_SIZE_WIDTH));
+export function ticketScaleFor(width: number, fullSizeWidth = DEFAULT_FULL_SIZE_WIDTH): TicketScale {
+  const basis = Math.max(80, fullSizeWidth);
+  const scale = Math.min(1, Math.max(MIN_SCALE, width / basis));
   return { scale, designWidth: width / scale, compact: scale < 1 };
 }
 
@@ -83,7 +91,10 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   showHeader = true,
   rowPad = 0,
   boardWidth = null,
+  variant = "full",
+  fullSizeWidth = DEFAULT_FULL_SIZE_WIDTH,
 }: ScheduleTicketProps) {
+  const monthView = variant === "month";
   const sharedNames = members.map((member) => member.name).join("・");
   const memberById = new Map(members.map((member) => [member.id, member.name]));
   const dual = hasDualEquipment(schedule);
@@ -96,7 +107,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       : sharedNames;
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
   const requester = scheduleRequesterNote(schedule);
-  const { scale, designWidth, compact } = ticketScaleFor(width);
+  const { scale, designWidth, compact } = ticketScaleFor(width, fullSizeWidth);
 
   const clamp1 = compact ? "line-clamp-1" : "";
   const clamp2 = compact ? "line-clamp-2" : "";
@@ -106,8 +117,8 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   const innerStyle = {
     zoom: scale,
     width: designWidth,
-    padding: compact ? "4px 5px" : "6px 8px",
-    lineHeight: compact ? 1.2 : 1.3,
+    padding: monthView ? (compact ? "3px 4px" : "4px 5px") : compact ? "4px 5px" : "6px 8px",
+    lineHeight: compact || monthView ? 1.15 : 1.3,
   } as const;
 
   const seriesText = showHeader ? seriesLabel(schedule) : null;
@@ -170,7 +181,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         )}
         <div style={{ ...innerStyle, paddingRight: stampPad || innerStyle.padding }} className="min-w-0 overflow-hidden">
           {showHeader && (
-            <div className={`text-[15px] font-bold ${PLACE_TEXT} ${clamp2}`}>
+            <div className={`text-[15px] font-bold ${PLACE_TEXT} ${monthView ? "break-words" : clamp2}`}>
               {schedule.is_tentative && (
                 <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
               )}
@@ -181,7 +192,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
           )}
           {seriesText && (
             <div
-              className={`mt-0.5 text-[12px] font-bold text-slate-700 ${clamp1}`}
+              className={`mt-0.5 text-[12px] font-bold text-slate-700 ${monthView ? "break-words" : clamp1}`}
               style={{ borderLeft: `4px solid ${accent}`, paddingLeft: 4 }}
             >
               {seriesText}
@@ -192,7 +203,9 @@ export const ScheduleTicket = memo(function ScheduleTicket({
               {seriesLabel(schedule) ?? "続き"}
             </div>
           )}
-          {timeRange && <div className={`mt-0.5 text-[13px] text-slate-600 ${clamp1}`}>{timeRange}</div>}
+          {!monthView && timeRange && (
+            <div className={`mt-0.5 text-[13px] text-slate-600 ${clamp1}`}>{timeRange}</div>
+          )}
           {!showHeader && sharedNames && (
             <div className={`mt-0.5 text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
               担当：{sharedNames}
@@ -210,7 +223,11 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   const body = (
     <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="relative z-[2] min-w-0 overflow-hidden">
       {showHeader && (
-        <div className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
+        <div
+          className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${
+            monthView ? "break-words [overflow-wrap:anywhere]" : clamp2
+          }`}
+        >
           {schedule.is_tentative && (
             <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
           )}
@@ -230,25 +247,41 @@ export const ScheduleTicket = memo(function ScheduleTicket({
           {seriesLabel(schedule) ?? "続き"}
         </div>
       )}
-      {showHeader && requester && (
+      {showHeader && !monthView && requester && (
         <div className={`${gapTop} text-[13px] text-slate-600 ${PLACE_TEXT} ${clamp1}`}>依頼者：{requester}</div>
       )}
       {dual ? (
-        <>
-          {(schedule.equipment_name || schedule.inspection_type) && (
-            <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
-              <span className="font-bold">1:</span>{" "}
-              {[schedule.equipment_name, schedule.inspection_type].filter(Boolean).join(" / ")}
-            </div>
-          )}
-          {(schedule.equipment_name_2 || schedule.inspection_type_2) && (
-            <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
-              <span className="font-bold">2:</span>{" "}
-              {[schedule.equipment_name_2, schedule.inspection_type_2].filter(Boolean).join(" / ")}
-            </div>
-          )}
-        </>
+        monthView ? (
+          <>
+            {schedule.inspection_type && (
+              <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
+                <span className="font-bold">1:</span> {schedule.inspection_type}
+              </div>
+            )}
+            {schedule.inspection_type_2 && (
+              <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
+                <span className="font-bold">2:</span> {schedule.inspection_type_2}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {(schedule.equipment_name || schedule.inspection_type) && (
+              <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
+                <span className="font-bold">1:</span>{" "}
+                {[schedule.equipment_name, schedule.inspection_type].filter(Boolean).join(" / ")}
+              </div>
+            )}
+            {(schedule.equipment_name_2 || schedule.inspection_type_2) && (
+              <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
+                <span className="font-bold">2:</span>{" "}
+                {[schedule.equipment_name_2, schedule.inspection_type_2].filter(Boolean).join(" / ")}
+              </div>
+            )}
+          </>
+        )
       ) : (
+        !monthView &&
         schedule.equipment_name && (
           <div className={`${gapTop} text-[13px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
             機器：{schedule.equipment_name}
@@ -258,8 +291,8 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       {schedule.red_note && (
         <div className={`${gapTop} text-sm font-bold text-red-600 ${PLACE_TEXT} ${clampSmall}`}>{schedule.red_note}</div>
       )}
-      {!dual && (schedule.inspection_type || timeRange) && (
-        <div className={`${compact ? "mt-0.5" : "mt-1"} flex flex-wrap items-center gap-x-1.5 gap-y-0.5`}>
+      {!dual && (schedule.inspection_type || (!monthView && timeRange)) && (
+        <div className={`${compact || monthView ? "mt-0.5" : "mt-1"} flex flex-wrap items-center gap-x-1.5 gap-y-0.5`}>
           {schedule.inspection_type && (
             <span
               className={`min-w-0 max-w-full rounded bg-sky-700 px-1.5 text-[13px] font-bold text-white ${PLACE_TEXT} ${clamp1}`}
@@ -267,13 +300,13 @@ export const ScheduleTicket = memo(function ScheduleTicket({
               {schedule.inspection_type}
             </span>
           )}
-          {timeRange && <span className="text-[13px] text-slate-700">{timeRange}</span>}
+          {!monthView && timeRange && <span className="text-[13px] text-slate-700">{timeRange}</span>}
         </div>
       )}
-      {dual && timeRange && (
+      {!monthView && dual && timeRange && (
         <div className={`${gapTop} text-[13px] text-slate-700 ${clamp1}`}>{timeRange}</div>
       )}
-      <div className={`${compact ? "mt-0.5" : "mt-1"} text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
+      <div className={`${compact || monthView ? "mt-0.5" : "mt-1"} text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
         {dual && schedule.equipment2_member_ids.length > 0 ? (
           <>
             <span className="block">1担当：{sharedNames || "未定"}</span>

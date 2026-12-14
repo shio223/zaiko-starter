@@ -153,6 +153,9 @@ function toSchedule(row: ScheduleRow): Schedule {
 
 const inflightSchedules = new Map<string, Promise<Schedule[]>>();
 let inflightMembers: Promise<ScheduleMember[]> | null = null;
+/** 社員マスタは画面遷移で変わりにくいので短時間再利用（最新性は silent 以外で再取得） */
+const MEMBERS_TTL_MS = 60_000;
+let membersCache: { at: number; data: ScheduleMember[] } | null = null;
 
 // ------------------------------------------------------------
 // 社員マスタ
@@ -173,18 +176,32 @@ async function readBffJson<T>(res: Response): Promise<T> {
 }
 
 /** 表示順で取得（非表示の人も含む。過去の予定に名前を出すため） */
-export async function fetchScheduleMembers(): Promise<ScheduleMember[]> {
+export async function fetchScheduleMembers(options?: {
+  /** true のとき TTL 内のキャッシュを使う（自動更新・再遷移向け） */
+  allowCache?: boolean;
+}): Promise<ScheduleMember[]> {
+  const allowCache = options?.allowCache !== false;
+  if (allowCache && membersCache && Date.now() - membersCache.at < MEMBERS_TTL_MS) {
+    return membersCache.data;
+  }
   if (inflightMembers) {
     return inflightMembers;
   }
   inflightMembers = (async () => {
     const res = await authedFetch("/api/bff/schedule-members");
     const body = await readBffJson<{ data: ScheduleMember[] }>(res);
-    return body.data ?? [];
+    const data = body.data ?? [];
+    membersCache = { at: Date.now(), data };
+    return data;
   })().finally(() => {
     inflightMembers = null;
   });
   return inflightMembers;
+}
+
+/** 社員マスタを書き換えたあとに呼ぶ（次の取得で最新を取る） */
+export function invalidateScheduleMembersCache(): void {
+  membersCache = null;
 }
 
 export async function createScheduleMember(
@@ -196,6 +213,7 @@ export async function createScheduleMember(
     body: JSON.stringify({ name: name.trim(), display_order: displayOrder }),
   });
   const body = await readBffJson<{ data: ScheduleMember }>(res);
+  invalidateScheduleMembersCache();
   return body.data;
 }
 
@@ -209,6 +227,7 @@ export async function updateScheduleMember(
     body: JSON.stringify(payload),
   });
   await readBffJson<{ ok: boolean }>(res);
+  invalidateScheduleMembersCache();
 }
 
 // ------------------------------------------------------------

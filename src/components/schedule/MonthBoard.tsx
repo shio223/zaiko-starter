@@ -4,10 +4,11 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import {
-  ScheduleFormDialog,
-  type ScheduleDialogTarget,
-} from "@/components/schedule/ScheduleFormDialog";
+import type { ScheduleDialogTarget } from "@/components/schedule/ScheduleFormDialog";
+const ScheduleFormDialog = dynamic(
+  () => import("@/components/schedule/ScheduleFormDialog").then((mod) => mod.ScheduleFormDialog),
+  { ssr: false }
+);
 import { DayNoteDialog } from "@/components/schedule/DayNoteDialog";
 import { DayOffDialog } from "@/components/schedule/DayOffDialog";
 const PaperScanDialog = dynamic(
@@ -37,24 +38,20 @@ import {
   weekdayLabel,
   weekdayOf,
 } from "@/lib/utils/schedule-date";
+import {
+  layoutForMonthDensity,
+  MONTH_DENSITY_LABELS,
+  readMonthDensity,
+  writeMonthDensity,
+  type MonthDensity,
+  type MonthDensityLayout,
+} from "@/lib/schedule/month-density";
 
 const NAV_BUTTON_CLASS =
   "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-4 text-xl font-bold text-slate-800 hover:bg-slate-50 active:bg-slate-100";
 
-/** 日付欄の幅（px）。横スクロールしても左に固定する */
-const DATE_COL_WIDTH = 80;
-/** 予定カードの幅の上限（px）。予定が少ない日でも、これより大きくはしない */
-const CARD_MAX_WIDTH = 208;
-/** 予定カードの幅の下限（px）。ここまで縮めても収まらないときだけ、横にスクロールする */
-const CARD_MIN_WIDTH = 30;
 /** 日付ごとの備考欄の計算に使う左右の余白（px）。備考欄の位置・大きさは変えない */
 const ROW_PADDING = 12;
-/** 画面幅がまだ分からないとき（初回表示）のカード幅 */
-const CARD_DEFAULT_WIDTH = 176;
-/** この画面幅（px）より狭いときは、余白と追加ボタンも詰める（スマホ・iPad縦） */
-const COMPACT_BELOW_WIDTH = 900;
-/** 休み希望を日付欄に並べる人数（これを超えたら「ほか○名」） */
-const DAY_OFF_VISIBLE = 3;
 
 type DayLayout = {
   /** カード1枚の幅（px） */
@@ -67,24 +64,53 @@ type DayLayout = {
   addWidth: number;
   /** 追加ボタンを縦書きにして詰めるか */
   compact: boolean;
+  ticketFullSizeWidth: number;
+  dateColWidth: number;
+  dayOffVisible: number;
+  rowMinHeightRem: number;
+  dateDayText: string;
+  dateWeekText: string;
+  dayOffNameText: string;
 };
 
 /**
  * その日のカード配置：画面の表示幅とその日の件数から、全件が横一列に収まるようにカード幅を決める。
  * 件数が多いほど（画面が狭いほど）細くなる。少ない日は上限で止め、必要以上に広げない。
  */
-export function dayLayoutFor(availableWidth: number | null, count: number): DayLayout {
-  const compact = availableWidth !== null && availableWidth < COMPACT_BELOW_WIDTH;
-  const gap = compact ? 2 : 6;
-  const pad = compact ? 2 : 6;
+export function dayLayoutFor(
+  availableWidth: number | null,
+  count: number,
+  densityLayout: MonthDensityLayout = layoutForMonthDensity("standard")
+): DayLayout {
+  const compact =
+    availableWidth !== null && availableWidth < densityLayout.compactBelowWidth;
+  const gap = compact ? densityLayout.gapCompact : densityLayout.gapComfort;
+  const pad = compact ? densityLayout.padCompact : densityLayout.padComfort;
   const addWidth = compact ? 26 : 36;
+  const base = {
+    gap,
+    pad,
+    addWidth,
+    compact,
+    ticketFullSizeWidth: densityLayout.ticketFullSizeWidth,
+    dateColWidth: densityLayout.dateColWidth,
+    dayOffVisible: densityLayout.dayOffVisible,
+    rowMinHeightRem: densityLayout.rowMinHeightRem,
+    dateDayText: densityLayout.dateDayText,
+    dateWeekText: densityLayout.dateWeekText,
+    dayOffNameText: densityLayout.dayOffNameText,
+  };
   if (availableWidth === null) {
-    return { cardWidth: CARD_DEFAULT_WIDTH, gap, pad, addWidth, compact };
+    return { ...base, cardWidth: densityLayout.cardDefaultWidth };
   }
   const n = Math.max(count, 1);
-  const room = availableWidth - DATE_COL_WIDTH - pad * 2 - addWidth - gap * n;
-  const cardWidth = Math.max(CARD_MIN_WIDTH, Math.min(CARD_MAX_WIDTH, Math.floor(room / n)));
-  return { cardWidth, gap, pad, addWidth, compact };
+  const room =
+    availableWidth - densityLayout.dateColWidth - pad * 2 - addWidth - gap * n;
+  const cardWidth = Math.max(
+    densityLayout.cardMinWidth,
+    Math.min(densityLayout.cardMaxWidth, Math.floor(room / n))
+  );
+  return { ...base, cardWidth };
 }
 
 function dayRowColors(date: string): { row: string; dateCell: string } {
@@ -151,6 +177,15 @@ export function MonthBoard() {
   /** 横スクロール枠の幅（カード幅の計算用） */
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [availableWidth, setAvailableWidth] = useState<number | null>(null);
+  const [density, setDensity] = useState<MonthDensity>("standard");
+  useEffect(() => {
+    setDensity(readMonthDensity());
+  }, []);
+  const densityLayout = useMemo(() => layoutForMonthDensity(density), [density]);
+  const setDensityAndPersist = useCallback((next: MonthDensity) => {
+    setDensity(next);
+    writeMonthDensity(next);
+  }, []);
   useEffect(() => {
     const element = scrollerRef.current;
     if (!element) {
@@ -221,7 +256,32 @@ export function MonthBoard() {
         </button>
         {loading && <span className="text-xl text-slate-500">読み込み中…</span>}
 
-        <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+          <div
+            className="flex items-center gap-1 rounded-xl border-2 border-slate-300 bg-white p-1"
+            role="group"
+            aria-label="表示サイズ"
+          >
+            <span className="hidden px-2 text-sm font-bold text-slate-600 sm:inline">表示サイズ</span>
+            {(Object.keys(MONTH_DENSITY_LABELS) as MonthDensity[]).map((key) => {
+              const selected = density === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setDensityAndPersist(key)}
+                  className={`min-h-12 rounded-lg px-3 text-lg font-bold ${
+                    selected
+                      ? "bg-sky-800 text-white"
+                      : "bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {MONTH_DENSITY_LABELS[key]}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() => setDialog({ date: defaultNewDate, entryType: "visit" })}
@@ -265,6 +325,7 @@ export function MonthBoard() {
               dayOffPeriods={dayOffPeriodByDate.get(date) ?? {}}
               note={noteByDate.get(date) ?? ""}
               availableWidth={availableWidth}
+              densityLayout={densityLayout}
               onOpen={(schedule) => setDialog({ schedule, date })}
               onAdd={() => setDialog({ date, entryType: "visit" })}
               onEditDayOff={() => setDayOffDate(date)}
@@ -332,6 +393,7 @@ type DayRowProps = {
   /** この日の共通備考（無ければ空文字） */
   note: string;
   availableWidth: number | null;
+  densityLayout: MonthDensityLayout;
   onOpen: (schedule: Schedule) => void;
   onAdd: () => void;
   onEditDayOff: () => void;
@@ -348,18 +410,19 @@ const DayRow = memo(function DayRow({
   dayOffPeriods,
   note,
   availableWidth,
+  densityLayout,
   onOpen,
   onAdd,
   onEditDayOff,
   onEditNote,
 }: DayRowProps) {
   const colors = dayRowColors(date);
-  const layout = dayLayoutFor(availableWidth, laneCount);
+  const layout = dayLayoutFor(availableWidth, laneCount, densityLayout);
   const dayOffMembers = dayOffIds
     .map((id) => memberById.get(id))
     .filter((member): member is ScheduleMember => Boolean(member))
     .sort(compareMembers);
-  const shownDayOff = dayOffMembers.slice(0, DAY_OFF_VISIBLE);
+  const shownDayOff = dayOffMembers.slice(0, layout.dayOffVisible);
   const hiddenDayOff = dayOffMembers.length - shownDayOff.length;
   const requestText = "text-orange-800";
   const slots = Array.from({ length: Math.max(laneCount, 1) }, (_, index) => laneCells[index]);
@@ -372,8 +435,8 @@ const DayRow = memo(function DayRow({
     >
       {/* 日付・曜日・休み希望は左に固定（横スクロールしても見える）。背景は不透明にして、下の予定が透けないようにする */}
       <div
-        style={{ width: DATE_COL_WIDTH }}
-        className={`sticky left-0 z-20 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1.5 ${
+        style={{ width: layout.dateColWidth }}
+        className={`sticky left-0 z-20 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1 ${
           isToday ? "bg-sky-200 text-sky-950" : colors.dateCell
         }`}
       >
@@ -382,18 +445,18 @@ const DayRow = memo(function DayRow({
           aria-label={`${dayOfMonth(date)}日の配置を見る`}
           className="flex w-full flex-col items-center rounded-md bg-sky-100/80 px-0.5 py-0.5"
         >
-          <span className="text-3xl font-bold leading-none">{dayOfMonth(date)}</span>
-          <span className="mt-0.5 text-base font-bold leading-tight">（{weekdayLabel(date)}）</span>
+          <span className={`${layout.dateDayText} font-bold leading-none`}>{dayOfMonth(date)}</span>
+          <span className={`mt-0.5 ${layout.dateWeekText} font-bold leading-tight`}>（{weekdayLabel(date)}）</span>
           {isToday && <span className="mt-0.5 rounded bg-sky-700 px-1.5 text-xs font-bold text-white">今日</span>}
         </Link>
 
         {/* 休み希望：見出し＋名前を小さな赤文字で縦に並べる。見出しの＋／✎ または名前を押すと編集 */}
-        <div className={`mt-1 w-full rounded bg-orange-100 px-0.5 py-0.5 ${requestText}`}>
+        <div className={`mt-0.5 w-full rounded bg-orange-100 px-0.5 py-0.5 ${requestText}`}>
           <button
             type="button"
             onClick={onEditDayOff}
             aria-label={`${dayOfMonth(date)}日の休み希望を${dayOffMembers.length > 0 ? "編集" : "登録"}`}
-            className={`flex min-h-6 w-full items-center justify-center gap-0.5 rounded text-[11px] font-bold leading-none hover:bg-white/60 active:bg-white/80 ${
+            className={`flex min-h-5 w-full items-center justify-center gap-0.5 rounded text-[10px] font-bold leading-none hover:bg-white/60 active:bg-white/80 ${
               dayOffMembers.length > 0 ? "" : "opacity-60"
             }`}
           >
@@ -410,12 +473,17 @@ const DayRow = memo(function DayRow({
               className="block w-full rounded px-0.5 text-center hover:bg-white/60 active:bg-white/80"
             >
               {shownDayOff.map((member) => (
-                <span key={member.id} className="block break-words text-[13px] font-bold leading-tight text-orange-800">
+                <span
+                  key={member.id}
+                  className={`block break-words ${layout.dayOffNameText} font-bold leading-tight text-orange-800`}
+                >
                   {formatDayOffName(member.name, dayOffPeriods[member.id])}
                 </span>
               ))}
               {hiddenDayOff > 0 && (
-                <span className="block text-[13px] font-bold leading-tight text-orange-800">ほか{hiddenDayOff}名</span>
+                <span className={`block ${layout.dayOffNameText} font-bold leading-tight text-orange-800`}>
+                  ほか{hiddenDayOff}名
+                </span>
               )}
             </button>
           )}
@@ -425,8 +493,15 @@ const DayRow = memo(function DayRow({
       <div className="flex min-h-full min-w-0 flex-1 flex-col">
         {/* 同一 series_id は同じ列に置き、行の高さまで伸ばして日付境界で縦につながる */}
         <div
-          className="flex min-h-[4.75rem] flex-1 flex-nowrap items-stretch"
-          style={{ gap: layout.gap, paddingLeft: layout.pad, paddingRight: layout.pad, paddingTop: layout.pad, paddingBottom: note ? layout.pad : layout.pad }}
+          className="flex flex-1 flex-nowrap items-stretch"
+          style={{
+            minHeight: `${layout.rowMinHeightRem}rem`,
+            gap: layout.gap,
+            paddingLeft: layout.pad,
+            paddingRight: layout.pad,
+            paddingTop: layout.pad,
+            paddingBottom: note ? layout.pad : layout.pad,
+          }}
         >
           <div className="flex min-h-full flex-1 flex-nowrap items-stretch" style={{ gap: layout.gap }}>
             {slots.map((cell, lane) =>
@@ -441,13 +516,15 @@ const DayRow = memo(function DayRow({
                   showHeader={cell.showHeader}
                   rowPad={layout.pad}
                   boardWidth={availableWidth}
+                  variant="month"
+                  fullSizeWidth={layout.ticketFullSizeWidth}
                 />
               ) : (
                 <div
                   key={`empty-${date}-${lane}`}
                   aria-hidden="true"
                   style={{ width: layout.cardWidth }}
-                  className="min-h-[3rem] shrink-0"
+                  className="min-h-[2.5rem] shrink-0"
                 />
               )
             )}
@@ -489,11 +566,11 @@ const DayRow = memo(function DayRow({
             aria-label={`${dayOfMonth(date)}日の備考を編集`}
             // 横スクロールしても、日付欄のすぐ右（left）に固定して全文が読める幅にする
             style={{
-              left: DATE_COL_WIDTH + 6,
+              left: layout.dateColWidth + 6,
               width:
                 availableWidth === null
                   ? undefined
-                  : Math.max(160, availableWidth - DATE_COL_WIDTH - ROW_PADDING),
+                  : Math.max(160, availableWidth - layout.dateColWidth - ROW_PADDING),
             }}
             className="sticky z-10 mx-1.5 mb-1.5 flex items-start gap-1.5 rounded-md bg-slate-200/80 px-1.5 py-1 text-left hover:bg-slate-300/70 active:bg-slate-300"
           >

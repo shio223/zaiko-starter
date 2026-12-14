@@ -13,10 +13,11 @@ const PaperScanDialog = dynamic(
   { ssr: false }
 );
 import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
-import {
-  ScheduleFormDialog,
-  type ScheduleDialogTarget,
-} from "@/components/schedule/ScheduleFormDialog";
+import type { ScheduleDialogTarget } from "@/components/schedule/ScheduleFormDialog";
+const ScheduleFormDialog = dynamic(
+  () => import("@/components/schedule/ScheduleFormDialog").then((mod) => mod.ScheduleFormDialog),
+  { ssr: false }
+);
 import { useScheduleData } from "@/components/schedule/useScheduleData";
 import { useScheduleDisplay } from "@/components/schedule/schedule-display";
 import { useScheduleLiveSync } from "@/components/schedule/useScheduleLiveSync";
@@ -28,8 +29,9 @@ import {
   startScheduleEmergency,
 } from "@/lib/supabase/schedule-emergencies";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
-import { setScheduleReturned } from "@/lib/supabase/schedules";
+import { saveSchedule, setScheduleReturned } from "@/lib/supabase/schedules";
 import {
+  SCHEDULE_ENTRY_TYPE_LABELS,
   scheduleRequesterNote,
   scheduleTitle,
   type Schedule,
@@ -243,6 +245,8 @@ export function TodayBoard() {
   /** 突発対応：保存中の予定 id / 編集中の突発対応 id */
   const [emergencyBusyId, setEmergencyBusyId] = useState<string | null>(null);
   const [emergencyEditId, setEmergencyEditId] = useState<string | null>(null);
+  /** 「＋ その他」の区分選択（お客様先・検定・研修・その他・突発） */
+  const [otherMenuOpen, setOtherMenuOpen] = useState(false);
   /** state の更新前の連打も止める */
   const emergencyLockRef = useRef(false);
   const defaultYear = Number(date.slice(0, 4));
@@ -378,6 +382,48 @@ export function TodayBoard() {
     }
   };
 
+  /**
+   * 「その他」メニューから突発を追加：
+   * 既存の突発対応機能を使うため、当日のお客様先予定（出頭先＝突発）を土台にしてから突発対応を開始する。
+   */
+  const startStandaloneEmergency = async () => {
+    if (emergencyLockRef.current) {
+      return;
+    }
+    if (!emergencySupported) {
+      setReturnError(EMERGENCY_MISSING_MESSAGE);
+      return;
+    }
+    emergencyLockRef.current = true;
+    setOtherMenuOpen(false);
+    setEmergencyBusyId("__new__");
+    setReturnError(null);
+    try {
+      const scheduleId = await saveSchedule({
+        schedule_date: date,
+        entry_type: "visit",
+        customer_name: "",
+        site_name: "突発",
+        equipment_name: "",
+        inspection_type: "",
+        start_time: null,
+        end_time: null,
+        notes: "",
+        member_ids: [],
+        is_tentative: false,
+      });
+      const emergencyId = await startScheduleEmergency(scheduleId);
+      await reloadAll();
+      setEmergencyEditId(emergencyId);
+    } catch (err) {
+      console.error("[TodayBoard] start standalone emergency failed", err);
+      setReturnError(err instanceof Error ? err.message : "突発対応を始められませんでした。");
+    } finally {
+      emergencyLockRef.current = false;
+      setEmergencyBusyId(null);
+    }
+  };
+
   /** 突発対応先からの帰社 ↔ 取り消し */
   const toggleEmergencyReturned = async (emergency: ScheduleEmergency) => {
     if (emergencyLockRef.current) {
@@ -492,13 +538,59 @@ export function TodayBoard() {
           >
             ＋ 休み
           </button>
-          <button
-            type="button"
-            onClick={() => setDialog({ date, entryType: "other" })}
-            className="min-h-16 rounded-xl border-2 border-amber-500 bg-amber-50 px-4 text-xl font-bold text-amber-900 hover:bg-amber-100"
-          >
-            ＋ その他
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={otherMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setOtherMenuOpen((open) => !open)}
+              className="min-h-16 rounded-xl border-2 border-amber-500 bg-amber-50 px-4 text-xl font-bold text-amber-900 hover:bg-amber-100"
+            >
+              ＋ その他
+            </button>
+            {otherMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 top-full z-30 mt-1 min-w-[12rem] rounded-xl border-2 border-amber-400 bg-white p-1 shadow-lg"
+              >
+                {(
+                  [
+                    ["visit", "お客様先"],
+                    ["exam", "検定"],
+                    ["training", "研修"],
+                    ["other", "その他"],
+                  ] as const
+                ).map(([type, label]) => (
+                  <button
+                    key={type}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOtherMenuOpen(false);
+                      if (type === "exam" || type === "training") {
+                        openPlace(type);
+                        return;
+                      }
+                      // お客様先・その他は同じ日に複数あり得るので、常に新規
+                      setDialog({ date, entryType: type });
+                    }}
+                    className="flex min-h-12 w-full items-center rounded-lg px-3 text-left text-lg font-bold text-slate-800 hover:bg-amber-50"
+                  >
+                    {label || SCHEDULE_ENTRY_TYPE_LABELS[type]}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={emergencyBusyId !== null}
+                  onClick={() => void startStandaloneEmergency()}
+                  className="flex min-h-12 w-full items-center rounded-lg bg-rose-50 px-3 text-left text-lg font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  突発
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         )}
       </div>
