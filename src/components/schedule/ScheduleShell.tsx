@@ -22,12 +22,16 @@ const MAIN_TABS = [
 const SCHEDULE_FONT_FAMILY =
   '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", "Yu Gothic UI", sans-serif';
 
-const NAV_BASE =
-  "inline-flex min-h-16 flex-1 items-center justify-center rounded-xl px-4 text-xl font-bold sm:px-5 sm:text-2xl md:flex-none";
+/** スマホは1行に収めるため小さく。iPad/PC は従来サイズ */
+const UTIL_BTN =
+  "inline-flex min-h-8 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-md border-2 px-0.5 text-[10px] font-bold leading-tight sm:min-h-12 sm:rounded-xl sm:px-2 sm:text-sm md:min-h-16 md:px-4 md:text-xl";
+
+const TAB_BTN =
+  "inline-flex min-h-8 min-w-0 flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-0.5 text-[10px] font-bold leading-tight sm:min-h-12 sm:rounded-xl sm:px-2 sm:text-sm md:min-h-16 md:px-4 md:text-2xl";
 
 function CameraNavIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-7 w-7 shrink-0">
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 sm:h-5 sm:w-5 md:h-7 md:w-7">
       <path
         d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"
         fill="none"
@@ -73,10 +77,12 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
     router.prefetch("/schedule");
     router.prefetch("/schedule/month");
     router.prefetch("/");
+    void import("@/lib/schedule/prefetch-schedule").then((mod) => {
+      void mod.prefetchTodaySchedule();
+    });
   }, [router]);
   const onMembers = pathname === "/schedule/members";
   const onBusinessDays = pathname === "/schedule/business-days";
-  /** 社員マスタ・営業日設定ではボードが無いため紙スキャンは無効（今日／月間でのみ開く） */
   const paperScanAvailable =
     pathname === "/schedule" || pathname === "/schedule/month";
 
@@ -100,7 +106,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             </button>
           )}
         </div>
-        <main className="px-2 py-2 sm:px-4">{children}</main>
+        <main className="px-1 py-1 sm:px-4 sm:py-2">{children}</main>
       </div>
     );
   }
@@ -111,15 +117,48 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
       style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
     >
       <header className="sticky top-0 z-30 border-b-2 border-sky-200 bg-white shadow-sm print:static">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 px-3 py-3 sm:gap-3 sm:px-5">
-          <Link
-            href="/"
-            className="inline-flex min-h-16 items-center rounded-xl border-2 border-slate-300 bg-white px-4 text-xl font-bold text-slate-700 hover:bg-slate-50 active:bg-slate-100"
-          >
-            ← トップ画面へ
-          </Link>
+        <div className="mx-auto max-w-[1600px] px-1 py-1 sm:px-3 sm:py-2 md:px-5 md:py-3">
+          {/* 1行目: トップ / 常時表示 / 営業日 / 社員マスタ — 必ず横一列 */}
+          <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:gap-2" role="navigation" aria-label="スケジュール共通">
+            <Link
+              href="/"
+              className={`${UTIL_BTN} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}
+            >
+              ← トップ
+            </Link>
+            <button
+              type="button"
+              onClick={display.enterAlwaysOn}
+              className={`${UTIL_BTN} border-sky-700 bg-white text-sky-900 hover:bg-sky-50`}
+            >
+              常時表示
+            </button>
+            <Link
+              href="/schedule/business-days"
+              aria-current={onBusinessDays ? "page" : undefined}
+              className={`${UTIL_BTN} ${
+                onBusinessDays
+                  ? "border-sky-800 bg-sky-800 text-white shadow"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              営業日設定
+            </Link>
+            <Link
+              href="/schedule/members"
+              aria-current={onMembers ? "page" : undefined}
+              className={`${UTIL_BTN} ${
+                onMembers
+                  ? "border-sky-800 bg-sky-800 text-white shadow"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              社員マスタ
+            </Link>
+          </div>
 
-          <nav className="order-last flex w-full flex-wrap gap-2 md:order-none md:w-auto" aria-label="スケジュール画面">
+          {/* 2行目: 今日の配置 / 月間予定 / 紙スキャン — 必ず横一列 */}
+          <div className="mt-0.5 flex w-full flex-nowrap items-stretch gap-0.5 sm:mt-2 sm:gap-2" aria-label="スケジュール画面">
             {MAIN_TABS.map((tab) => {
               const active = tab.match(pathname);
               return (
@@ -127,7 +166,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
                   key={tab.href}
                   href={tab.href}
                   aria-current={active ? "page" : undefined}
-                  className={`${NAV_BASE} ${
+                  className={`${TAB_BTN} ${
                     active
                       ? "bg-sky-800 text-white shadow"
                       : "bg-slate-200 text-slate-800 hover:bg-slate-300"
@@ -137,7 +176,6 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
                 </Link>
               );
             })}
-
             <button
               type="button"
               onClick={() => requestPaperScan()}
@@ -147,51 +185,31 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
                   ? "紙の予定を読み取る"
                   : "今日の配置または月間予定の画面で利用できます"
               }
-              className={`${NAV_BASE} gap-2 border-2 ${
+              className={`${TAB_BTN} border-2 ${
                 paperScanAvailable
-                  ? "border-sky-700 bg-sky-50 text-sky-900 hover:bg-sky-100 active:bg-sky-200"
+                  ? "border-sky-700 bg-sky-50 text-sky-900 hover:bg-sky-100"
                   : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
               }`}
             >
               <CameraNavIcon />
-              紙スキャン
+              <span>紙スキャン</span>
             </button>
-          </nav>
+          </div>
 
-          <button
-            type="button"
-            onClick={display.enterAlwaysOn}
-            className="inline-flex min-h-16 items-center rounded-xl border-2 border-sky-700 bg-white px-4 text-xl font-bold text-sky-900 hover:bg-sky-50"
-          >
-            常時表示
-          </button>
-
-          <Link
-            href="/schedule/business-days"
-            aria-current={onBusinessDays ? "page" : undefined}
-            className={`ml-auto inline-flex min-h-16 items-center rounded-xl border-2 px-4 text-xl font-bold ${
-              onBusinessDays
-                ? "border-sky-800 bg-sky-800 text-white shadow"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            営業日設定
-          </Link>
-          <Link
-            href="/schedule/members"
-            aria-current={onMembers ? "page" : undefined}
-            className={`inline-flex min-h-16 items-center rounded-xl border-2 px-4 text-xl font-bold ${
-              onMembers
-                ? "border-sky-800 bg-sky-800 text-white shadow"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            社員マスタ
-          </Link>
+          {(display.connection !== "online" || display.lastUpdatedAt) && (
+            <p className="mt-0.5 truncate px-0.5 text-[10px] text-slate-600 sm:mt-1 sm:text-sm">
+              最終更新 {formatUpdatedAt(display.lastUpdatedAt)}
+              {display.connection !== "online" ? (
+                <span className="ml-2 font-bold text-amber-800">
+                  · {connectionLabel(display.connection)}（表示は最終取得の内容）
+                </span>
+              ) : null}
+            </p>
+          )}
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1600px] px-3 py-4 sm:px-5">{children}</main>
+      <main className="mx-auto max-w-[1600px] px-1 py-2 sm:px-5 sm:py-4">{children}</main>
     </div>
   );
 }

@@ -64,17 +64,22 @@ import {
   weekdayOf,
 } from "@/lib/utils/schedule-date";
 
-/** 1行 = 行き先＋担当者（編集ボタン） | 帰社欄（8.5rem 固定） */
-const ROW_GRID_CLASS = "grid w-full grid-cols-[minmax(0,1fr)_8.5rem]";
-const ROW_CLASS = `${ROW_GRID_CLASS} border-b-2 border-slate-300 last:border-b-0`;
 /**
- * 行き先の列は帰社欄も含めた行全体の約28%（狭い画面では最小幅まで縮み、広い画面では上限で止まる）。
- * この要素の幅は「行全体 − 帰社欄 8.5rem」なので、8.5rem を足し戻してから 28% を取る。
+ * 1行 = 行き先＋担当者 | 帰社欄。
+ * スマホは帰社列を狭くし、minmax(0,…) で文字拡大時も列が押し広がらないようにする。
  */
+const ROW_GRID_CLASS =
+  "grid w-full grid-cols-[minmax(0,1fr)_4.25rem] sm:grid-cols-[minmax(0,1fr)_6.5rem] md:grid-cols-[minmax(0,1fr)_8.5rem]";
+const ROW_CLASS = `${ROW_GRID_CLASS} border-b border-slate-300 last:border-b-0 sm:border-b-2`;
 const PLACE_GRID_CLASS =
-  "grid w-full grid-cols-[clamp(6.5rem,calc((100%_+_8.5rem)*0.28),26rem)_minmax(0,1fr)]";
-const RETURN_CELL_CLASS = "flex items-center justify-center border-l-2 border-slate-300 p-2";
+  "grid w-full min-w-0 grid-cols-[minmax(0,38%)_minmax(0,1fr)] sm:grid-cols-[clamp(6.5rem,calc((100%_+_6.5rem)*0.28),26rem)_minmax(0,1fr)] md:grid-cols-[clamp(6.5rem,calc((100%_+_8.5rem)*0.28),26rem)_minmax(0,1fr)]";
+const RETURN_CELL_CLASS =
+  "flex min-w-0 items-center justify-center border-l border-slate-300 p-0.5 sm:border-l-2 sm:p-2";
 const RETURN_ERROR_MESSAGE = "帰社状態を更新できませんでした。もう一度お試しください。";
+const NAV_BUTTON_CLASS_TODAY =
+  "min-h-8 shrink-0 whitespace-nowrap rounded-md border-2 border-slate-300 bg-white px-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-50 active:bg-slate-100 sm:min-h-12 sm:rounded-xl sm:px-3 sm:text-lg md:min-h-14 md:px-4 md:text-xl";
+const ADD_BTN_CLASS =
+  "min-h-8 min-w-0 flex-1 whitespace-nowrap rounded-md border-2 px-1 text-[10px] font-bold leading-tight sm:min-h-12 sm:rounded-xl sm:px-3 sm:text-lg md:min-h-16 md:px-4 md:text-xl";
 
 const returnedTimeFormatter = new Intl.DateTimeFormat("ja-JP", {
   timeZone: "Asia/Tokyo",
@@ -82,14 +87,14 @@ const returnedTimeFormatter = new Intl.DateTimeFormat("ja-JP", {
   minute: "2-digit",
 });
 const LABEL_CELL_CLASS =
-  "flex min-w-0 flex-col justify-center border-r-4 border-slate-500 px-3 py-4 sm:px-5";
+  "flex min-w-0 flex-col justify-center overflow-hidden border-r-2 border-slate-500 px-1.5 py-1.5 sm:border-r-4 sm:px-3 sm:py-4 md:px-5";
 const MAGNET_CELL_CLASS =
-  "flex min-h-28 min-w-0 flex-wrap content-center items-center gap-2 px-3 py-3 sm:gap-2.5 sm:px-5";
+  "flex min-h-12 min-w-0 flex-wrap content-center items-center gap-1 overflow-hidden px-1 py-1 sm:min-h-28 sm:gap-2 sm:px-3 sm:py-3 md:gap-2.5 md:px-5";
 /** 未配置者行用（ラベルなし・コンパクト） */
 const UNPLACED_LABEL_CELL_CLASS =
-  "min-w-0 border-r-4 border-slate-400 bg-slate-100 px-3 py-1.5 sm:px-5";
+  "min-w-0 border-r-2 border-slate-400 bg-slate-100 px-1.5 py-1 sm:border-r-4 sm:px-3 sm:py-1.5 md:px-5";
 const UNPLACED_MAGNET_CELL_CLASS =
-  "flex min-h-0 min-w-0 flex-wrap content-center items-center gap-1.5 px-3 py-1.5 sm:gap-2 sm:px-5";
+  "flex min-h-0 min-w-0 flex-wrap content-center items-center gap-1 px-1 py-1 sm:gap-1.5 sm:px-3 sm:py-1.5 md:gap-2 md:px-5";
 
 const LABEL_CELL_COLORS: Record<ScheduleEntryType, string> = {
   visit: "bg-sky-50",
@@ -142,9 +147,6 @@ function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
     member_ids: memberIds,
   };
 }
-
-const NAV_BUTTON_CLASS =
-  "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-4 text-xl font-bold text-slate-800 hover:bg-slate-50 active:bg-slate-100";
 
 function weekdayTextClass(date: string): string {
   const weekday = weekdayOf(date);
@@ -215,7 +217,8 @@ export function TodayBoard() {
   const isToday = date === todayDateKey();
   const readOnly = display.readOnly;
 
-  const { members, memberById, schedules, loading, error, reload } = useScheduleData(date, date);
+  const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
+    useScheduleData(date, date);
   const {
     dayOffByDate,
     dayOffPeriodByDate,
@@ -464,7 +467,7 @@ export function TodayBoard() {
   const closeAssign = useCallback(() => setAssigningId(null), []);
   const handleAssigned = useCallback(() => {
     setAssigningId(null);
-    void reload();
+    void reload({ silent: true });
   }, [reload]);
 
   const closeDialog = useCallback(() => setDialog(null), []);
@@ -474,7 +477,7 @@ export function TodayBoard() {
   const dismissScanDone = useCallback(() => setScanDone(null), []);
   const handleSaved = useCallback(() => {
     setDialog(null);
-    void reload();
+    void reload({ silent: true });
   }, [reload]);
 
   // 共通ナビ「紙スキャン」から開く
@@ -497,56 +500,70 @@ export function TodayBoard() {
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        {!readOnly && (
-        <button type="button" onClick={() => goToDate(addDays(date, -1))} className={NAV_BUTTON_CLASS}>
-          ◀ 前の日
-        </button>
-        )}
-        <div className="flex items-baseline gap-3">
-          <h1 className={`text-3xl font-bold sm:text-4xl ${weekdayTextClass(date)}`}>
-            {formatMonthDayWithWeekday(date)}
-          </h1>
-          {isToday && (
-            <span className="rounded-lg bg-yellow-300 px-3 py-1 text-xl font-bold text-yellow-950">今日</span>
+      <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
+        <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => goToDate(addDays(date, -1))}
+              className={NAV_BUTTON_CLASS_TODAY}
+            >
+              ◀ 前
+            </button>
+          )}
+          <div className="flex min-w-0 flex-1 items-baseline justify-center gap-1 sm:gap-3">
+            <h1
+              className={`truncate text-base font-bold leading-tight sm:text-3xl md:text-4xl ${weekdayTextClass(date)}`}
+            >
+              {formatMonthDayWithWeekday(date)}
+            </h1>
+            {isToday && (
+              <span className="shrink-0 rounded bg-yellow-300 px-1.5 py-0.5 text-[10px] font-bold text-yellow-950 sm:rounded-lg sm:px-3 sm:py-1 sm:text-xl">
+                今日
+              </span>
+            )}
+          </div>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => goToDate(addDays(date, 1))}
+              className={NAV_BUTTON_CLASS_TODAY}
+            >
+              次 ▶
+            </button>
+          )}
+          {!readOnly && !isToday && (
+            <button type="button" onClick={() => goToDate(today)} className={NAV_BUTTON_CLASS_TODAY}>
+              今日
+            </button>
           )}
         </div>
-        {!readOnly && (
-        <button type="button" onClick={() => goToDate(addDays(date, 1))} className={NAV_BUTTON_CLASS}>
-          次の日 ▶
-        </button>
-        )}
-        {!readOnly && !isToday && (
-          <button type="button" onClick={() => goToDate(today)} className={NAV_BUTTON_CLASS}>
-            今日にもどる
-          </button>
-        )}
 
         {!readOnly && (
-        <div className="flex w-full flex-wrap gap-2 lg:ml-auto lg:w-auto">
+        <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:flex-wrap sm:gap-2">
           <button
             type="button"
             onClick={() => openPlace("office")}
-            className="min-h-16 rounded-xl border-2 border-emerald-600 bg-white px-4 text-xl font-bold text-emerald-800 hover:bg-emerald-50"
+            className={`${ADD_BTN_CLASS} border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-50`}
           >
-            ＋ 事務所
+            ＋事務所
           </button>
           <button
             type="button"
             onClick={() => openPlace("off")}
-            className="min-h-16 rounded-xl border-2 border-slate-500 bg-white px-4 text-xl font-bold text-slate-700 hover:bg-slate-50"
+            className={`${ADD_BTN_CLASS} border-slate-500 bg-white text-slate-700 hover:bg-slate-50`}
           >
-            ＋ 休み
+            ＋休み
           </button>
-          <div className="relative">
+          <div className="relative min-w-0 flex-1">
             <button
               type="button"
               aria-expanded={otherMenuOpen}
               aria-haspopup="menu"
               onClick={() => setOtherMenuOpen((open) => !open)}
-              className="min-h-16 rounded-xl border-2 border-amber-500 bg-amber-50 px-4 text-xl font-bold text-amber-900 hover:bg-amber-100"
+              className={`${ADD_BTN_CLASS} w-full border-amber-500 bg-amber-50 text-amber-900 hover:bg-amber-100`}
             >
-              ＋ その他
+              ＋その他
             </button>
             {otherMenuOpen && (
               <div
@@ -591,9 +608,31 @@ export function TodayBoard() {
               </div>
             )}
           </div>
+          <button
+            type="button"
+            onClick={() => setNoteOpen(true)}
+            className={`${ADD_BTN_CLASS} border-dashed border-slate-400 bg-white text-slate-500 hover:bg-slate-50`}
+          >
+            ＋備考
+          </button>
         </div>
         )}
       </div>
+
+      {stale && (
+        <p className="mb-2 rounded-lg bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-950 sm:mb-3 sm:rounded-xl sm:px-4 sm:py-2 sm:text-base" role="status">
+          最新の確認に失敗しました。最終更新{" "}
+          {cacheFetchedAt
+            ? new Intl.DateTimeFormat("ja-JP", {
+                timeZone: "Asia/Tokyo",
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              }).format(new Date(cacheFetchedAt))
+            : "—"}
+          の内容を表示中です。
+        </p>
+      )}
 
       {/* この日の共通備考（月間予定で登録。ここからも編集できる） */}
       {dayNote ? (
@@ -602,28 +641,20 @@ export function TodayBoard() {
           onClick={() => {
             if (!readOnly) setNoteOpen(true);
           }}
-          className="mb-3 flex w-full items-start gap-2 rounded-xl bg-slate-200/80 px-3 py-2 text-left hover:bg-slate-300/70 active:bg-slate-300"
+          className="mb-2 flex w-full items-start gap-1.5 rounded-lg bg-slate-200/80 px-2 py-1.5 text-left hover:bg-slate-300/70 active:bg-slate-300 sm:mb-3 sm:gap-2 sm:rounded-xl sm:px-3 sm:py-2"
           aria-label="この日の備考を編集"
         >
-          <span className="mt-0.5 shrink-0 rounded bg-slate-500 px-1.5 py-0.5 text-sm font-bold text-white">備考</span>
-          <span className="min-w-0 flex-1 whitespace-pre-line break-words text-lg leading-snug text-slate-900">
+          <span className="mt-0.5 shrink-0 rounded bg-slate-500 px-1 py-0.5 text-[10px] font-bold text-white sm:px-1.5 sm:text-sm">備考</span>
+          <span className="min-w-0 flex-1 whitespace-pre-line break-words text-sm leading-snug text-slate-900 sm:text-lg">
             {dayNote}
           </span>
           {!readOnly && (
-            <span aria-hidden="true" className="shrink-0 text-lg text-slate-500">
+            <span aria-hidden="true" className="shrink-0 text-sm text-slate-500 sm:text-lg">
               ✎
             </span>
           )}
         </button>
-      ) : readOnly ? null : (
-        <button
-          type="button"
-          onClick={() => setNoteOpen(true)}
-          className="mb-3 min-h-9 rounded-lg border border-dashed border-slate-400 bg-white px-3 text-sm font-bold text-slate-500 hover:bg-slate-50 active:bg-slate-100"
-        >
-          ＋ この日の備考
-        </button>
-      )}
+      ) : null}
 
       {!dayInfoSupported && (
         <p className="mb-3 rounded-xl bg-amber-100 px-4 py-2 text-base font-bold text-amber-900" role="status">
@@ -714,7 +745,7 @@ export function TodayBoard() {
                     <div className={UNPLACED_LABEL_CELL_CLASS} aria-hidden="true" />
                     <div className={UNPLACED_MAGNET_CELL_CLASS}>
                       {unplacedMembers.map((member) => (
-                        <NameMagnet key={member.id} member={member} size="sm" />
+                        <NameMagnet key={member.id} member={member} size="xs" />
                       ))}
                     </div>
                   </div>
@@ -887,21 +918,29 @@ const PlaceRow = memo(function PlaceRow({
             )}
             {schedule.case_owner && (
               <span
-                className={`absolute right-1 z-10 ${dual ? "top-6 sm:top-7 md:top-8" : "top-1"}`}
+                className={`absolute right-0.5 z-10 sm:right-1 ${dual ? "top-5 sm:top-7 md:top-8" : "top-0.5 sm:top-1"}`}
               >
-                <CaseOwnerStamp name={schedule.case_owner} size="lg" />
+                <span className="sm:hidden">
+                  <CaseOwnerStamp name={schedule.case_owner} size="xs" boxPx={22} />
+                </span>
+                <span className="hidden sm:inline md:hidden">
+                  <CaseOwnerStamp name={schedule.case_owner} size="md" />
+                </span>
+                <span className="hidden md:inline">
+                  <CaseOwnerStamp name={schedule.case_owner} size="lg" />
+                </span>
               </span>
             )}
             <span
               className={`relative z-[1] flex min-w-0 flex-col ${
-                dual ? "pt-[18px] sm:pt-5 md:pt-[22px]" : ""
+                dual ? "pt-4 sm:pt-5 md:pt-[22px]" : ""
               }`}
             >
             {isVisit ? (
               <>
-                <span className={`break-words text-xl font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl ${schedule.case_owner ? "pr-16" : ""}`}>
+                <span className={`break-words text-[12px] font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl ${schedule.case_owner ? "pr-7 sm:pr-16" : ""}`}>
                   {schedule.is_tentative && (
-                    <span className="mr-1 inline-block rounded border border-orange-400 bg-amber-100 px-1.5 py-0.5 align-middle text-sm font-bold text-orange-800 sm:text-base">
+                    <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 py-px align-middle text-[9px] font-bold text-orange-800 sm:mr-1 sm:px-1.5 sm:py-0.5 sm:text-base">
                       仮
                     </span>
                   )}
@@ -909,22 +948,22 @@ const PlaceRow = memo(function PlaceRow({
                 </span>
                 {seriesLabel(schedule) && (
                   <span
-                    className="mt-1 inline-flex items-center text-sm font-bold text-slate-700 sm:text-base"
+                    className="mt-0.5 inline-flex items-center text-[10px] font-bold text-slate-700 sm:mt-1 sm:text-base"
                     style={{
-                      borderLeft: `6px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
-                      paddingLeft: 8,
+                      borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
+                      paddingLeft: 4,
                     }}
                   >
                     {seriesLabel(schedule)}
                   </span>
                 )}
                 {requester && (
-                  <span className="mt-1 break-words text-sm leading-snug text-slate-600 sm:text-base">
+                  <span className="mt-0.5 break-words text-[10px] leading-snug text-slate-600 sm:mt-1 sm:text-base">
                     依頼者：{requester}
                   </span>
                 )}
                 {dual && (
-                  <span className="mt-1.5 space-y-0.5 break-words text-sm leading-snug text-slate-700 sm:text-base">
+                  <span className="mt-0.5 space-y-0.5 break-words text-[10px] leading-snug text-slate-700 sm:mt-1.5 sm:text-base">
                     <span className="block">
                       1台目：
                       {[schedule.equipment_name, schedule.inspection_type].filter(Boolean).join("　") || "—"}
@@ -939,12 +978,12 @@ const PlaceRow = memo(function PlaceRow({
               </>
             ) : (
               <span
-                className={`self-start rounded-lg px-3 py-1.5 text-xl font-bold text-white sm:text-2xl md:text-3xl ${
+                className={`self-start rounded px-1.5 py-0.5 text-[12px] font-bold text-white sm:rounded-lg sm:px-3 sm:py-1.5 sm:text-2xl md:text-3xl ${
                   PLACE_CHIP_COLORS[schedule.entry_type]
-                } ${schedule.case_owner ? "mr-16" : ""}`}
+                } ${schedule.case_owner ? "mr-7 sm:mr-16" : ""}`}
               >
                   {schedule.is_tentative && (
-                    <span className="mr-1 inline-block rounded border border-orange-400 bg-amber-100 px-1.5 py-0.5 align-middle text-sm font-bold text-orange-800">
+                    <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 py-px align-middle text-[9px] font-bold text-orange-800 sm:mr-1 sm:px-1.5 sm:py-0.5 sm:text-sm">
                       仮
                     </span>
                   )}
@@ -953,17 +992,17 @@ const PlaceRow = memo(function PlaceRow({
             )}
             {!isVisit && seriesLabel(schedule) && (
               <span
-                className="mt-1 inline-flex items-center text-sm font-bold text-slate-700 sm:text-base"
+                className="mt-0.5 inline-flex items-center text-[10px] font-bold text-slate-700 sm:mt-1 sm:text-base"
                 style={{
-                  borderLeft: `6px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
-                  paddingLeft: 8,
+                  borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
+                  paddingLeft: 4,
                 }}
               >
                 {seriesLabel(schedule)}
               </span>
             )}
             {details.length > 0 && (
-              <span className="mt-1.5 break-words text-sm leading-snug text-slate-600 sm:text-base">
+              <span className="mt-0.5 break-words text-[10px] leading-snug text-slate-600 sm:mt-1.5 sm:text-base">
                 {details.join("　")}
               </span>
             )}
@@ -980,6 +1019,7 @@ const PlaceRow = memo(function PlaceRow({
                 <NameMagnet
                   key={member.id}
                   member={member}
+                  size="xs"
                   holidayRequest={requestedIds.has(member.id)}
                   periodLabel={
                     requestedIds.has(member.id) ? dayOffPeriodBadge(dayOffPeriods[member.id]) : null
@@ -988,34 +1028,34 @@ const PlaceRow = memo(function PlaceRow({
                     requestedIds.has(member.id)
                       ? { label: "希望", tone: "request" }
                       : warnIds.has(member.id)
-                        ? { label: "⚠休み希望", tone: "warn" }
+                        ? { label: "⚠", tone: "warn" }
                         : undefined
                   }
                 />
               ))
             ) : (
-              <span className="text-xl text-slate-500">担当者が決まっていません</span>
+              <span className="text-[10px] text-slate-500 sm:text-xl">未定</span>
             )}
             {!readOnly && (
             <span
-              className={`rounded-full border-2 border-dashed px-3 py-1 text-base font-bold ${
+              className={`rounded-full border border-dashed px-1.5 py-0.5 text-[9px] font-bold sm:border-2 sm:px-3 sm:py-1 sm:text-base ${
                 members.length > 0
                   ? "border-slate-300 text-slate-500"
                   : "border-emerald-600 bg-white text-emerald-800"
               }`}
             >
-              {members.length > 0 ? "変更" : "＋ 担当者を割り当てる"}
+              {members.length > 0 ? "変更" : "＋担当"}
             </span>
             )}
             {schedule.notes && (
-              <span className="w-full break-words text-base text-slate-600">メモ：{schedule.notes}</span>
+              <span className="w-full break-words text-[10px] text-slate-600 sm:text-base">メモ：{schedule.notes}</span>
             )}
           </button>
         </div>
-        <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-1 py-1.5" : ""}`}>
+        <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-0.5 py-0.5 sm:gap-1 sm:py-1.5" : ""}`}>
           {readOnly ? (
             isVisit ? (
-              <span className="text-center text-base font-bold text-slate-700">
+              <span className="text-center text-[9px] font-bold text-slate-700 sm:text-base">
                 {returned ? "帰社済" : hasEmergency ? "突発" : ""}
               </span>
             ) : null
@@ -1024,16 +1064,16 @@ const PlaceRow = memo(function PlaceRow({
               type="button"
               onClick={() => onOpenEmergency(emergency)}
               aria-label="突発対応の内容を開く"
-              className={`flex min-h-[4.5rem] w-full flex-col items-center justify-center rounded-xl border-2 px-1 py-2 font-bold leading-tight ${
+              className={`flex min-h-10 w-full flex-col items-center justify-center rounded-md border px-0.5 py-1 font-bold leading-tight sm:min-h-[4.5rem] sm:rounded-xl sm:border-2 sm:px-1 sm:py-2 ${
                 returned
                   ? "border-emerald-800 bg-emerald-600 text-white hover:bg-emerald-700"
                   : "border-orange-700 bg-orange-500 text-white shadow-inner hover:bg-orange-600"
               }`}
             >
-              <span className="text-2xl">突発</span>
-              <span className="mt-0.5 text-sm font-bold">
+              <span className="text-[11px] sm:text-2xl">突発</span>
+              <span className="mt-0.5 text-[8px] font-bold sm:text-sm">
                 {returned && returnedAt
-                  ? `✓ 帰社済 ${returnedTimeFormatter.format(new Date(returnedAt))}`
+                  ? `✓${returnedTimeFormatter.format(new Date(returnedAt))}`
                   : "対応中"}
               </span>
             </button>
@@ -1045,25 +1085,25 @@ const PlaceRow = memo(function PlaceRow({
                   onClick={onToggleReturned}
                   disabled={returnDisabled}
                   aria-pressed={returned}
-                  className={`flex min-h-[4.5rem] w-full flex-col items-center justify-center rounded-xl border-2 px-1 py-2 font-bold leading-tight disabled:cursor-wait ${
+                  className={`flex min-h-10 w-full flex-col items-center justify-center rounded-md border px-0.5 py-1 font-bold leading-tight disabled:cursor-wait sm:min-h-[4.5rem] sm:rounded-xl sm:border-2 sm:px-1 sm:py-2 ${
                     returned
                       ? "border-emerald-800 bg-emerald-600 text-white hover:bg-emerald-700"
                       : "border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-50"
                   } ${returnDisabled && !returning ? "opacity-60" : ""}`}
                 >
                   {returning ? (
-                    <span className="text-lg">保存中…</span>
+                    <span className="text-[10px] sm:text-lg">…</span>
                   ) : returned ? (
                     <>
-                      <span className="text-lg sm:text-xl">✓ 帰社済</span>
+                      <span className="text-[10px] sm:text-xl">✓帰社</span>
                       {schedule.returned_at && (
-                        <span className="mt-1 text-base font-bold tracking-wide">
+                        <span className="mt-0.5 text-[8px] font-bold tracking-wide sm:mt-1 sm:text-base">
                           {returnedTimeFormatter.format(new Date(schedule.returned_at))}
                         </span>
                       )}
                     </>
                   ) : (
-                    <span className="text-xl">帰社</span>
+                    <span className="text-[11px] sm:text-xl">帰社</span>
                   )}
                 </button>
                 {!returned && (
@@ -1071,7 +1111,7 @@ const PlaceRow = memo(function PlaceRow({
                     type="button"
                     onClick={onStartEmergency}
                     disabled={anyBusy || returnDisabled}
-                    className="flex h-6 w-full items-center justify-center rounded-md border-2 border-orange-500 bg-white text-sm font-bold leading-none text-orange-600 hover:bg-orange-50 active:bg-orange-100 disabled:cursor-wait disabled:opacity-60"
+                    className="flex h-5 w-full items-center justify-center rounded border border-orange-500 bg-white text-[9px] font-bold leading-none text-orange-600 hover:bg-orange-50 active:bg-orange-100 disabled:cursor-wait disabled:opacity-60 sm:h-6 sm:rounded-md sm:border-2 sm:text-sm"
                   >
                     {emergencyBusy ? "…" : "突発"}
                   </button>
@@ -1083,10 +1123,10 @@ const PlaceRow = memo(function PlaceRow({
             <button
               type="button"
               onClick={onEditDayOff}
-              className="flex min-h-12 w-full flex-col items-center justify-center rounded-xl border-2 border-red-300 bg-white px-1 text-sm font-bold leading-tight text-red-700 hover:bg-red-50 active:bg-red-100"
+              className="flex min-h-8 w-full flex-col items-center justify-center rounded-md border border-red-300 bg-white px-0.5 text-[9px] font-bold leading-tight text-red-700 hover:bg-red-50 active:bg-red-100 sm:min-h-12 sm:rounded-xl sm:border-2 sm:px-1 sm:text-sm"
             >
               <span>休み希望</span>
-              <span>✎ 編集</span>
+              <span>✎</span>
             </button>
           )}
         </div>

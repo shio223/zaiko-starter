@@ -147,6 +147,9 @@ export function AuthLockProvider({
         publishUnlockToken(null);
         setUnlockToken(null);
         setScheduleDisplay(false);
+        void import("@/lib/schedule/schedule-memory-cache").then((mod) => {
+          mod.clearScheduleMemoryCache();
+        });
       } else {
         setScheduleDisplay(false);
       }
@@ -272,6 +275,10 @@ export function AuthLockProvider({
     setRequiresPassword(false);
     setUnlockToken(token);
     lastActivitySentRef.current = 0;
+    // トップ表示前に今日の予定を先読み（認証は省略しない）
+    void import("@/lib/schedule/prefetch-schedule").then((mod) => {
+      void mod.prefetchTodaySchedule();
+    });
   }, []);
 
   const lockNow = useCallback(async () => {
@@ -281,6 +288,9 @@ export function AuthLockProvider({
     setIdleExpiresAt(null);
     setAbsoluteExpiresAt(null);
     setUnlockedOn(null);
+    // 予定キャッシュは端末共有情報のためロック時に破棄する
+    const { clearScheduleMemoryCache } = await import("@/lib/schedule/schedule-memory-cache");
+    clearScheduleMemoryCache();
     try {
       const headers = new Headers();
       if (token && token !== COOKIE_UNLOCK_MARKER) {
@@ -358,6 +368,9 @@ export function AuthLockProvider({
             publishUnlockToken(null);
             setRegistered(true);
             setUnlockToken(null);
+            void import("@/lib/schedule/schedule-memory-cache").then((mod) => {
+              mod.clearScheduleMemoryCache();
+            });
           }}
         />
       </AuthLockContext.Provider>

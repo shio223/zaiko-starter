@@ -47,9 +47,6 @@ import {
   type MonthDensityLayout,
 } from "@/lib/schedule/month-density";
 
-const NAV_BUTTON_CLASS =
-  "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-4 text-xl font-bold text-slate-800 hover:bg-slate-50 active:bg-slate-100";
-
 /** 日付ごとの備考欄の計算に使う左右の余白（px）。備考欄の位置・大きさは変えない */
 const ROW_PADDING = 12;
 
@@ -134,10 +131,8 @@ export function MonthBoard() {
 
   const dates = useMemo(() => datesOfMonth(monthKey), [monthKey]);
   const display = useScheduleDisplay();
-  const { members, memberById, schedules, loading, error, reload } = useScheduleData(
-    dates[0],
-    dates[dates.length - 1]
-  );
+  const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
+    useScheduleData(dates[0], dates[dates.length - 1]);
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
   const monthLanes = useMemo(
     () => buildMonthLaneDays(dates, schedulesByDate),
@@ -220,7 +215,7 @@ export function MonthBoard() {
   const dismissScanDone = useCallback(() => setScanDone(null), []);
   const handleSaved = useCallback(() => {
     setDialog(null);
-    void reload();
+    void reload({ silent: true });
   }, [reload]);
 
   // 共通ナビ「紙スキャン」から開く
@@ -243,26 +238,42 @@ export function MonthBoard() {
   );
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => goToMonth(addMonths(monthKey, -1))} className={NAV_BUTTON_CLASS}>
-          ◀ 前の月
-        </button>
-        <h1 className="text-3xl font-bold sm:text-4xl">{formatMonthKey(monthKey)}</h1>
-        <button type="button" onClick={() => goToMonth(addMonths(monthKey, 1))} className={NAV_BUTTON_CLASS}>
-          次の月 ▶
-        </button>
-        <button type="button" onClick={goToToday} className={NAV_BUTTON_CLASS}>
-          今日
-        </button>
-        {loading && <span className="text-xl text-slate-500">読み込み中…</span>}
+      <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
+        <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => goToMonth(addMonths(monthKey, -1))}
+            className="min-h-8 shrink-0 whitespace-nowrap rounded-md border-2 border-slate-300 bg-white px-1.5 text-[11px] font-bold sm:min-h-14 sm:rounded-xl sm:px-4 sm:text-xl"
+          >
+            ◀ 前
+          </button>
+          <h1 className="min-w-0 flex-1 truncate text-center text-base font-bold sm:text-3xl md:text-4xl">
+            {formatMonthKey(monthKey)}
+          </h1>
+          <button
+            type="button"
+            onClick={() => goToMonth(addMonths(monthKey, 1))}
+            className="min-h-8 shrink-0 whitespace-nowrap rounded-md border-2 border-slate-300 bg-white px-1.5 text-[11px] font-bold sm:min-h-14 sm:rounded-xl sm:px-4 sm:text-xl"
+          >
+            次 ▶
+          </button>
+          <button
+            type="button"
+            onClick={goToToday}
+            className="min-h-8 shrink-0 whitespace-nowrap rounded-md border-2 border-slate-300 bg-white px-1.5 text-[11px] font-bold sm:min-h-14 sm:rounded-xl sm:px-4 sm:text-xl"
+          >
+            今日
+          </button>
+          {loading && <span className="hidden text-xl text-slate-500 sm:inline">読み込み中…</span>}
+        </div>
 
-        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+        <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
           <div
-            className="flex items-center gap-1 rounded-xl border-2 border-slate-300 bg-white p-1"
+            className="flex min-w-0 flex-1 items-center gap-0.5 rounded-md border border-slate-300 bg-white p-0.5 sm:flex-none sm:gap-1 sm:rounded-xl sm:border-2 sm:p-1"
             role="group"
             aria-label="表示サイズ"
           >
-            <span className="hidden px-2 text-sm font-bold text-slate-600 sm:inline">表示サイズ</span>
+            <span className="hidden px-2 text-sm font-bold text-slate-600 md:inline">表示サイズ</span>
             {(Object.keys(MONTH_DENSITY_LABELS) as MonthDensity[]).map((key) => {
               const selected = density === key;
               return (
@@ -271,7 +282,7 @@ export function MonthBoard() {
                   type="button"
                   aria-pressed={selected}
                   onClick={() => setDensityAndPersist(key)}
-                  className={`min-h-12 rounded-lg px-3 text-lg font-bold ${
+                  className={`min-h-7 flex-1 rounded px-1.5 text-[11px] font-bold sm:min-h-12 sm:flex-none sm:rounded-lg sm:px-3 sm:text-lg ${
                     selected
                       ? "bg-sky-800 text-white"
                       : "bg-white text-slate-700 hover:bg-slate-50"
@@ -285,13 +296,30 @@ export function MonthBoard() {
           <button
             type="button"
             onClick={() => setDialog({ date: defaultNewDate, entryType: "visit" })}
-            className="min-h-16 flex-1 rounded-xl bg-sky-800 px-6 text-2xl font-bold text-white shadow hover:bg-sky-900 sm:flex-none"
+            className="min-h-8 shrink-0 whitespace-nowrap rounded-md bg-sky-800 px-2 text-[11px] font-bold text-white shadow hover:bg-sky-900 sm:min-h-16 sm:rounded-xl sm:px-6 sm:text-2xl"
           >
-            ＋ 予定を追加
+            ＋予定
           </button>
         </div>
       </div>
 
+      {stale && (
+        <p
+          className="mb-2 rounded-lg bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-950 sm:mb-3 sm:rounded-xl sm:px-4 sm:py-2 sm:text-base"
+          role="status"
+        >
+          最新の確認に失敗しました。最終更新{" "}
+          {cacheFetchedAt
+            ? new Intl.DateTimeFormat("ja-JP", {
+                timeZone: "Asia/Tokyo",
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              }).format(new Date(cacheFetchedAt))
+            : "—"}
+          の内容を表示中です。
+        </p>
+      )}
       {(error || dayInfoError) && (
         <p className="mb-4 rounded-xl bg-red-100 px-4 py-3 text-xl font-bold text-red-800" role="alert">
           {error ?? dayInfoError}

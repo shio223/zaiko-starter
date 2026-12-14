@@ -7,6 +7,7 @@ import Link from "next/link";
 import { AdminLogoTap, CompanyLogoMark } from "@/components/admin/AdminLogoTap";
 import { LogoutButton } from "@/components/auth/LogoutButton";
 import { ManualLockButton } from "@/components/auth/ManualLockButton";
+import { PrefetchScheduleOnMount } from "@/components/schedule/PrefetchScheduleOnMount";
 
 const TOP_FONT_FAMILY =
   '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", "Yu Gothic UI", sans-serif';
@@ -77,6 +78,7 @@ function CalendarIcon() {
 export default function TopPage() {
   return (
     <main className="top-choice-page" style={{ fontFamily: TOP_FONT_FAMILY }}>
+      <PrefetchScheduleOnMount />
       <div className="top-choice-inner">
         <header className="top-choice-header">
           <div className="top-choice-header-row">

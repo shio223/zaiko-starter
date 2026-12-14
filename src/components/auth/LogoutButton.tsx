@@ -22,6 +22,8 @@ export function LogoutButton() {
         credentials: "include",
         cache: "no-store",
       });
+      const { clearScheduleMemoryCache } = await import("@/lib/schedule/schedule-memory-cache");
+      clearScheduleMemoryCache();
       await supabase.auth.signOut({ scope: "local" });
       router.replace("/login");
       router.refresh();
