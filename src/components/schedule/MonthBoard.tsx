@@ -127,10 +127,19 @@ export function MonthBoard() {
   const today = todayDateKey();
   const currentMonth = monthKeyOf(today);
   const paramMonth = searchParams.get("ym");
-  const monthKey = isValidMonthKey(paramMonth) ? paramMonth : currentMonth;
+  const [heldMonth, setHeldMonth] = useState<string | null>(null);
+  const monthKey =
+    heldMonth ?? (isValidMonthKey(paramMonth) ? paramMonth : currentMonth);
+
+  useEffect(() => {
+    if (isValidMonthKey(paramMonth)) {
+      setHeldMonth(paramMonth);
+    }
+  }, [paramMonth]);
 
   const dates = useMemo(() => datesOfMonth(monthKey), [monthKey]);
   const display = useScheduleDisplay();
+  const readOnly = display.readOnly;
   const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
     useScheduleData(dates[0], dates[dates.length - 1]);
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
@@ -201,7 +210,12 @@ export function MonthBoard() {
   const [scanOpen, setScanOpen] = useState(false);
 
   const goToMonth = (nextMonth: string) => {
-    const url = nextMonth === currentMonth ? "/schedule/month" : `/schedule/month?ym=${nextMonth}`;
+    setHeldMonth(nextMonth);
+    const params = new URLSearchParams();
+    if (display.lockedDisplay) params.set("display", "always");
+    if (nextMonth !== currentMonth) params.set("ym", nextMonth);
+    const qs = params.toString();
+    const url = qs ? `/schedule/month?${qs}` : "/schedule/month";
     window.history.replaceState(null, "", url);
   };
 
@@ -293,13 +307,15 @@ export function MonthBoard() {
               );
             })}
           </div>
-          <button
-            type="button"
-            onClick={() => setDialog({ date: defaultNewDate, entryType: "visit" })}
-            className="min-h-8 shrink-0 whitespace-nowrap rounded-md bg-sky-800 px-2 text-[11px] font-bold text-white shadow hover:bg-sky-900 sm:min-h-16 sm:rounded-xl sm:px-6 sm:text-2xl"
-          >
-            ＋予定
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setDialog({ date: defaultNewDate, entryType: "visit" })}
+              className="min-h-8 shrink-0 whitespace-nowrap rounded-md bg-sky-800 px-2 text-[11px] font-bold text-white shadow hover:bg-sky-900 sm:min-h-16 sm:rounded-xl sm:px-6 sm:text-2xl"
+            >
+              ＋予定
+            </button>
+          )}
         </div>
       </div>
 
@@ -354,6 +370,8 @@ export function MonthBoard() {
               note={noteByDate.get(date) ?? ""}
               availableWidth={availableWidth}
               densityLayout={densityLayout}
+              readOnly={readOnly}
+              lockedDisplay={display.lockedDisplay}
               onOpen={(schedule) => setDialog({ schedule, date })}
               onAdd={() => setDialog({ date, entryType: "visit" })}
               onEditDayOff={() => setDayOffDate(date)}
@@ -370,10 +388,11 @@ export function MonthBoard() {
           loadedSchedules={schedules}
           onClose={closeDialog}
           onSaved={handleSaved}
+          readOnly={readOnly}
         />
       )}
 
-      {dayOffDate && (
+      {dayOffDate && !readOnly && (
         <DayOffDialog
           key={dayOffDate}
           date={dayOffDate}
@@ -384,7 +403,7 @@ export function MonthBoard() {
           onChanged={handleDayInfoChanged}
         />
       )}
-      {noteDate && (
+      {noteDate && !readOnly && (
         <DayNoteDialog
           key={noteDate}
           date={noteDate}
@@ -422,6 +441,8 @@ type DayRowProps = {
   note: string;
   availableWidth: number | null;
   densityLayout: MonthDensityLayout;
+  readOnly?: boolean;
+  lockedDisplay?: boolean;
   onOpen: (schedule: Schedule) => void;
   onAdd: () => void;
   onEditDayOff: () => void;
@@ -439,6 +460,8 @@ const DayRow = memo(function DayRow({
   note,
   availableWidth,
   densityLayout,
+  readOnly = false,
+  lockedDisplay = false,
   onOpen,
   onAdd,
   onEditDayOff,
@@ -469,7 +492,13 @@ const DayRow = memo(function DayRow({
         }`}
       >
         <Link
-          href={`/schedule?date=${date}`}
+          href={
+            lockedDisplay
+              ? date === todayDateKey()
+                ? "/schedule?display=always"
+                : `/schedule?display=always&date=${date}`
+              : `/schedule?date=${date}`
+          }
           aria-label={`${dayOfMonth(date)}日の配置を見る`}
           className="flex w-full flex-col items-center rounded-md bg-sky-100/80 px-0.5 py-0.5"
         >
@@ -482,23 +511,27 @@ const DayRow = memo(function DayRow({
         <div className={`mt-0.5 w-full rounded bg-orange-100 px-0.5 py-0.5 ${requestText}`}>
           <button
             type="button"
-            onClick={onEditDayOff}
+            onClick={readOnly ? undefined : onEditDayOff}
+            disabled={readOnly}
             aria-label={`${dayOfMonth(date)}日の休み希望を${dayOffMembers.length > 0 ? "編集" : "登録"}`}
-            className={`flex min-h-5 w-full items-center justify-center gap-0.5 rounded text-[10px] font-bold leading-none hover:bg-white/60 active:bg-white/80 ${
+            className={`flex min-h-5 w-full items-center justify-center gap-0.5 rounded text-[10px] font-bold leading-none hover:bg-white/60 active:bg-white/80 disabled:pointer-events-none ${
               dayOffMembers.length > 0 ? "" : "opacity-60"
             }`}
           >
             <span>休み希望</span>
-            <span aria-hidden="true" className="text-xs">
-              {dayOffMembers.length > 0 ? "✎" : "＋"}
-            </span>
+            {!readOnly && (
+              <span aria-hidden="true" className="text-xs">
+                {dayOffMembers.length > 0 ? "✎" : "＋"}
+              </span>
+            )}
           </button>
           {dayOffMembers.length > 0 && (
             <button
               type="button"
-              onClick={onEditDayOff}
+              onClick={readOnly ? undefined : onEditDayOff}
+              disabled={readOnly}
               aria-label={`休み希望：${dayOffMembers.map((m) => formatDayOffName(m.name, dayOffPeriods[m.id])).join("、")}`}
-              className="block w-full rounded px-0.5 text-center hover:bg-white/60 active:bg-white/80"
+              className="block w-full rounded px-0.5 text-center hover:bg-white/60 active:bg-white/80 disabled:pointer-events-none"
             >
               {shownDayOff.map((member) => (
                 <span
@@ -557,6 +590,7 @@ const DayRow = memo(function DayRow({
               )
             )}
           </div>
+          {!readOnly && (
           <div className={`flex shrink-0 flex-col ${layout.compact ? "gap-0.5" : "gap-1"}`} style={{ width: layout.addWidth }}>
             <button
               type="button"
@@ -584,14 +618,16 @@ const DayRow = memo(function DayRow({
               </button>
             )}
           </div>
+          )}
         </div>
 
         {/* 日付ごとの共通備考：予定カードの下の独立した横長の欄（薄いグレー）。横スクロールしても枠内に固定 */}
         {note && (
           <button
             type="button"
-            onClick={onEditNote}
-            aria-label={`${dayOfMonth(date)}日の備考を編集`}
+            onClick={readOnly ? undefined : onEditNote}
+            disabled={readOnly}
+            aria-label={readOnly ? `${dayOfMonth(date)}日の備考` : `${dayOfMonth(date)}日の備考を編集`}
             // 横スクロールしても、日付欄のすぐ右（left）に固定して全文が読める幅にする
             style={{
               left: layout.dateColWidth + 6,
@@ -600,7 +636,7 @@ const DayRow = memo(function DayRow({
                   ? undefined
                   : Math.max(160, availableWidth - layout.dateColWidth - ROW_PADDING),
             }}
-            className="sticky z-10 mx-1.5 mb-1.5 flex items-start gap-1.5 rounded-md bg-slate-200/80 px-1.5 py-1 text-left hover:bg-slate-300/70 active:bg-slate-300"
+            className="sticky z-10 mx-1.5 mb-1.5 flex items-start gap-1.5 rounded-md bg-slate-200/80 px-1.5 py-1 text-left hover:bg-slate-300/70 active:bg-slate-300 disabled:pointer-events-none"
           >
             <span className="mt-px shrink-0 rounded bg-slate-500 px-1 text-[11px] font-bold leading-snug text-white">
               備考
@@ -608,9 +644,11 @@ const DayRow = memo(function DayRow({
             <span className="line-clamp-3 min-w-0 flex-1 whitespace-pre-line break-words text-sm leading-snug text-slate-900">
               {note}
             </span>
-            <span aria-hidden="true" className="shrink-0 px-0.5 text-sm text-slate-500">
-              ✎
-            </span>
+            {!readOnly && (
+              <span aria-hidden="true" className="shrink-0 px-0.5 text-sm text-slate-500">
+                ✎
+              </span>
+            )}
           </button>
         )}
       </div>

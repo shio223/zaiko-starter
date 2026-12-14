@@ -159,21 +159,39 @@ export function DeviceAdminPanel() {
   };
 
   const rename = async (id: string, current: string) => {
-    const next = window.prompt("管理用名称", current);
+    const next = window.prompt("管理用名称（端末の表示名）", current);
     if (next === null) return;
+    const trimmed = next.trim();
+    if (!trimmed) {
+      setError("名称を入力してください。");
+      return;
+    }
     setBusyId(id);
+    // 一覧へ即時反映（保存失敗時は再読込で戻す）
+    setDevices((list) =>
+      list.map((row) => (row.id === id ? { ...row, deviceLabel: trimmed } : row))
+    );
     const res = await fetch(`/api/admin/devices/${id}`, {
       method: "PATCH",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceLabel: next }),
+      body: JSON.stringify({ deviceLabel: trimmed }),
     });
     setBusyId(null);
     if (!res.ok) {
       setError("名称の変更に失敗しました。");
+      await load();
       return;
     }
-    await load();
+    const body = (await res.json()) as { deviceLabel?: string };
+    if (typeof body.deviceLabel === "string") {
+      setDevices((list) =>
+        list.map((row) =>
+          row.id === id ? { ...row, deviceLabel: body.deviceLabel as string } : row
+        )
+      );
+    }
+    setError(null);
   };
 
   if (!ready) {
@@ -235,15 +253,8 @@ export function DeviceAdminPanel() {
           </p>
         ) : (
           devices.map((d) => {
-            const title =
-              d.ownershipType === "personal"
-                ? [
-                    d.externalLineNumber ? `内線 ${d.externalLineNumber}` : null,
-                    d.registeredDisplayName || d.deviceLabel || null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ／ ") || "（未設定）"
-                : d.deviceLabel || "（名称なし）";
+            // 管理用名称は deviceLabel を正とする（内線マスタ氏名 registeredDisplayName と混同しない）
+            const managedName = d.deviceLabel.trim() || "（名称なし）";
             return (
               <article
                 key={d.id}
@@ -251,15 +262,23 @@ export function DeviceAdminPanel() {
               >
                 <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <p className="text-lg font-bold text-[#0f172a]">{title}</p>
+                    <p className="text-lg font-bold text-[#0f172a]">{managedName}</p>
                     <p className="text-sm text-[#64748b]">
-                      {d.ownershipType === "personal" ? "個人端末" : "共用端末"} ／{" "}
+                      {d.ownershipType === "personal" ? "個人端末" : "共用端末"}
+                      {d.scheduleDisplay ? " ／ 閲覧専用" : ""} ／{" "}
                       {DEVICE_TYPE_LABEL[d.deviceType] ?? d.deviceType}
                     </p>
                   </div>
                   <StatusBadge status={d.status} requiresPassword={d.requiresPassword} />
                 </div>
                 <dl className="grid grid-cols-1 gap-1 text-sm text-[#334155] sm:grid-cols-2">
+                  {d.ownershipType === "personal" && (
+                    <>
+                      <div>内線: {d.externalLineNumber || "—"}</div>
+                      <div>内線マスタ氏名: {d.registeredDisplayName || "—"}</div>
+                    </>
+                  )}
+                  <div>管理用名称: {managedName}</div>
                   <div>初回登録: {formatDt(d.registeredAt)}</div>
                   <div>最終利用: {formatDt(d.lastUsedAt)}</div>
                   <div>有効期限: {formatDt(d.expiresAt)}</div>
@@ -273,7 +292,7 @@ export function DeviceAdminPanel() {
                       type="button"
                       disabled={busyId === d.id}
                       className="min-h-10 rounded-lg border border-[#94a3b8] px-3 text-sm font-bold"
-                      onClick={() => void rename(d.id, d.deviceLabel || title)}
+                      onClick={() => void rename(d.id, d.deviceLabel)}
                     >
                       名称変更
                     </button>

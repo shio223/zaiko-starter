@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { requestPaperScan } from "@/lib/utils/paper-scan-bridge";
+import { useAuthLock } from "@/components/auth/AuthLockProvider";
 import {
   ScheduleDisplayProvider,
   useScheduleDisplay,
@@ -60,6 +61,83 @@ function connectionLabel(state: "online" | "offline" | "reconnecting"): string {
   return "接続中";
 }
 
+function StatusLine({
+  lastUpdatedAt,
+  connection,
+}: {
+  lastUpdatedAt: number | null;
+  connection: "online" | "offline" | "reconnecting";
+}) {
+  if (connection === "online" && !lastUpdatedAt) return null;
+  return (
+    <p className="mt-0.5 truncate px-0.5 text-[10px] text-slate-600 sm:mt-1 sm:text-sm">
+      最終更新 {formatUpdatedAt(lastUpdatedAt)}
+      {connection !== "online" ? (
+        <span className="ml-2 font-bold text-amber-800">
+          · {connectionLabel(connection)}（表示は最終取得の内容）
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
+type DisplayState = ReturnType<typeof useScheduleDisplay>;
+
+/** 閲覧専用端末向けの枠（今日の配置 / 月間予定のみ） */
+function LockedDisplayShell({
+  children,
+  pathname,
+  tabHref,
+  display,
+}: {
+  children: ReactNode;
+  pathname: string;
+  tabHref: (href: string) => string;
+  display: DisplayState;
+}) {
+  const { deviceLabel } = useAuthLock();
+  return (
+    <div
+      className="fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
+      style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
+    >
+      <div className="border-b border-sky-200 bg-white px-1 py-1 sm:px-3 sm:py-2">
+        <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:gap-2" aria-label="閲覧画面">
+          {MAIN_TABS.map((tab) => {
+            const active = tab.match(pathname);
+            return (
+              <Link
+                key={tab.href}
+                href={tabHref(tab.href)}
+                aria-current={active ? "page" : undefined}
+                className={`${TAB_BTN} ${
+                  active
+                    ? "bg-sky-800 text-white shadow"
+                    : "bg-slate-200 text-slate-800 hover:bg-slate-300"
+                }`}
+              >
+                {tab.label}
+              </Link>
+            );
+          })}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-2 px-0.5 sm:mt-1">
+          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 sm:text-sm">
+            閲覧専用
+          </span>
+          {deviceLabel ? (
+            <span className="truncate text-[10px] font-bold text-slate-600 sm:text-sm">
+              {deviceLabel}
+            </span>
+          ) : null}
+          <StatusLine lastUpdatedAt={display.lastUpdatedAt} connection={display.connection} />
+        </div>
+      </div>
+      <main className="px-1 py-1 sm:px-4 sm:py-2">{children}</main>
+    </div>
+  );
+}
+
 /** スケジュール画面共通の枠（トップへ戻る・画面切り替え・紙スキャン） */
 export function ScheduleShell({ children }: { children: ReactNode }) {
   return (
@@ -84,8 +162,24 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
   const onMembers = pathname === "/schedule/members";
   const onBusinessDays = pathname === "/schedule/business-days";
   const paperScanAvailable =
-    pathname === "/schedule" || pathname === "/schedule/month";
+    !display.readOnly && (pathname === "/schedule" || pathname === "/schedule/month");
 
+  const lockedQuery = display.lockedDisplay ? "display=always" : "";
+  const tabHref = (href: string) => {
+    if (!lockedQuery) return href;
+    return href.includes("?") ? `${href}&${lockedQuery}` : `${href}?${lockedQuery}`;
+  };
+
+  // 閲覧専用端末: 今日の配置 / 月間予定のみ切替
+  if (display.lockedDisplay) {
+    return (
+      <LockedDisplayShell pathname={pathname} tabHref={tabHref} display={display}>
+        {children}
+      </LockedDisplayShell>
+    );
+  }
+
+  // 事務所の常時表示（手動）: 既存の見やすさを維持
   if (display.alwaysOn) {
     return (
       <div
@@ -96,15 +190,13 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
           <span className="text-lg font-bold text-slate-800">今日の配置</span>
           <span className="text-base text-slate-700">最終更新 {formatUpdatedAt(display.lastUpdatedAt)}</span>
           <span className="text-base font-bold text-slate-800">{connectionLabel(display.connection)}</span>
-          {!display.lockedDisplay && (
-            <button
-              type="button"
-              onClick={display.exitAlwaysOn}
-              className="ml-auto min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
-            >
-              常時表示を終了
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={display.exitAlwaysOn}
+            className="ml-auto min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
+          >
+            常時表示を終了
+          </button>
         </div>
         <main className="px-1 py-1 sm:px-4 sm:py-2">{children}</main>
       </div>
@@ -118,7 +210,6 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
     >
       <header className="sticky top-0 z-30 border-b-2 border-sky-200 bg-white shadow-sm print:static">
         <div className="mx-auto max-w-[1600px] px-1 py-1 sm:px-3 sm:py-2 md:px-5 md:py-3">
-          {/* 1行目: トップ / 常時表示 / 営業日 / 社員マスタ — 必ず横一列 */}
           <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:gap-2" role="navigation" aria-label="スケジュール共通">
             <Link
               href="/"
@@ -157,7 +248,6 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             </Link>
           </div>
 
-          {/* 2行目: 今日の配置 / 月間予定 / 紙スキャン — 必ず横一列 */}
           <div className="mt-0.5 flex w-full flex-nowrap items-stretch gap-0.5 sm:mt-2 sm:gap-2" aria-label="スケジュール画面">
             {MAIN_TABS.map((tab) => {
               const active = tab.match(pathname);
@@ -196,16 +286,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             </button>
           </div>
 
-          {(display.connection !== "online" || display.lastUpdatedAt) && (
-            <p className="mt-0.5 truncate px-0.5 text-[10px] text-slate-600 sm:mt-1 sm:text-sm">
-              最終更新 {formatUpdatedAt(display.lastUpdatedAt)}
-              {display.connection !== "online" ? (
-                <span className="ml-2 font-bold text-amber-800">
-                  · {connectionLabel(display.connection)}（表示は最終取得の内容）
-                </span>
-              ) : null}
-            </p>
-          )}
+          <StatusLine lastUpdatedAt={display.lastUpdatedAt} connection={display.connection} />
         </div>
       </header>
 

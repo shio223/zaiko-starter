@@ -14,8 +14,11 @@ import { useAuthLock } from "@/components/auth/AuthLockProvider";
 type ConnectionState = "online" | "offline" | "reconnecting";
 
 type ScheduleDisplayValue = {
+  /** 常時表示（事務所の常時表示ボタン、または閲覧専用端末） */
   alwaysOn: boolean;
+  /** 書き込み不可 */
   readOnly: boolean;
+  /** 閲覧専用端末（端末管理で指定）。日付・月の切替は許可 */
   lockedDisplay: boolean;
   lastUpdatedAt: number | null;
   connection: ConnectionState;
@@ -63,6 +66,7 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
     setAlwaysOn(true);
     const url = new URL(window.location.href);
     url.searchParams.set("display", "always");
+    // 事務所の常時表示は今日から開始
     url.searchParams.delete("date");
     window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}`);
     const root = document.documentElement as HTMLElement & {
@@ -113,7 +117,7 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
   }, [scheduleDisplay]);
 
   useEffect(() => {
-    if (!alwaysOn) return;
+    if (!alwaysOn || scheduleDisplay) return;
     let lock: { release: () => Promise<void> } | null = null;
     let cancelled = false;
 
@@ -146,7 +150,7 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", onVisible);
       if (lock) void lock.release();
     };
-  }, [alwaysOn]);
+  }, [alwaysOn, scheduleDisplay]);
 
   const value = useMemo<ScheduleDisplayValue>(
     () => ({
@@ -160,7 +164,16 @@ export function ScheduleDisplayProvider({ children }: { children: ReactNode }) {
       markUpdated,
       setConnection,
     }),
-    [alwaysOn, scheduleDisplay, lastUpdatedAt, connection, enterAlwaysOn, exitAlwaysOn, markUpdated, setConnection]
+    [
+      alwaysOn,
+      scheduleDisplay,
+      lastUpdatedAt,
+      connection,
+      enterAlwaysOn,
+      exitAlwaysOn,
+      markUpdated,
+      setConnection,
+    ]
   );
 
   return <ScheduleDisplayContext.Provider value={value}>{children}</ScheduleDisplayContext.Provider>;

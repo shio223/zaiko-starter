@@ -60,6 +60,7 @@ export async function GET(request: Request) {
       requiresPassword: deviceRequiresPasswordUnlock(device),
       ownershipType: device.ownership_type,
       scheduleDisplay,
+      deviceLabel: device.device_label,
       deviceType: device.device_type,
       expiresAt: device.expires_at,
       legacyBypassAllowed,

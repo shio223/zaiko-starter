@@ -24,6 +24,8 @@ type AuthLockContextValue = {
   lockNow: () => Promise<void>;
   isUnlocked: boolean;
   scheduleDisplay: boolean;
+  /** 端末の管理用名称（管理者変更が status 経由で届く） */
+  deviceLabel: string | null;
 };
 
 const AuthLockContext = createContext<AuthLockContextValue>({
@@ -31,6 +33,7 @@ const AuthLockContext = createContext<AuthLockContextValue>({
   lockNow: async () => undefined,
   isUnlocked: false,
   scheduleDisplay: false,
+  deviceLabel: null,
 });
 
 export function useAuthLock(): AuthLockContextValue {
@@ -47,6 +50,7 @@ type StatusResponse = {
   unlockedOn?: string | null;
   reason?: string | null;
   scheduleDisplay?: boolean;
+  deviceLabel?: string | null;
 };
 
 type AuthLockProviderProps = {
@@ -77,6 +81,7 @@ export function AuthLockProvider({
   const [absoluteExpiresAt, setAbsoluteExpiresAt] = useState<string | null>(null);
   const [unlockedOn, setUnlockedOn] = useState<string | null>(null);
   const [scheduleDisplay, setScheduleDisplay] = useState(false);
+  const [deviceLabel, setDeviceLabel] = useState<string | null>(null);
   const mountCountRef = useRef(0);
   const lastActivitySentRef = useRef(0);
   const unlockTokenRef = useRef<string | null>(null);
@@ -132,6 +137,11 @@ export function AuthLockProvider({
       setRegistered(Boolean(data.registered));
       setRequiresPassword(Boolean(data.requiresPassword));
       setScheduleDisplay(Boolean(data.scheduleDisplay));
+      setDeviceLabel(
+        typeof data.deviceLabel === "string" && data.deviceLabel.trim()
+          ? data.deviceLabel.trim()
+          : null
+      );
       if (data.scheduleDisplay && data.registered) {
         setUnlockToken((current) => current ?? COOKIE_UNLOCK_MARKER);
         setIdleExpiresAt(null);
@@ -194,6 +204,17 @@ export function AuthLockProvider({
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refreshStatus]);
+
+  // 閲覧専用端末でも管理用名称の変更を取り込めるよう定期的に status を確認する
+  useEffect(() => {
+    if (!scheduleDisplay) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshStatus();
+      }
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [scheduleDisplay, refreshStatus]);
 
   useEffect(() => {
     if (!unlockToken || scheduleDisplay) return;
@@ -314,6 +335,7 @@ export function AuthLockProvider({
     lockNow,
     isUnlocked: Boolean(unlockToken),
     scheduleDisplay,
+    deviceLabel,
   };
 
   if (legacyBypass) {

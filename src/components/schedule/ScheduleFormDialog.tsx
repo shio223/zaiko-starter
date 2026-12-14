@@ -64,6 +64,8 @@ type ScheduleFormDialogProps = {
   loadedSchedules: Schedule[];
   onClose: () => void;
   onSaved: () => void;
+  /** 閲覧専用（入力・保存・削除不可） */
+  readOnly?: boolean;
 };
 
 const ENTRY_TYPE_BUTTON_CLASSES: Record<ScheduleEntryType, { on: string; off: string }> = {
@@ -105,6 +107,7 @@ export function ScheduleFormDialog({
   loadedSchedules,
   onClose,
   onSaved,
+  readOnly = false,
 }: ScheduleFormDialogProps) {
   const editing = target.schedule;
   const ocr = !editing ? target.ocrDraft : undefined;
@@ -312,6 +315,7 @@ export function ScheduleFormDialog({
   };
 
   const handleSave = async () => {
+    if (readOnly) return;
     if (savingRef.current) {
       return; // 連打による二重保存を防ぐ
     }
@@ -363,7 +367,7 @@ export function ScheduleFormDialog({
   };
 
   const handleDelete = async () => {
-    if (!editing) {
+    if (readOnly || !editing) {
       return;
     }
     const seriesDelete = Boolean(editing.series_id && (editing.series_length ?? 1) > 1);
@@ -394,7 +398,7 @@ export function ScheduleFormDialog({
       <div className="flex max-h-screen-safe w-full flex-col bg-white shadow-2xl sm:max-h-[94vh] sm:max-w-3xl sm:rounded-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <h2 id="schedule-dialog-title" className="text-2xl font-bold sm:text-3xl">
-            {editing ? "予定を見る・直す" : "予定を追加"}
+            {readOnly ? "予定の詳細" : editing ? "予定を見る・直す" : "予定を追加"}
           </h2>
           <button
             type="button"
@@ -406,7 +410,15 @@ export function ScheduleFormDialog({
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 sm:py-5">
+        <fieldset
+          disabled={readOnly}
+          className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain border-0 p-0 px-4 py-4 disabled:opacity-100 sm:px-5 sm:py-5"
+        >
+          {readOnly && (
+            <p className="rounded-xl bg-slate-100 px-4 py-3 text-lg font-bold text-slate-700">
+              閲覧専用のため、内容の変更はできません。
+            </p>
+          )}
           {editing?.source_type === "maintenance" && (
             <p className="rounded-xl bg-amber-100 px-4 py-3 text-lg text-amber-900">
               この予定は保守管理システムから作られた予定です。
@@ -1006,7 +1018,7 @@ export function ScheduleFormDialog({
               />
             </section>
           </div>
-        </div>
+        </fieldset>
 
         <div className="border-t-2 border-slate-200 bg-white px-4 py-4 sm:px-5">
           {error && (
@@ -1015,31 +1027,43 @@ export function ScheduleFormDialog({
             </p>
           )}
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={busy}
-              className="min-h-16 flex-1 rounded-xl bg-emerald-700 px-8 text-2xl font-bold text-white shadow hover:bg-emerald-800 disabled:opacity-60 sm:flex-none"
-            >
-              {busy ? "保存中…" : "保存する"}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={busy}
-              className="min-h-16 rounded-xl border-2 border-slate-400 bg-white px-6 text-xl font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-            >
-              キャンセル
-            </button>
-            {editing && (
+            {readOnly ? (
               <button
                 type="button"
-                onClick={handleDelete}
-                disabled={busy}
-                className="ml-auto min-h-16 rounded-xl border-2 border-red-500 bg-red-50 px-5 text-xl font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                onClick={onClose}
+                className="min-h-16 flex-1 rounded-xl border-2 border-slate-400 bg-white px-6 text-xl font-bold text-slate-700 hover:bg-slate-50 sm:flex-none"
               >
-                削除
+                閉じる
               </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={busy}
+                  className="min-h-16 flex-1 rounded-xl bg-emerald-700 px-8 text-2xl font-bold text-white shadow hover:bg-emerald-800 disabled:opacity-60 sm:flex-none"
+                >
+                  {busy ? "保存中…" : "保存する"}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={busy}
+                  className="min-h-16 rounded-xl border-2 border-slate-400 bg-white px-6 text-xl font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  キャンセル
+                </button>
+                {editing && (
+                  <button
+                    type="button"
+                    onClick={handleDelete}
+                    disabled={busy}
+                    className="ml-auto min-h-16 rounded-xl border-2 border-red-500 bg-red-50 px-5 text-xl font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                  >
+                    削除
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

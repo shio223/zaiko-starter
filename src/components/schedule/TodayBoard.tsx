@@ -67,12 +67,15 @@ import {
 /**
  * 1行 = 行き先＋担当者 | 帰社欄。
  * スマホは帰社列を狭くし、minmax(0,…) で文字拡大時も列が押し広がらないようにする。
+ * 閲覧専用は帰社列を出さず、行き先幅を広げる。
  */
 const ROW_GRID_CLASS =
   "grid w-full grid-cols-[minmax(0,1fr)_4.25rem] sm:grid-cols-[minmax(0,1fr)_6.5rem] md:grid-cols-[minmax(0,1fr)_8.5rem]";
-const ROW_CLASS = `${ROW_GRID_CLASS} border-b border-slate-300 last:border-b-0 sm:border-b-2`;
+const ROW_GRID_READONLY_CLASS = "grid w-full grid-cols-[minmax(0,1fr)]";
 const PLACE_GRID_CLASS =
   "grid w-full min-w-0 grid-cols-[minmax(0,38%)_minmax(0,1fr)] sm:grid-cols-[clamp(6.5rem,calc((100%_+_6.5rem)*0.28),26rem)_minmax(0,1fr)] md:grid-cols-[clamp(6.5rem,calc((100%_+_8.5rem)*0.28),26rem)_minmax(0,1fr)]";
+const PLACE_GRID_READONLY_CLASS =
+  "grid w-full min-w-0 grid-cols-[minmax(0,48%)_minmax(0,1fr)] sm:grid-cols-[minmax(0,42%)_minmax(0,1fr)] md:grid-cols-[clamp(8rem,32%,26rem)_minmax(0,1fr)]";
 const RETURN_CELL_CLASS =
   "flex min-w-0 items-center justify-center border-l border-slate-300 p-0.5 sm:border-l-2 sm:p-2";
 const RETURN_ERROR_MESSAGE = "帰社状態を更新できませんでした。もう一度お試しください。";
@@ -164,27 +167,41 @@ export function TodayBoard() {
   const [clockDate, setClockDate] = useState(today);
   const [heldDate, setHeldDate] = useState<string | null>(null);
   const japanDayRef = useRef(today);
+  /** 事務所の常時表示のみ「今日」固定＋日付跨ぎで自動更新。閲覧専用端末は日付選択可 */
+  const officeAlwaysOn = display.alwaysOn && !display.lockedDisplay;
+
   useEffect(() => {
-    if (!display.alwaysOn) return;
+    if (!officeAlwaysOn) return;
     setClockDate(todayDateKey());
     const timer = window.setInterval(() => {
       const next = todayDateKey();
       setClockDate((current) => (current === next ? current : next));
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [display.alwaysOn]);
+  }, [officeAlwaysOn]);
 
-  const applyHeldDate = useCallback((next: string) => {
-    setHeldDate(next);
-    rememberScheduleDate(next);
-    const url = next === todayDateKey() ? "/schedule" : `/schedule?date=${next}`;
-    if (`${window.location.pathname}${window.location.search}` !== url) {
-      window.history.replaceState(null, "", url);
-    }
-  }, []);
+  const applyHeldDate = useCallback(
+    (next: string) => {
+      setHeldDate(next);
+      rememberScheduleDate(next);
+      const params = new URLSearchParams();
+      if (display.lockedDisplay || display.alwaysOn) {
+        params.set("display", "always");
+      }
+      if (next !== todayDateKey()) {
+        params.set("date", next);
+      }
+      const qs = params.toString();
+      const url = qs ? `/schedule?${qs}` : "/schedule";
+      if (`${window.location.pathname}${window.location.search}` !== url) {
+        window.history.replaceState(null, "", url);
+      }
+    },
+    [display.alwaysOn, display.lockedDisplay]
+  );
 
   useLayoutEffect(() => {
-    if (display.alwaysOn) return;
+    if (officeAlwaysOn) return;
     if (isValidDateKey(paramDate)) {
       setHeldDate(paramDate);
       rememberScheduleDate(paramDate);
@@ -193,7 +210,7 @@ export function TodayBoard() {
     const remembered = readRememberedScheduleDate();
     const next = remembered ?? todayDateKey();
     applyHeldDate(next);
-  }, [paramDate, display.alwaysOn, applyHeldDate]);
+  }, [paramDate, officeAlwaysOn, applyHeldDate]);
 
   useEffect(() => {
     const syncJapanDay = () => {
@@ -201,7 +218,14 @@ export function TodayBoard() {
       if (japanDayRef.current === nextToday) return;
       japanDayRef.current = nextToday;
       setClockDate(nextToday);
-      if (!display.alwaysOn) applyHeldDate(nextToday);
+      // 事務所常時表示: 今日表示中なら翌日へ。閲覧専用は選択日を維持。通常端末は今日へ戻す。
+      if (officeAlwaysOn) {
+        return;
+      }
+      if (display.lockedDisplay) {
+        return;
+      }
+      applyHeldDate(nextToday);
     };
     const timer = window.setInterval(syncJapanDay, 30000);
     document.addEventListener("visibilitychange", syncJapanDay);
@@ -209,13 +233,15 @@ export function TodayBoard() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", syncJapanDay);
     };
-  }, [applyHeldDate, display.alwaysOn]);
+  }, [applyHeldDate, display.lockedDisplay, officeAlwaysOn]);
 
-  const date = display.alwaysOn
+  const date = officeAlwaysOn
     ? clockDate
     : heldDate ?? (isValidDateKey(paramDate) ? paramDate : today);
   const isToday = date === todayDateKey();
   const readOnly = display.readOnly;
+  /** 閲覧専用・常時表示でも日付ナビを出す（事務所常時表示は今日固定のため出さない） */
+  const showDateNav = !officeAlwaysOn;
 
   const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
     useScheduleData(date, date);
@@ -501,17 +527,16 @@ export function TodayBoard() {
   return (
     <div>
       <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
+        {showDateNav && (
         <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => goToDate(addDays(date, -1))}
-              className={NAV_BUTTON_CLASS_TODAY}
-            >
-              ◀ 前
-            </button>
-          )}
-          <div className="flex min-w-0 flex-1 items-baseline justify-center gap-1 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => goToDate(addDays(date, -1))}
+            className={NAV_BUTTON_CLASS_TODAY}
+          >
+            ◀ 前
+          </button>
+          <label className="relative flex min-w-0 flex-1 cursor-pointer items-baseline justify-center gap-1 sm:gap-3">
             <h1
               className={`truncate text-base font-bold leading-tight sm:text-3xl md:text-4xl ${weekdayTextClass(date)}`}
             >
@@ -522,22 +547,42 @@ export function TodayBoard() {
                 今日
               </span>
             )}
-          </div>
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => goToDate(addDays(date, 1))}
-              className={NAV_BUTTON_CLASS_TODAY}
-            >
-              次 ▶
-            </button>
-          )}
-          {!readOnly && !isToday && (
+            <input
+              type="date"
+              value={date}
+              aria-label="日付を選ぶ"
+              onChange={(event) => {
+                const next = event.target.value;
+                if (isValidDateKey(next)) goToDate(next);
+              }}
+              className="absolute inset-0 cursor-pointer opacity-0"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => goToDate(addDays(date, 1))}
+            className={NAV_BUTTON_CLASS_TODAY}
+          >
+            次 ▶
+          </button>
+          {!isToday && (
             <button type="button" onClick={() => goToDate(today)} className={NAV_BUTTON_CLASS_TODAY}>
-              今日
+              {display.lockedDisplay ? "今日に戻る" : "今日"}
             </button>
           )}
         </div>
+        )}
+
+        {!showDateNav && (
+          <div className="flex min-w-0 items-baseline justify-center gap-2">
+            <h1 className={`text-2xl font-bold sm:text-4xl ${weekdayTextClass(date)}`}>
+              {formatMonthDayWithWeekday(date)}
+            </h1>
+            <span className="rounded-lg bg-yellow-300 px-3 py-1 text-lg font-bold text-yellow-950 sm:text-xl">
+              今日
+            </span>
+          </div>
+        )}
 
         {!readOnly && (
         <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:flex-wrap sm:gap-2">
@@ -714,10 +759,13 @@ export function TodayBoard() {
                   dayOffPeriods={dayOffPeriods}
                   warnIds={isOff ? EMPTY_ID_SET : conflictIds}
                   readOnly={readOnly}
+                  compactView={display.lockedDisplay}
                   onOpen={() => {
-                    if (readOnly) return;
-                    if (isVirtual) openPlace("off");
-                    else setDialog({ schedule, date });
+                    if (isVirtual) {
+                      if (!readOnly) openPlace("off");
+                      return;
+                    }
+                    setDialog({ schedule, date });
                   }}
                   onAssign={() => {
                     if (readOnly) return;
@@ -740,8 +788,10 @@ export function TodayBoard() {
               })}
 
               {unplacedMembers.length > 0 && (
-                <div className={`${ROW_CLASS} bg-slate-50`}>
-                  <div className={PLACE_GRID_CLASS}>
+                <div
+                  className={`${readOnly ? ROW_GRID_READONLY_CLASS : ROW_GRID_CLASS} border-b border-slate-300 last:border-b-0 bg-slate-50 sm:border-b-2`}
+                >
+                  <div className={readOnly ? PLACE_GRID_READONLY_CLASS : PLACE_GRID_CLASS}>
                     <div className={UNPLACED_LABEL_CELL_CLASS} aria-hidden="true" />
                     <div className={UNPLACED_MAGNET_CELL_CLASS}>
                       {unplacedMembers.map((member) => (
@@ -749,7 +799,7 @@ export function TodayBoard() {
                       ))}
                     </div>
                   </div>
-                  <div className={`${RETURN_CELL_CLASS} py-1`} />
+                  {!readOnly && <div className={`${RETURN_CELL_CLASS} py-1`} />}
                 </div>
               )}
             </div>
@@ -764,10 +814,11 @@ export function TodayBoard() {
           loadedSchedules={schedules}
           onClose={closeDialog}
           onSaved={handleSaved}
+          readOnly={readOnly}
         />
       )}
 
-      {editingEmergency && editingEmergencySchedule && (
+      {editingEmergency && editingEmergencySchedule && !readOnly && (
         <EmergencyDialog
           key={editingEmergency.id}
           emergency={editingEmergency}
@@ -778,7 +829,7 @@ export function TodayBoard() {
         />
       )}
 
-      {dayOffOpen && (
+      {dayOffOpen && !readOnly && (
         <DayOffDialog
           date={date}
           memberIds={dayOffIds}
@@ -788,11 +839,11 @@ export function TodayBoard() {
           onChanged={handleDayInfoChanged}
         />
       )}
-      {noteOpen && (
+      {noteOpen && !readOnly && (
         <DayNoteDialog date={date} note={dayNote} onClose={closeNote} onChanged={handleDayInfoChanged} />
       )}
 
-      {assigning && (
+      {assigning && !readOnly && (
         <MemberAssignDialog
           schedule={assigning}
           members={members}
@@ -802,7 +853,7 @@ export function TodayBoard() {
         />
       )}
 
-      {scanOpen && (
+      {scanOpen && !readOnly && (
         <PaperScanDialog
           onClose={closeScan}
           members={members}
@@ -848,6 +899,8 @@ type PlaceRowProps = {
   onOpenEmergency: (emergency: ScheduleEmergency) => void;
   onToggleEmergencyReturned: (emergency: ScheduleEmergency) => void;
   readOnly?: boolean;
+  /** 閲覧専用端末向けのスマホ寄りコンパクト（事務所常時表示の大画面は維持） */
+  compactView?: boolean;
 };
 
 /** ホワイトボードの1行：左に行き先、中央に名前マグネット、右端に帰社欄 */
@@ -871,6 +924,7 @@ const PlaceRow = memo(function PlaceRow({
   onOpenEmergency,
   onToggleEmergencyReturned,
   readOnly = false,
+  compactView = false,
 }: PlaceRowProps) {
   const isVisit = schedule.entry_type === "visit";
   const hasEmergency = isVisit && emergency !== null;
@@ -885,19 +939,25 @@ const PlaceRow = memo(function PlaceRow({
     ? []
     : [timeRange, schedule.equipment_name, schedule.inspection_type].filter(Boolean);
 
+  const hideActions = readOnly;
+  const rowGrid = hideActions ? ROW_GRID_READONLY_CLASS : ROW_GRID_CLASS;
+  const placeGrid = hideActions ? PLACE_GRID_READONLY_CLASS : PLACE_GRID_CLASS;
+  const stampPhone = compactView ? 16 : 22;
+
   return (
-    <div className="border-b-2 border-slate-300 last:border-b-0">
+    <div className={`border-b border-slate-300 last:border-b-0 ${compactView ? "sm:border-b-2" : "border-b-2"}`}>
       <div
-        className={`${ROW_GRID_CLASS} ${
+        className={`${rowGrid} ${
           returned ? "bg-emerald-50 ring-inset ring-2 ring-emerald-400" : isVisit ? "" : ""
         }`}
       >
-        <div className={PLACE_GRID_CLASS}>
+        <div className={placeGrid}>
           <button
             type="button"
-            onClick={readOnly ? undefined : onOpen}
-            disabled={readOnly}
+            onClick={onOpen}
             className={`relative ${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
+              compactView ? "px-1 py-1 sm:px-3 sm:py-4 md:px-5" : ""
+            } ${
               returned
                 ? "border-r-emerald-600 bg-emerald-100"
                 : isVisit
@@ -921,7 +981,7 @@ const PlaceRow = memo(function PlaceRow({
                 className={`absolute right-0.5 z-10 sm:right-1 ${dual ? "top-5 sm:top-7 md:top-8" : "top-0.5 sm:top-1"}`}
               >
                 <span className="sm:hidden">
-                  <CaseOwnerStamp name={schedule.case_owner} size="xs" boxPx={22} />
+                  <CaseOwnerStamp name={schedule.case_owner} size="xs" boxPx={stampPhone} />
                 </span>
                 <span className="hidden sm:inline md:hidden">
                   <CaseOwnerStamp name={schedule.case_owner} size="md" />
@@ -938,13 +998,29 @@ const PlaceRow = memo(function PlaceRow({
             >
             {isVisit ? (
               <>
-                <span className={`break-words text-[12px] font-bold leading-snug text-slate-900 sm:text-2xl md:text-3xl ${schedule.case_owner ? "pr-7 sm:pr-16" : ""}`}>
+                <span
+                  className={`break-words font-bold leading-snug text-slate-900 ${
+                    compactView
+                      ? `text-[11px] sm:text-lg md:text-xl ${schedule.case_owner ? "pr-6 sm:pr-10" : ""}`
+                      : `text-[12px] sm:text-2xl md:text-3xl ${schedule.case_owner ? "pr-7 sm:pr-16" : ""}`
+                  }`}
+                >
                   {schedule.is_tentative && (
                     <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 py-px align-middle text-[9px] font-bold text-orange-800 sm:mr-1 sm:px-1.5 sm:py-0.5 sm:text-base">
                       仮
                     </span>
                   )}
                   {scheduleTitle(schedule)}
+                  {hideActions && returned && (
+                    <span className="ml-1 inline-block rounded bg-emerald-600 px-1 py-px align-middle text-[9px] font-bold text-white sm:text-xs">
+                      帰社済
+                    </span>
+                  )}
+                  {hideActions && hasEmergency && !returned && (
+                    <span className="ml-1 inline-block rounded bg-orange-500 px-1 py-px align-middle text-[9px] font-bold text-white sm:text-xs">
+                      突発
+                    </span>
+                  )}
                 </span>
                 {seriesLabel(schedule) && (
                   <span
@@ -1010,16 +1086,15 @@ const PlaceRow = memo(function PlaceRow({
           </button>
           <button
             type="button"
-            onClick={readOnly ? undefined : onAssign}
-            disabled={readOnly}
-            className={`${MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
+            onClick={readOnly ? onOpen : onAssign}
+            className={`${MAGNET_CELL_CLASS} ${compactView ? "min-h-8 py-0.5 sm:min-h-16" : ""} text-left hover:bg-yellow-50 active:bg-yellow-100`}
           >
             {members.length > 0 ? (
               members.map((member) => (
                 <NameMagnet
                   key={member.id}
                   member={member}
-                  size="xs"
+                  size={compactView ? "phone" : "xs"}
                   holidayRequest={requestedIds.has(member.id)}
                   periodLabel={
                     requestedIds.has(member.id) ? dayOffPeriodBadge(dayOffPeriods[member.id]) : null
@@ -1052,14 +1127,9 @@ const PlaceRow = memo(function PlaceRow({
             )}
           </button>
         </div>
+        {!hideActions && (
         <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-0.5 py-0.5 sm:gap-1 sm:py-1.5" : ""}`}>
-          {readOnly ? (
-            isVisit ? (
-              <span className="text-center text-[9px] font-bold text-slate-700 sm:text-base">
-                {returned ? "帰社済" : hasEmergency ? "突発" : ""}
-              </span>
-            ) : null
-          ) : hasEmergency ? (
+          {hasEmergency ? (
             <button
               type="button"
               onClick={() => onOpenEmergency(emergency)}
@@ -1130,6 +1200,7 @@ const PlaceRow = memo(function PlaceRow({
             </button>
           )}
         </div>
+        )}
       </div>
       {hasEmergency && (
         <EmergencyStrip

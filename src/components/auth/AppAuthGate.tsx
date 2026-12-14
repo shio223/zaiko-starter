@@ -38,18 +38,25 @@ function UnlockTokenBridge({
   const pathname = usePathname();
   const router = useRouter();
 
-  useEffect(() => {
-    if (!scheduleDisplay) return;
-    if (pathname === "/schedule") return;
-    router.replace("/schedule?display=always");
-  }, [scheduleDisplay, pathname, router]);
+  const scheduleDisplayPath =
+    pathname === "/schedule" || pathname === "/schedule/month";
 
   useEffect(() => {
     if (!scheduleDisplay) return;
-    if (pathname !== "/schedule") return;
-    if (window.location.search.includes("display=always")) return;
+    if (scheduleDisplayPath) return;
     router.replace("/schedule?display=always");
-  }, [scheduleDisplay, pathname, router]);
+  }, [scheduleDisplay, scheduleDisplayPath, router]);
+
+  useEffect(() => {
+    if (!scheduleDisplay) return;
+    if (!scheduleDisplayPath) return;
+    if (window.location.search.includes("display=always")) return;
+    const next =
+      pathname === "/schedule/month"
+        ? "/schedule/month?display=always"
+        : "/schedule?display=always";
+    router.replace(next);
+  }, [scheduleDisplay, scheduleDisplayPath, pathname, router]);
   const [apiReady, setApiReady] = useState(false);
 
   useLayoutEffect(() => {
@@ -97,10 +104,10 @@ function UnlockTokenBridge({
     return null;
   }
 
-  if (scheduleDisplay && pathname !== "/schedule") {
+  if (scheduleDisplay && !scheduleDisplayPath) {
     return (
       <div className="flex min-h-screen items-center justify-center text-lg text-slate-600">
-        今日の配置を表示しています…
+        スケジュールを表示しています…
       </div>
     );
   }
