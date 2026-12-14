@@ -67,15 +67,17 @@ import {
 /**
  * 1行 = 行き先＋担当者 | 帰社欄。
  * スマホは帰社列を狭くし、minmax(0,…) で文字拡大時も列が押し広がらないようにする。
- * 閲覧専用は帰社列を出さず、行き先幅を広げる。
+ * 閲覧専用は帰社状況を右端に表示のみ（操作ボタンは出さない）。目安 44% / 38% / 18%。
  */
 const ROW_GRID_CLASS =
   "grid w-full grid-cols-[minmax(0,1fr)_4.25rem] sm:grid-cols-[minmax(0,1fr)_6.5rem] md:grid-cols-[minmax(0,1fr)_8.5rem]";
-const ROW_GRID_READONLY_CLASS = "grid w-full grid-cols-[minmax(0,1fr)]";
+/** 全体の約18%を帰社状況。内側の会社・担当は 44:38 ≈ 53.7:46.3 */
+const ROW_GRID_READONLY_CLASS =
+  "grid w-full grid-cols-[minmax(0,1fr)_18%] sm:grid-cols-[minmax(0,1fr)_minmax(5.5rem,14%)] md:grid-cols-[minmax(0,1fr)_minmax(6.5rem,12%)]";
 const PLACE_GRID_CLASS =
   "grid w-full min-w-0 grid-cols-[minmax(0,38%)_minmax(0,1fr)] sm:grid-cols-[clamp(6.5rem,calc((100%_+_6.5rem)*0.28),26rem)_minmax(0,1fr)] md:grid-cols-[clamp(6.5rem,calc((100%_+_8.5rem)*0.28),26rem)_minmax(0,1fr)]";
 const PLACE_GRID_READONLY_CLASS =
-  "grid w-full min-w-0 grid-cols-[minmax(0,48%)_minmax(0,1fr)] sm:grid-cols-[minmax(0,42%)_minmax(0,1fr)] md:grid-cols-[clamp(8rem,32%,26rem)_minmax(0,1fr)]";
+  "grid w-full min-w-0 grid-cols-[minmax(0,53.7%)_minmax(0,46.3%)] sm:grid-cols-[minmax(0,48%)_minmax(0,1fr)] md:grid-cols-[clamp(8rem,36%,26rem)_minmax(0,1fr)]";
 const RETURN_CELL_CLASS =
   "flex min-w-0 items-center justify-center border-l border-slate-300 p-0.5 sm:border-l-2 sm:p-2";
 const RETURN_ERROR_MESSAGE = "帰社状態を更新できませんでした。もう一度お試しください。";
@@ -799,7 +801,7 @@ export function TodayBoard() {
                       ))}
                     </div>
                   </div>
-                  {!readOnly && <div className={`${RETURN_CELL_CLASS} py-1`} />}
+                  <div className={`${RETURN_CELL_CLASS} py-1`} aria-hidden="true" />
                 </div>
               )}
             </div>
@@ -939,9 +941,8 @@ const PlaceRow = memo(function PlaceRow({
     ? []
     : [timeRange, schedule.equipment_name, schedule.inspection_type].filter(Boolean);
 
-  const hideActions = readOnly;
-  const rowGrid = hideActions ? ROW_GRID_READONLY_CLASS : ROW_GRID_CLASS;
-  const placeGrid = hideActions ? PLACE_GRID_READONLY_CLASS : PLACE_GRID_CLASS;
+  const rowGrid = readOnly ? ROW_GRID_READONLY_CLASS : ROW_GRID_CLASS;
+  const placeGrid = readOnly ? PLACE_GRID_READONLY_CLASS : PLACE_GRID_CLASS;
   const stampPhone = compactView ? 16 : 22;
 
   return (
@@ -1011,16 +1012,6 @@ const PlaceRow = memo(function PlaceRow({
                     </span>
                   )}
                   {scheduleTitle(schedule)}
-                  {hideActions && returned && (
-                    <span className="ml-1 inline-block rounded bg-emerald-600 px-1 py-px align-middle text-[9px] font-bold text-white sm:text-xs">
-                      帰社済
-                    </span>
-                  )}
-                  {hideActions && hasEmergency && !returned && (
-                    <span className="ml-1 inline-block rounded bg-orange-500 px-1 py-px align-middle text-[9px] font-bold text-white sm:text-xs">
-                      突発
-                    </span>
-                  )}
                 </span>
                 {seriesLabel(schedule) && (
                   <span
@@ -1127,9 +1118,49 @@ const PlaceRow = memo(function PlaceRow({
             )}
           </button>
         </div>
-        {!hideActions && (
         <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-0.5 py-0.5 sm:gap-1 sm:py-1.5" : ""}`}>
-          {hasEmergency ? (
+          {readOnly ? (
+            isVisit ? (
+              <div
+                className={`flex min-h-8 w-full flex-col items-center justify-center rounded-md px-0.5 py-1 text-center leading-tight sm:min-h-[3.5rem] sm:rounded-xl sm:px-1 sm:py-2 ${
+                  returned
+                    ? "bg-emerald-600 text-white"
+                    : hasEmergency
+                      ? "border border-orange-400 bg-orange-50 text-orange-900 sm:border-2"
+                      : "border border-slate-300 bg-white text-slate-600 sm:border-2"
+                }`}
+                aria-label={
+                  returned
+                    ? returnedAt
+                      ? `帰社済 ${returnedTimeFormatter.format(new Date(returnedAt))}`
+                      : "帰社済"
+                    : hasEmergency
+                      ? "突発対応中・未帰社"
+                      : "未帰社"
+                }
+              >
+                {returned ? (
+                  <>
+                    <span className="text-[10px] font-bold sm:text-base">帰社済</span>
+                    {returnedAt && (
+                      <span className="mt-0.5 text-[8px] font-bold tracking-wide opacity-95 sm:mt-1 sm:text-sm">
+                        {returnedTimeFormatter.format(new Date(returnedAt))}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {hasEmergency && (
+                      <span className="text-[9px] font-bold text-orange-700 sm:text-sm">突発</span>
+                    )}
+                    <span className={`${hasEmergency ? "mt-0.5 " : ""}text-[10px] font-bold sm:text-base`}>
+                      未帰社
+                    </span>
+                  </>
+                )}
+              </div>
+            ) : null
+          ) : hasEmergency ? (
             <button
               type="button"
               onClick={() => onOpenEmergency(emergency)}
@@ -1189,7 +1220,7 @@ const PlaceRow = memo(function PlaceRow({
               </>
             )
           )}
-          {!isVisit && onEditDayOff && (
+          {!readOnly && !isVisit && onEditDayOff && (
             <button
               type="button"
               onClick={onEditDayOff}
@@ -1200,7 +1231,6 @@ const PlaceRow = memo(function PlaceRow({
             </button>
           )}
         </div>
-        )}
       </div>
       {hasEmergency && (
         <EmergencyStrip
