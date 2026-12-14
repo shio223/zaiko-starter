@@ -45,6 +45,14 @@ export type ScheduleOcrFormDraft = {
   dateYearAssumed?: boolean;
   /** 日付が未確定（利用者が日付を選ぶまで保存不可） */
   dateMissing?: boolean;
+  /** 紙スキャン確認で利用者が選んだ複数日・2台目（OCR 自動確定ではない） */
+  multi_day?: boolean;
+  series_start?: string;
+  series_end?: string;
+  include_holiday_dates?: string[];
+  equipment_name_2?: string;
+  inspection_type_2?: string;
+  equipment2_member_ids?: string[];
 };
 export type ScheduleDialogTarget = {
   /** 編集する予定（新規のときは undefined） */
@@ -116,15 +124,24 @@ export function ScheduleFormDialog({
     editing?.entry_type ?? target.entryType ?? "visit"
   );
   const editingMulti = Boolean(editing?.series_id && (editing.series_length ?? 1) > 1);
-  const [multiDay, setMultiDay] = useState(editingMulti);
+  const ocrMulti = Boolean(ocr?.multi_day);
+  const [multiDay, setMultiDay] = useState(editingMulti || ocrMulti);
   const [date, setDate] = useState(
     editing?.schedule_date ?? (ocr?.schedule_date || (ocr?.dateMissing ? "" : target.date))
   );
   const [startDate, setStartDate] = useState(
-    editingMulti ? editing?.series_start ?? editing?.schedule_date ?? target.date : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
+    editingMulti
+      ? editing?.series_start ?? editing?.schedule_date ?? target.date
+      : ocrMulti
+        ? ocr?.series_start ?? ocr?.schedule_date ?? target.date
+        : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
   );
   const [endDate, setEndDate] = useState(
-    editingMulti ? editing?.series_end ?? editing?.schedule_date ?? target.date : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
+    editingMulti
+      ? editing?.series_end ?? editing?.schedule_date ?? target.date
+      : ocrMulti
+        ? ocr?.series_end ?? ocr?.schedule_date ?? target.date
+        : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
   );
   const [tentative, setTentative] = useState(Boolean(editing?.is_tentative));
   const [caseOwner, setCaseOwner] = useState(
@@ -141,15 +158,23 @@ export function ScheduleFormDialog({
     editing?.inspection_type ?? ocr?.inspection_type ?? ""
   );
   const [showEquipment2, setShowEquipment2] = useState(
-    Boolean(editing?.equipment_name_2?.trim())
+    Boolean(editing?.equipment_name_2?.trim() || ocr?.equipment_name_2?.trim())
   );
-  const [equipmentName2, setEquipmentName2] = useState(editing?.equipment_name_2 ?? "");
-  const [inspectionType2, setInspectionType2] = useState(editing?.inspection_type_2 ?? "");
+  const [equipmentName2, setEquipmentName2] = useState(
+    editing?.equipment_name_2 ?? ocr?.equipment_name_2 ?? ""
+  );
+  const [inspectionType2, setInspectionType2] = useState(
+    editing?.inspection_type_2 ?? ocr?.inspection_type_2 ?? ""
+  );
   const [separateMembers2, setSeparateMembers2] = useState(
-    Boolean(editing?.equipment2_member_ids?.length)
+    Boolean(editing?.equipment2_member_ids?.length || ocr?.equipment2_member_ids?.length)
   );
-  const [memberIds2, setMemberIds2] = useState<string[]>(editing?.equipment2_member_ids ?? []);
-  const [includeHolidayDates, setIncludeHolidayDates] = useState<string[]>([]);
+  const [memberIds2, setMemberIds2] = useState<string[]>(
+    editing?.equipment2_member_ids ?? ocr?.equipment2_member_ids ?? []
+  );
+  const [includeHolidayDates, setIncludeHolidayDates] = useState<string[]>(
+    ocr?.include_holiday_dates ?? []
+  );
   const [overrides, setOverrides] = useState<BusinessDayOverridesMap>({});
   const [startTime, setStartTime] = useState(
     editing?.start_time ?? ocr?.start_time ?? ""

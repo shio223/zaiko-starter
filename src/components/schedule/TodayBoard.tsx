@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { DayNoteDialog } from "@/components/schedule/DayNoteDialog";
 import { DayOffDialog } from "@/components/schedule/DayOffDialog";
 import { EmergencyDialog } from "@/components/schedule/EmergencyDialog";
+import { ReturnEditDialog } from "@/components/schedule/ReturnEditDialog";
 import { MemberAssignDialog } from "@/components/schedule/MemberAssignDialog";
 import { NameMagnet } from "@/components/schedule/NameMagnet";
 const PaperScanDialog = dynamic(
@@ -276,6 +277,14 @@ export function TodayBoard() {
   /** 突発対応：保存中の予定 id / 編集中の突発対応 id */
   const [emergencyBusyId, setEmergencyBusyId] = useState<string | null>(null);
   const [emergencyEditId, setEmergencyEditId] = useState<string | null>(null);
+  /** 帰社済みの時刻編集（通常帰社 or 突発帰社） */
+  const [returnEdit, setReturnEdit] = useState<
+    | { kind: "schedule"; schedule: Schedule }
+    | { kind: "emergency"; emergency: ScheduleEmergency; scheduleDate: string }
+    | null
+  >(null);
+  const [returnEditBusy, setReturnEditBusy] = useState(false);
+  const [returnEditError, setReturnEditError] = useState<string | null>(null);
   /** 「＋ その他」の区分選択（お客様先・検定・研修・その他・突発） */
   const [otherMenuOpen, setOtherMenuOpen] = useState(false);
   /** state の更新前の連打も止める */
@@ -370,21 +379,71 @@ export function TodayBoard() {
     applyHeldDate(nextDate);
   };
 
-  /** 帰社 ↔ 取り消し。DB に保存できてから読み直すので、失敗時は表示が変わらない */
-  const toggleReturned = async (schedule: Schedule) => {
-    if (returningId) {
+  /** 未帰社→現在時刻で帰社。帰社済み→時刻編集ダイアログ */
+  const handleReturnClick = (schedule: Schedule) => {
+    if (readOnly || returningId) return;
+    if (schedule.returned_at) {
+      setReturnEditError(null);
+      setReturnEdit({ kind: "schedule", schedule });
       return;
     }
+    void markReturnedNow(schedule);
+  };
+
+  const markReturnedNow = async (schedule: Schedule) => {
+    if (returningId) return;
     setReturningId(schedule.id);
     setReturnError(null);
     try {
-      await setScheduleReturned(schedule.id, schedule.returned_at === null);
-      await reload();
+      await setScheduleReturned(schedule.id, true);
+      await reload({ silent: true });
     } catch (err) {
       console.error("[TodayBoard] set_schedule_returned failed", err);
       setReturnError(RETURN_ERROR_MESSAGE);
     } finally {
       setReturningId(null);
+    }
+  };
+
+  const saveReturnEdit = async (returnedAtIso: string) => {
+    if (!returnEdit || returnEditBusy) return;
+    setReturnEditBusy(true);
+    setReturnEditError(null);
+    try {
+      if (returnEdit.kind === "schedule") {
+        await setScheduleReturned(returnEdit.schedule.id, true, returnedAtIso);
+        await reload({ silent: true });
+      } else {
+        await setScheduleEmergencyReturned(returnEdit.emergency.id, true, returnedAtIso);
+        await reloadAll();
+      }
+      setReturnEdit(null);
+    } catch (err) {
+      console.error("[TodayBoard] save return time failed", err);
+      setReturnEditError(err instanceof Error ? err.message : RETURN_ERROR_MESSAGE);
+    } finally {
+      setReturnEditBusy(false);
+    }
+  };
+
+  const clearReturnEdit = async () => {
+    if (!returnEdit || returnEditBusy) return;
+    setReturnEditBusy(true);
+    setReturnEditError(null);
+    try {
+      if (returnEdit.kind === "schedule") {
+        await setScheduleReturned(returnEdit.schedule.id, false);
+        await reload({ silent: true });
+      } else {
+        await setScheduleEmergencyReturned(returnEdit.emergency.id, false);
+        await reloadAll();
+      }
+      setReturnEdit(null);
+    } catch (err) {
+      console.error("[TodayBoard] clear return failed", err);
+      setReturnEditError(err instanceof Error ? err.message : RETURN_ERROR_MESSAGE);
+    } finally {
+      setReturnEditBusy(false);
     }
   };
 
@@ -455,16 +514,29 @@ export function TodayBoard() {
     }
   };
 
-  /** 突発対応先からの帰社 ↔ 取り消し */
-  const toggleEmergencyReturned = async (emergency: ScheduleEmergency) => {
-    if (emergencyLockRef.current) {
+  /** 突発：未帰社→現在時刻。帰社済み→時刻編集 */
+  const handleEmergencyReturnClick = (emergency: ScheduleEmergency) => {
+    if (readOnly || emergencyLockRef.current) return;
+    if (emergency.returned_at) {
+      const parent = daySchedules.find((s) => s.id === emergency.schedule_id);
+      setReturnEditError(null);
+      setReturnEdit({
+        kind: "emergency",
+        emergency,
+        scheduleDate: parent?.schedule_date ?? date,
+      });
       return;
     }
+    void markEmergencyReturnedNow(emergency);
+  };
+
+  const markEmergencyReturnedNow = async (emergency: ScheduleEmergency) => {
+    if (emergencyLockRef.current) return;
     emergencyLockRef.current = true;
     setEmergencyBusyId(emergency.schedule_id);
     setReturnError(null);
     try {
-      await setScheduleEmergencyReturned(emergency.id, emergency.returned_at === null);
+      await setScheduleEmergencyReturned(emergency.id, true);
       await reloadAll();
     } catch (err) {
       console.error("[TodayBoard] set emergency returned failed", err);
@@ -777,14 +849,14 @@ export function TodayBoard() {
                   onEditDayOff={isOff && !readOnly ? () => setDayOffOpen(true) : undefined}
                   returning={returningId === schedule.id}
                   returnDisabled={returningId !== null}
-                  onToggleReturned={() => void toggleReturned(schedule)}
+                  onToggleReturned={() => handleReturnClick(schedule)}
                   emergency={emergencyByScheduleId.get(schedule.id) ?? null}
                   memberById={memberById}
                   emergencyBusy={emergencyBusyId === schedule.id}
                   anyBusy={emergencyBusyId !== null}
                   onStartEmergency={() => void startEmergency(schedule)}
                   onOpenEmergency={(emergency) => setEmergencyEditId(emergency.id)}
-                  onToggleEmergencyReturned={(emergency) => void toggleEmergencyReturned(emergency)}
+                  onToggleEmergencyReturned={(emergency) => handleEmergencyReturnClick(emergency)}
                 />
                 );
               })}
@@ -817,6 +889,40 @@ export function TodayBoard() {
           onClose={closeDialog}
           onSaved={handleSaved}
           readOnly={readOnly}
+        />
+      )}
+
+      {returnEdit && !readOnly && returnEdit.kind === "schedule" && returnEdit.schedule.returned_at && (
+        <ReturnEditDialog
+          scheduleDate={returnEdit.schedule.schedule_date}
+          returnedAt={returnEdit.schedule.returned_at}
+          busy={returnEditBusy}
+          error={returnEditError}
+          onSave={(iso) => void saveReturnEdit(iso)}
+          onClear={() => void clearReturnEdit()}
+          onClose={() => {
+            if (!returnEditBusy) {
+              setReturnEdit(null);
+              setReturnEditError(null);
+            }
+          }}
+        />
+      )}
+      {returnEdit && !readOnly && returnEdit.kind === "emergency" && returnEdit.emergency.returned_at && (
+        <ReturnEditDialog
+          title="突発の帰社時刻を直す"
+          scheduleDate={returnEdit.scheduleDate}
+          returnedAt={returnEdit.emergency.returned_at}
+          busy={returnEditBusy}
+          error={returnEditError}
+          onSave={(iso) => void saveReturnEdit(iso)}
+          onClear={() => void clearReturnEdit()}
+          onClose={() => {
+            if (!returnEditBusy) {
+              setReturnEdit(null);
+              setReturnEditError(null);
+            }
+          }}
         />
       )}
 

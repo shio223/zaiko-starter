@@ -101,6 +101,7 @@ export async function POST(request: Request) {
     data?: Record<string, unknown>;
     memberIds?: string[];
     returned?: boolean;
+    returnedAt?: string;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -156,6 +157,24 @@ export async function POST(request: Request) {
   if (action === "returned") {
     if (!body.id || typeof body.returned !== "boolean") {
       return NextResponse.json({ error: "入力内容を確認してください。" }, { status: 400 });
+    }
+    if (body.returned === true && typeof body.returnedAt === "string") {
+      const { isValidReturnedAtIso } = await import("@/lib/schedule/returned-at");
+      const returnedAt = body.returnedAt.trim();
+      if (!isValidReturnedAtIso(returnedAt)) {
+        return NextResponse.json({ error: "帰社時刻の形式が不正です。" }, { status: 400 });
+      }
+      const { error } = await supabase
+        .from("schedule_emergencies")
+        .update({ returned_at: returnedAt })
+        .eq("id", body.id);
+      if (error) {
+        return NextResponse.json(
+          { error: error.message, code: error.code },
+          { status: isMissing(error) ? 503 : 400 }
+        );
+      }
+      return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
     }
     const { error } = await supabase.rpc("set_schedule_emergency_returned", {
       p_id: body.id,

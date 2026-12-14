@@ -376,16 +376,21 @@ export async function saveScannedSchedule(scanKey: string, input: ScheduleInput)
 
 /**
  * お客様先の予定の帰社状態を設定する（true = 帰社済み / false = 取り消し）。
- * 帰社済みに戻す場合も最初の帰社日時は DB 側で維持される。
+ * returnedAt を渡すと指定時刻で上書き（編集用）。省略時は未帰社→NOW()、再帰社は既存時刻維持。
  * 予定が無い・お客様先でない場合は例外になる。
  */
 export async function setScheduleReturned(
   scheduleId: string,
-  returned: boolean
+  returned: boolean,
+  returnedAt?: string
 ): Promise<Pick<Schedule, "id" | "returned_at">> {
   const res = await authedFetch("/api/bff/schedules/returned", {
     method: "POST",
-    body: JSON.stringify({ scheduleId, returned }),
+    body: JSON.stringify({
+      scheduleId,
+      returned,
+      ...(returned && returnedAt ? { returnedAt } : {}),
+    }),
   });
   const body = await readBffJson<{ data: Pick<Schedule, "id" | "returned_at"> | null }>(res);
   const row = body.data;

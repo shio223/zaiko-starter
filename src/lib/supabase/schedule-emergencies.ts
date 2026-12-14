@@ -100,11 +100,20 @@ export async function saveScheduleEmergency(id: string, input: ScheduleEmergency
   }
 }
 
-/** 突発対応先からの帰社 / 取り消し */
-export async function setScheduleEmergencyReturned(id: string, returned: boolean): Promise<void> {
+/** 突発対応先からの帰社 / 取り消し。returnedAt 指定時は時刻を上書き */
+export async function setScheduleEmergencyReturned(
+  id: string,
+  returned: boolean,
+  returnedAt?: string
+): Promise<void> {
   const res = await authedFetch("/api/bff/schedule-emergencies", {
     method: "POST",
-    body: JSON.stringify({ action: "returned", id, returned }),
+    body: JSON.stringify({
+      action: "returned",
+      id,
+      returned,
+      ...(returned && returnedAt ? { returnedAt } : {}),
+    }),
   });
   const body = await readJson<{ ok?: boolean }>(res);
   if (!res.ok) {

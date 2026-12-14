@@ -31,7 +31,15 @@ import { normalizeKey } from "@/lib/ocr/text-normalize";
 import { savePaperScan } from "@/lib/supabase/paper-scans";
 import { scheduleDictionarySource } from "@/lib/supabase/schedule-dictionary";
 import { scanCorrectionSource } from "@/lib/supabase/scan-corrections";
-import { fetchSchedulesInRange, saveScannedSchedule } from "@/lib/supabase/schedules";
+import { fetchSchedulesInRange, saveSchedule, saveScannedSchedule } from "@/lib/supabase/schedules";
+import { fetchBusinessDayOverrides } from "@/lib/supabase/business-days";
+import {
+  holidayDatesBetween,
+  weekdayLabelJa,
+  workDatesBetween,
+  type BusinessDayOverridesMap,
+} from "@/lib/schedule/business-days";
+import { INSPECTION_TYPE_PRESETS } from "@/lib/types/schedule";
 import type { ScheduleMember } from "@/lib/types/schedule";
 import { isValidDateKey, todayDateKey } from "@/lib/utils/schedule-date";
 import { getSelectableFieldMembers } from "@/lib/utils/schedule";
@@ -63,6 +71,17 @@ type CardForm = {
   memberIds: string[];
   /** 案件担当者。OCR では自動確定しない（空＝指定なし） */
   caseOwner: string;
+  /** 複数日予定（OCR では自動オンにしない） */
+  multiDay: boolean;
+  startDate: string;
+  endDate: string;
+  includeHolidayDates: string[];
+  /** 1日2台（OCR では自動オンにしない） */
+  showEquipment2: boolean;
+  equipment2: string;
+  inspection2: string;
+  separateMembers2: boolean;
+  memberIds2: string[];
 };
 
 type CardStatus = "editing" | "saving" | "registered";
@@ -283,8 +302,21 @@ function buildCard(
       work: rgbaToDataUrl(scan.image, scan.cells.work, 0.8),
     },
     initial: form,
-    // 読み取り直したときも、選んだ担当者は引き継ぐ
-    form: { ...form, memberIds: previous?.form.memberIds ?? [] },
+    // 読み取り直しても、利用者が選んだ担当・複数日・2台目は引き継ぐ（OCRで自動上書きしない）
+    form: {
+      ...form,
+      memberIds: previous?.form.memberIds ?? [],
+      caseOwner: previous?.form.caseOwner ?? "",
+      multiDay: previous?.form.multiDay ?? false,
+      startDate: previous?.form.multiDay ? previous.form.startDate : form.startDate,
+      endDate: previous?.form.multiDay ? previous.form.endDate : form.endDate,
+      includeHolidayDates: previous?.form.includeHolidayDates ?? [],
+      showEquipment2: previous?.form.showEquipment2 ?? false,
+      equipment2: previous?.form.showEquipment2 ? previous.form.equipment2 : "",
+      inspection2: previous?.form.showEquipment2 ? previous.form.inspection2 : "",
+      separateMembers2: previous?.form.separateMembers2 ?? false,
+      memberIds2: previous?.form.memberIds2 ?? [],
+    },
     photoDebug,
     status: "editing",
     error: null,
@@ -301,8 +333,9 @@ function buildCard(
 }
 
 function formFromScan(scan: ScannedSlip): CardForm {
+  const date = scan.date.value;
   return {
-    date: scan.date.value,
+    date,
     customer: scan.requester.value,
     site: scan.site.value,
     equipment: scan.work.model.value,
@@ -312,6 +345,16 @@ function formFromScan(scan: ScannedSlip): CardForm {
     memberIds: [],
     // OCR 結果から案件担当者は確定しない
     caseOwner: "",
+    // 複数日・2台目は利用者が明示したときだけ（OCR では自動確定しない）
+    multiDay: false,
+    startDate: date || "",
+    endDate: date || "",
+    includeHolidayDates: [],
+    showEquipment2: false,
+    equipment2: "",
+    inspection2: "",
+    separateMembers2: false,
+    memberIds2: [],
   };
 }
 
@@ -364,6 +407,7 @@ export function PaperScanDialog({
   const [notice, setNotice] = useState<string | null>(null);
   const [useLegacy, setUseLegacy] = useState(false);
   const [dictionary, setDictionary] = useState<ScanDictionary>(EMPTY_DICTIONARY);
+  const [overrides, setOverrides] = useState<BusinessDayOverridesMap>({});
   const [totalMs, setTotalMs] = useState(0);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -388,6 +432,22 @@ export function PaperScanDialog({
     () => getSelectableFieldMembers(members),
     [members]
   );
+  useEffect(() => {
+    let active = true;
+    const today = todayDateKey();
+    const from = today.slice(0, 4) + "-01-01";
+    const to = String(Number(today.slice(0, 4)) + 1) + "-12-31";
+    fetchBusinessDayOverrides(from, to)
+      .then((result) => {
+        if (active) setOverrides(result.overrides);
+      })
+      .catch(() => {
+        if (active) setOverrides({});
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const inspectionChoices = useMemo(() => dictionary.inspections.slice(0, 8), [dictionary]);
 
   // Esc で閉じられるようにする
@@ -675,17 +735,70 @@ export function PaperScanDialog({
     );
   };
 
+  const toggleMember2 = (key: string, memberId: string) => {
+    setCards((current) =>
+      current.map((c) => {
+        if (c.key !== key) return c;
+        const has = c.form.memberIds2.includes(memberId);
+        return {
+          ...c,
+          error: null,
+          form: {
+            ...c.form,
+            memberIds2: has
+              ? c.form.memberIds2.filter((id) => id !== memberId)
+              : [...c.form.memberIds2, memberId],
+          },
+        };
+      })
+    );
+  };
+
+  const toggleIncludeHoliday = (key: string, day: string) => {
+    setCards((current) =>
+      current.map((c) => {
+        if (c.key !== key) return c;
+        const has = c.form.includeHolidayDates.includes(day);
+        return {
+          ...c,
+          error: null,
+          form: {
+            ...c.form,
+            includeHolidayDates: has
+              ? c.form.includeHolidayDates.filter((d) => d !== day)
+              : [...c.form.includeHolidayDates, day],
+          },
+        };
+      })
+    );
+  };
+
   const removeCard = (key: string) => {
     setCards((current) => current.filter((c) => c.key !== key));
     slipImages.current.delete(key);
   };
 
   const validateCard = (card: SlipCard): string | null => {
-    if (!isValidDateKey(card.form.date)) {
+    const form = card.form;
+    if (form.multiDay) {
+      if (!isValidDateKey(form.startDate) || !isValidDateKey(form.endDate)) {
+        return "開始日と終了日を選んでください。";
+      }
+      if (form.endDate < form.startDate) {
+        return "終了日は開始日以降にしてください。";
+      }
+      const work = workDatesBetween(form.startDate, form.endDate, overrides, form.includeHolidayDates) ?? [];
+      if (work.length === 0) {
+        return "期間内に登録できる営業日がありません。休日を含めるか期間を変えてください。";
+      }
+    } else if (!isValidDateKey(form.date)) {
       return "日付を選んでください。";
     }
-    if (!card.form.site.trim() && !card.form.customer.trim()) {
+    if (!form.site.trim() && !form.customer.trim()) {
       return "出頭先または依頼者を入力してください。";
+    }
+    if (form.showEquipment2 && !form.equipment2.trim()) {
+      return "2台目の機器名を入力するか、機器を1台に戻してください。";
     }
     return null;
   };
@@ -695,7 +808,9 @@ export function PaperScanDialog({
 
   /** 同じ日・同じ出頭先（依頼者）・同じ型番の予定が既にあれば、その説明（別の正当な予定もあり得るので確認だけ） */
   const findSimilarSchedule = async (form: CardForm): Promise<string | null> => {
-    const sameDay = await fetchSchedulesInRange(form.date, form.date);
+    const day = form.multiDay ? form.startDate : form.date;
+    if (!isValidDateKey(day)) return null;
+    const sameDay = await fetchSchedulesInRange(day, day);
     const place = normalizeKey(form.site || form.customer);
     const model = normalizeKey(form.equipment);
     const hit = sameDay.find(
@@ -734,9 +849,10 @@ export function PaperScanDialog({
           return;
         }
       }
-      const result = await saveScannedSchedule(card.scanKey, {
-        schedule_date: form.date,
-        entry_type: "visit",
+      const scheduleDate = form.multiDay ? form.startDate : form.date;
+      const input = {
+        schedule_date: scheduleDate,
+        entry_type: "visit" as const,
         customer_name: form.customer.trim(),
         site_name: form.site.trim(),
         equipment_name: form.equipment.trim(),
@@ -747,9 +863,25 @@ export function PaperScanDialog({
         red_note: normalizeRedText(form.redNote),
         member_ids: form.memberIds,
         case_owner: normalizeCaseOwner(form.caseOwner),
-      });
-      scheduleId = result.id;
-      created = result.created;
+        series_start: form.multiDay ? form.startDate : scheduleDate,
+        series_end: form.multiDay ? form.endDate : scheduleDate,
+        include_holiday_dates: form.multiDay ? form.includeHolidayDates : [],
+        is_tentative: false,
+        equipment_name_2: form.showEquipment2 ? form.equipment2.trim() : "",
+        inspection_type_2: form.showEquipment2 ? form.inspection2.trim() : "",
+        equipment2_member_ids:
+          form.showEquipment2 && form.separateMembers2 ? form.memberIds2 : [],
+      };
+      const needsSeriesOrDual = form.multiDay || form.showEquipment2;
+      if (needsSeriesOrDual) {
+        // 複数日・1日2台は通常の予定保存（series / dual）と共通
+        scheduleId = await saveSchedule(input);
+        created = true;
+      } else {
+        const result = await saveScannedSchedule(card.scanKey, input);
+        scheduleId = result.id;
+        created = result.created;
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       const guarded = (error as { serverGuarded?: boolean } | null)?.serverGuarded !== false;
@@ -822,18 +954,27 @@ export function PaperScanDialog({
   }, [allDone, cards.length, onClose, onCompleted]);
 
   const openInDetailForm = (card: SlipCard) => {
+    const form = card.form;
     onRegister({
-      schedule_date: card.form.date,
-      customer_name: card.form.customer,
-      site_name: card.form.site,
-      equipment_name: card.form.equipment,
-      inspection_type: card.form.inspection,
-      member_ids: card.form.memberIds,
-      notes: card.form.notes,
-      red_note: normalizeRedText(card.form.redNote),
-      case_owner: normalizeCaseOwner(card.form.caseOwner),
+      schedule_date: form.multiDay ? form.startDate : form.date,
+      customer_name: form.customer,
+      site_name: form.site,
+      equipment_name: form.equipment,
+      inspection_type: form.inspection,
+      member_ids: form.memberIds,
+      notes: form.notes,
+      red_note: normalizeRedText(form.redNote),
+      case_owner: normalizeCaseOwner(form.caseOwner),
       dateYearAssumed: card.scan.date.yearAssumed,
-      dateMissing: !card.form.date,
+      dateMissing: form.multiDay ? !form.startDate : !form.date,
+      multi_day: form.multiDay,
+      series_start: form.multiDay ? form.startDate : undefined,
+      series_end: form.multiDay ? form.endDate : undefined,
+      include_holiday_dates: form.multiDay ? form.includeHolidayDates : undefined,
+      equipment_name_2: form.showEquipment2 ? form.equipment2 : undefined,
+      inspection_type_2: form.showEquipment2 ? form.inspection2 : undefined,
+      equipment2_member_ids:
+        form.showEquipment2 && form.separateMembers2 ? form.memberIds2 : undefined,
     });
   };
 
@@ -1116,7 +1257,9 @@ export function PaperScanDialog({
                   scan.work.inspection.blank && form.inspection === initial.inspection && verified;
                 const unmatchedInspection =
                   !form.inspection && scan.work.inspection.rawText && form.inspection === initial.inspection;
-                const dateMissing = !isValidDateKey(form.date);
+                const dateMissing = form.multiDay
+                  ? !isValidDateKey(form.startDate) || !isValidDateKey(form.endDate)
+                  : !isValidDateKey(form.date);
                 return (
                   <section
                     key={card.key}
@@ -1186,31 +1329,125 @@ export function PaperScanDialog({
 
                       <fieldset disabled={locked} className="min-w-0 space-y-4 disabled:opacity-70">
                         <div>
-                          <label htmlFor={`${card.key}-date`} className={LABEL_CLASS}>
-                            日付
-                          </label>
+                          <span className={LABEL_CLASS}>予定の期間</span>
                           <CellThumb src={card.cellUrls.date} label="日付" />
-                          <input
-                            id={`${card.key}-date`}
-                            type="date"
-                            value={form.date}
-                            onChange={(e) => updateForm(card.key, { date: e.target.value })}
-                            className={`${INPUT_CLASS} sm:max-w-xs ${borderClass(null, dateMissing)}`}
-                          />
-                          {dateMissing && (
-                            <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
-                              日付を選んでください（読み取り：{scan.date.raw || "なし"}）。
-                            </p>
-                          )}
-                          {!dateMissing && form.date === initial.date && scan.date.yearAssumed && (
-                            <p className="mt-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-base font-bold text-blue-900">
-                              年は用紙に書かれていないため補いました：{form.date.slice(0, 4)}年（今日以降で最も近い日付）
-                            </p>
-                          )}
-                          {!dateMissing && form.date === initial.date && scan.date.isPast && (
-                            <p className="mt-1 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-base font-bold text-red-800">
-                              用紙に書かれた日付が今日より前です。年を確認してください。
-                            </p>
+                          <div className="mb-3 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              aria-pressed={!form.multiDay}
+                              onClick={() =>
+                                updateForm(card.key, {
+                                  multiDay: false,
+                                  date: form.startDate || form.date,
+                                })
+                              }
+                              className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold ${
+                                !form.multiDay
+                                  ? "border-sky-800 bg-sky-800 text-white"
+                                  : "border-sky-300 bg-white text-sky-900"
+                              }`}
+                            >
+                              1日予定
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={form.multiDay}
+                              onClick={() => {
+                                const base = isValidDateKey(form.date) ? form.date : form.startDate;
+                                updateForm(card.key, {
+                                  multiDay: true,
+                                  startDate: base,
+                                  endDate:
+                                    isValidDateKey(form.endDate) && form.endDate >= base
+                                      ? form.endDate
+                                      : base,
+                                });
+                              }}
+                              className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold ${
+                                form.multiDay
+                                  ? "border-sky-800 bg-sky-800 text-white"
+                                  : "border-sky-300 bg-white text-sky-900"
+                              }`}
+                            >
+                              複数日予定
+                            </button>
+                          </div>
+                          {form.multiDay ? (
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-end gap-3">
+                                <label className="block">
+                                  <span className="mb-1 block text-base font-bold text-slate-800">開始日</span>
+                                  <input
+                                    type="date"
+                                    value={form.startDate}
+                                    onChange={(e) => {
+                                      const next = e.target.value;
+                                      updateForm(card.key, {
+                                        startDate: next,
+                                        date: next,
+                                        endDate:
+                                          isValidDateKey(form.endDate) && form.endDate >= next
+                                            ? form.endDate
+                                            : next,
+                                      });
+                                    }}
+                                    className={`${INPUT_CLASS} sm:max-w-xs`}
+                                  />
+                                </label>
+                                <span className="pb-3 text-xl text-slate-500">〜</span>
+                                <label className="block">
+                                  <span className="mb-1 block text-base font-bold text-slate-800">終了日</span>
+                                  <input
+                                    type="date"
+                                    value={form.endDate}
+                                    onChange={(e) => updateForm(card.key, { endDate: e.target.value })}
+                                    className={`${INPUT_CLASS} sm:max-w-xs`}
+                                  />
+                                </label>
+                              </div>
+                              {isValidDateKey(form.startDate) &&
+                                isValidDateKey(form.endDate) &&
+                                form.endDate >= form.startDate && (
+                                  <ScanWorkDayPreview
+                                    startDate={form.startDate}
+                                    endDate={form.endDate}
+                                    includeHolidayDates={form.includeHolidayDates}
+                                    overrides={overrides}
+                                    onToggleHoliday={(day) => toggleIncludeHoliday(card.key, day)}
+                                  />
+                                )}
+                            </div>
+                          ) : (
+                            <>
+                              <input
+                                id={`${card.key}-date`}
+                                type="date"
+                                value={form.date}
+                                onChange={(e) =>
+                                  updateForm(card.key, {
+                                    date: e.target.value,
+                                    startDate: e.target.value,
+                                    endDate: e.target.value,
+                                  })
+                                }
+                                className={`${INPUT_CLASS} sm:max-w-xs ${borderClass(null, dateMissing)}`}
+                              />
+                              {dateMissing && (
+                                <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-base font-bold text-amber-900">
+                                  日付を選んでください（読み取り：{scan.date.raw || "なし"}）。
+                                </p>
+                              )}
+                              {!dateMissing && form.date === initial.date && scan.date.yearAssumed && (
+                                <p className="mt-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-base font-bold text-blue-900">
+                                  年は用紙に書かれていないため補いました：{form.date.slice(0, 4)}年（今日以降で最も近い日付）
+                                </p>
+                              )}
+                              {!dateMissing && form.date === initial.date && scan.date.isPast && (
+                                <p className="mt-1 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-base font-bold text-red-800">
+                                  用紙に書かれた日付が今日より前です。年を確認してください。
+                                </p>
+                              )}
+                            </>
                           )}
                         </div>
 
@@ -1309,10 +1546,128 @@ export function PaperScanDialog({
                             values={[
                               ...scan.work.inspection.candidates.map((c) => c.value),
                               ...inspectionChoices,
+                              ...INSPECTION_TYPE_PRESETS,
                             ].filter((v, idx, all) => all.indexOf(v) === idx)}
                             current={form.inspection}
                             onPick={(v) => updateForm(card.key, { inspection: v })}
                           />
+                          {!form.showEquipment2 ? (
+                            <button
+                              type="button"
+                              onClick={() => updateForm(card.key, { showEquipment2: true })}
+                              className="mt-3 min-h-12 w-full rounded-xl border-2 border-dashed border-sky-500 bg-sky-50 px-4 text-lg font-bold text-sky-900 hover:bg-sky-100"
+                            >
+                              ＋ 機器追加
+                            </button>
+                          ) : (
+                            <div className="mt-4 space-y-3 rounded-2xl border-2 border-sky-300 bg-sky-50/70 p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-lg font-bold text-slate-900">2台目の機器</p>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateForm(card.key, {
+                                      showEquipment2: false,
+                                      equipment2: "",
+                                      inspection2: "",
+                                      separateMembers2: false,
+                                      memberIds2: [],
+                                    })
+                                  }
+                                  className="min-h-10 rounded-xl border-2 border-slate-300 bg-white px-3 text-base font-bold text-slate-700"
+                                >
+                                  機器を1台に戻す
+                                </button>
+                              </div>
+                              <div>
+                                <label htmlFor={`${card.key}-equipment2`} className={LABEL_CLASS}>
+                                  機器名・型番（2台目）
+                                </label>
+                                <input
+                                  id={`${card.key}-equipment2`}
+                                  type="text"
+                                  value={form.equipment2}
+                                  onChange={(e) => updateForm(card.key, { equipment2: e.target.value })}
+                                  className={INPUT_CLASS}
+                                  placeholder="例：2台目の型番"
+                                />
+                              </div>
+                              <div>
+                                <label htmlFor={`${card.key}-inspection2`} className={LABEL_CLASS}>
+                                  点検・作業内容（2台目）
+                                </label>
+                                <div className="mb-2 flex flex-wrap gap-2">
+                                  {INSPECTION_TYPE_PRESETS.map((preset) => {
+                                    const selected = form.inspection2 === preset;
+                                    return (
+                                      <button
+                                        key={preset}
+                                        type="button"
+                                        aria-pressed={selected}
+                                        onClick={() =>
+                                          updateForm(card.key, {
+                                            inspection2: selected ? "" : preset,
+                                          })
+                                        }
+                                        className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold ${
+                                          selected
+                                            ? "border-orange-700 bg-orange-600 text-white"
+                                            : "border-orange-300 bg-white text-orange-800"
+                                        }`}
+                                      >
+                                        {preset}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                <input
+                                  id={`${card.key}-inspection2`}
+                                  type="text"
+                                  value={form.inspection2}
+                                  onChange={(e) => updateForm(card.key, { inspection2: e.target.value })}
+                                  className={INPUT_CLASS}
+                                  placeholder="2台目の作業内容"
+                                />
+                              </div>
+                              <label className="flex items-center gap-3 text-lg font-bold text-slate-800">
+                                <input
+                                  type="checkbox"
+                                  checked={form.separateMembers2}
+                                  onChange={(e) =>
+                                    updateForm(card.key, {
+                                      separateMembers2: e.target.checked,
+                                      memberIds2: e.target.checked ? form.memberIds2 : [],
+                                    })
+                                  }
+                                  className="h-5 w-5"
+                                />
+                                2台目の担当者を別に指定する
+                              </label>
+                              {form.separateMembers2 && (
+                                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                  {selectableMembers.map((member) => {
+                                    const selected = form.memberIds2.includes(member.id);
+                                    return (
+                                      <button
+                                        key={member.id}
+                                        type="button"
+                                        aria-pressed={selected}
+                                        onClick={() => toggleMember2(card.key, member.id)}
+                                        className={`min-h-12 rounded-xl border-2 px-2 text-lg font-bold ${
+                                          selected
+                                            ? "border-sky-800 bg-sky-700 text-white"
+                                            : "border-slate-300 bg-white text-slate-900"
+                                        }`}
+                                      >
+                                        {selected ? "✓ " : ""}
+                                        {member.name}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         <div>
@@ -1359,7 +1714,7 @@ export function PaperScanDialog({
 
                         <div>
                           <span className={LABEL_CLASS}>
-                            担当者（お客様先へ行く人）
+                            {form.showEquipment2 ? "作業担当者（共通）" : "担当者（お客様先へ行く人）"}
                             <span className="ml-2 text-base font-normal text-slate-500">任意</span>
                           </span>
                           {selectableMembers.length === 0 ? (
@@ -1602,5 +1957,64 @@ function ShootingGuideIllustration() {
         strokeWidth="4"
       />
     </svg>
+  );
+}
+
+
+function ScanWorkDayPreview({
+  startDate,
+  endDate,
+  includeHolidayDates,
+  overrides,
+  onToggleHoliday,
+}: {
+  startDate: string;
+  endDate: string;
+  includeHolidayDates: string[];
+  overrides: BusinessDayOverridesMap;
+  onToggleHoliday: (day: string) => void;
+}) {
+  const workDates = workDatesBetween(startDate, endDate, overrides, includeHolidayDates) ?? [];
+  const holidays = holidayDatesBetween(startDate, endDate, overrides) ?? [];
+  return (
+    <div className="rounded-xl border-2 border-sky-200 bg-white px-3 py-3">
+      <p className="text-base font-bold text-slate-900">
+        登録対象日：{workDates.length}日
+        <span className="ml-2 text-sm font-normal text-slate-600">（営業日設定の休日は除く）</span>
+      </p>
+      {workDates.length > 0 ? (
+        <p className="mt-2 text-sm leading-relaxed text-slate-800">
+          {workDates.map((day) => `${day.slice(5).replace("-", "/")}（${weekdayLabelJa(day)}）`).join("、")}
+        </p>
+      ) : (
+        <p className="mt-2 text-sm font-bold text-red-700">期間内に営業日がありません。</p>
+      )}
+      {holidays.length > 0 && (
+        <div className="mt-3 border-t border-slate-200 pt-3">
+          <p className="mb-2 text-sm font-bold text-slate-800">休日を登録日に含める</p>
+          <div className="flex flex-wrap gap-2">
+            {holidays.map((day) => {
+              const selected = includeHolidayDates.includes(day);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => onToggleHoliday(day)}
+                  className={`min-h-10 rounded-xl border-2 px-3 text-sm font-bold ${
+                    selected
+                      ? "border-amber-700 bg-amber-600 text-white"
+                      : "border-slate-300 bg-slate-50 text-slate-800"
+                  }`}
+                >
+                  {day.slice(5).replace("-", "/")}（{weekdayLabelJa(day)}）
+                  {selected ? " 含める" : ""}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
