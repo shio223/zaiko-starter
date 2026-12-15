@@ -51,4 +51,17 @@ assert.match(
   fs.readFileSync(path.join(root, "src/app/api/auth/device/status/route.ts"), "utf8"),
   /forkliftLockEnabled/
 );
+const serviceSrc = fs.readFileSync(path.join(root, "src/lib/device-auth/service.ts"), "utf8");
+assert.match(serviceSrc, /export function deviceRequiresPasswordUnlock/);
+assert.match(
+  serviceSrc,
+  /deviceRequiresPasswordUnlock\([\s\S]*?return false;/
+);
+assert.doesNotMatch(
+  serviceSrc.slice(
+    serviceSrc.indexOf("export async function attemptUnlock"),
+    serviceSrc.indexOf("export type PasswordUnlockResult")
+  ),
+  /requires_password|unlock_password_required/
+);
 console.log("PASS source contracts");

@@ -71,7 +71,7 @@ type AuthLockProviderProps = {
  * 端末登録・ロック解除ゲート
  * - 解除トークンはメモリと HttpOnly Cookie で扱う。localStorage / sessionStorage には保存しない
  * - 有効な解除は再読み込み・新しいタブ・ブラウザ再起動でも復元する
- * - 5回不正解後はサーバー管理の requiresPassword で ID・パスワード画面へ
+ * - イラスト解除の失敗回数による ID・パスワード切替は廃止（常にフォークリフト再挑戦可）
  */
 export function AuthLockProvider({
   children,
@@ -141,7 +141,8 @@ export function AuthLockProvider({
       }
       const data = (await res.json()) as StatusResponse;
       setRegistered(Boolean(data.registered));
-      setRequiresPassword(Boolean(data.requiresPassword));
+      // パスワード切替廃止後も API 互換のためフィールドは残るが、UI では使わない
+      setRequiresPassword(false);
       setScheduleDisplay(Boolean(data.scheduleDisplay));
       // フラグ欠落・不明はロック有効（安全側）
       const lockEnabled = data.forkliftLockEnabled !== false;
@@ -439,9 +440,6 @@ export function AuthLockProvider({
           unlockUrl="/api/auth/device/unlock"
           productionMode
           onUnlocked={acceptUnlockToken}
-          onRequiresPassword={() => {
-            setRequiresPassword(true);
-          }}
         />
       </AuthLockContext.Provider>
     );

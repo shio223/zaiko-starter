@@ -277,8 +277,9 @@ async function main() {
     );
   }
   assert(fifth.status === 200, "5回目は 200");
-  assert(fifth.body.requiresPassword === true, "5回失敗でパスワード要求");
-  results.push("5回失敗→パスワード要求: OK");
+  assert(fifth.body.matched === false, "5回失敗でも matched false");
+  assert(fifth.body.requiresPassword !== true, "5回失敗でもパスワード要求しない");
+  results.push("5回失敗→フォークリフト再挑戦可: OK");
 
   const statusPw = await json(
     await fetch(`${BASE}/api/auth/device/status`, {
@@ -286,10 +287,10 @@ async function main() {
       cache: "no-store",
     })
   );
-  assert(statusPw.body.requiresPassword === true, "status でも requiresPassword");
-  results.push("再読込相当の status 維持: OK");
+  assert(statusPw.body.requiresPassword !== true, "status でも requiresPassword なし");
+  results.push("再読込相当の status: パスワード不要: OK");
 
-  const blockedCorrect = await json(
+  const afterFailCorrect = await json(
     await fetch(`${BASE}/api/auth/device/unlock`, {
       method: "POST",
       headers: {
@@ -300,8 +301,11 @@ async function main() {
       body: JSON.stringify({ vehicle: "forklift", x: 0.5, y: 0.28 }),
     })
   );
-  assert(blockedCorrect.body.requiresPassword === true, "パスワード必須中のイラスト正解は不可");
-  results.push("パスワード必須中のイラスト拒否: OK");
+  assert(
+    afterFailCorrect.status === 200 && afterFailCorrect.body.matched === true,
+    `失敗後の正解解除に失敗 ${JSON.stringify(afterFailCorrect.body)}`
+  );
+  results.push("失敗累積後もイラスト正解で解除: OK");
 
   const badPw = await json(
     await fetch(`${BASE}/api/auth/device/unlock-password`, {
@@ -314,8 +318,15 @@ async function main() {
       body: JSON.stringify({ email: "nobody@example.com", password: "wrong-password" }),
     })
   );
-  assert(badPw.status === 401 || badPw.status === 403, `bad password expected 401/403 got ${badPw.status}`);
-  results.push("パスワード誤り拒否: OK");
+  // パスワード切替廃止後は not_required(409) 等で拒否（画面からは到達しない）
+  assert(
+    badPw.status === 400 ||
+      badPw.status === 401 ||
+      badPw.status === 403 ||
+      badPw.status === 409,
+    `bad password expected 400/401/403/409 got ${badPw.status}`
+  );
+  results.push("unlock-password 経路の拒否: OK");
 
   const sharedReg = await json(
     await fetch(`${BASE}/api/auth/device/register`, {

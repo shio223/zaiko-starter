@@ -83,10 +83,28 @@ export function getUnlockAbsoluteHours(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 12;
 }
 
-/** イラスト解除の連続失敗上限。到達後は ID・パスワード認証へ切替（待機時間なし） */
+/**
+ * 旧仕様の参照用（管理画面の表示など）。
+ * イラスト解除のパスワード切替は廃止済みのため、解除ゲートには使わない。
+ */
 export function getUnlockMaxAttempts(): number {
   const raw = Number(process.env.UNLOCK_MAX_ATTEMPTS ?? "5");
   return Number.isFinite(raw) && raw > 0 ? raw : 5;
+}
+
+/**
+ * イラスト解除 API の過剰連続リクエスト抑止（15分窓）。
+ * 通常の手操作（数十回の再挑戦）では届かない値にする。
+ */
+export function getUnlockApiRateMaxAttempts(): number {
+  const raw = Number(process.env.UNLOCK_API_RATE_MAX_ATTEMPTS ?? "120");
+  return Number.isFinite(raw) && raw > 0 ? raw : 120;
+}
+
+/** 上記上限到達時の短時間ロック（分）。パスワード画面への切替はしない */
+export function getUnlockApiRateLockMinutes(): number {
+  const raw = Number(process.env.UNLOCK_API_RATE_LOCK_MINUTES ?? "1");
+  return Number.isFinite(raw) && raw > 0 ? raw : 1;
 }
 
 /** ID・パスワード解除の試行上限（端末単位） */

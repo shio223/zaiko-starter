@@ -9,8 +9,9 @@ import {
   getRegistrationMaxAttempts,
   getSharedRegistrationCode,
   getUnlockAbsoluteHours,
+  getUnlockApiRateLockMinutes,
+  getUnlockApiRateMaxAttempts,
   getUnlockIdleMinutes,
-  getUnlockMaxAttempts,
   isSharedRegistrationCodeConfigured,
   UNLOCK_HEADER_NAME,
 } from "@/lib/device-auth/config";
@@ -377,8 +378,15 @@ export type UnlockResult =
       message: string;
     };
 
-export function deviceRequiresPasswordUnlock(device: RegisteredDevice): boolean {
-  return device.failed_unlock_attempts >= getUnlockMaxAttempts();
+/**
+ * イラスト解除の失敗回数によるパスワード切替は廃止済み。
+ * failed_unlock_attempts カラムは残すが、解除ゲートには使わない。
+ * （管理画面の表示・既存 API 互換のため関数は残す）
+ */
+export function deviceRequiresPasswordUnlock(
+  _device: RegisteredDevice
+): boolean {
+  return false;
 }
 
 async function issueUnlockSessionForDevice(
@@ -445,12 +453,17 @@ export async function attemptUnlock(input: {
     };
   }
 
-  // 5回失敗後はイラスト再挑戦不可（ID・パスワード認証が必要）
-  if (deviceRequiresPasswordUnlock(device)) {
+  // 過剰な連続リクエストだけ短時間で抑止（失敗位置によるパスワード切替・待機はしない）
+  const unlockRate = await checkAndBumpRate(
+    `forklift_unlock:${device.id}`,
+    getUnlockApiRateMaxAttempts(),
+    getUnlockApiRateLockMinutes()
+  );
+  if (!unlockRate.allowed) {
     return {
       ok: false,
-      code: "requires_password",
-      message: "業務用のIDとパスワードで解除してください。",
+      code: "invalid",
+      message: "もう一度、いつもの位置に戻してください。",
     };
   }
 
@@ -471,37 +484,12 @@ export async function attemptUnlock(input: {
     input.vehicle === target.vehicle && dx * dx + dy * dy <= 1;
 
   if (!matched) {
-    // 同時リクエストでも制限を回避しにくくする
+    // カウンタは管理表示用に残すだけ。パスワード要求や再挑戦拒否には使わない
     const latest = (await store.getDevice(device.id)) ?? device;
-    if (deviceRequiresPasswordUnlock(latest)) {
-      return {
-        ok: false,
-        code: "requires_password",
-        message: "業務用のIDとパスワードで解除してください。",
-      };
-    }
-
-    const attempts = latest.failed_unlock_attempts + 1;
-    const max = getUnlockMaxAttempts();
-
     await store.updateDevice(device.id, {
-      failed_unlock_attempts: attempts,
+      failed_unlock_attempts: latest.failed_unlock_attempts + 1,
       locked_until: null,
     });
-
-    if (attempts >= max) {
-      await store.addAudit({
-        event_type: "unlock_password_required",
-        device_id: device.id,
-        external_line_number: device.external_line_number,
-        detail: { attempts },
-      });
-      return {
-        ok: false,
-        code: "requires_password",
-        message: "業務用のIDとパスワードで解除してください。",
-      };
-    }
 
     return {
       ok: false,
