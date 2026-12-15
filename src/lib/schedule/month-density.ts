@@ -14,13 +14,12 @@ export function isMonthDensity(value: unknown): value is MonthDensity {
   return value === "small" || value === "standard" || value === "large";
 }
 
-/** スマホは「小」。iPad 系（粗いポインタ＋中程度の画面）も「小」。PC は標準 */
+/** iPad 系（粗いポインタ＋中程度の画面）は初期値を「小」にする */
 export function defaultMonthDensity(): MonthDensity {
   if (typeof window === "undefined") return "standard";
   try {
     const shortest = Math.min(window.innerWidth || 0, window.innerHeight || 0);
     const longest = Math.max(window.innerWidth || 0, window.innerHeight || 0);
-    if (shortest > 0 && shortest < 768) return "small";
     const coarse =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(pointer: coarse)").matches;

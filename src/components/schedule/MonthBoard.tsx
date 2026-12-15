@@ -252,38 +252,38 @@ export function MonthBoard() {
   );
   return (
     <div>
-      <div className="mb-1.5 flex flex-col gap-1 md:mb-4 md:gap-3">
-        <div className="flex w-full flex-nowrap items-center gap-0.5 md:gap-2">
+      <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
+        <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
           <button
             type="button"
             onClick={() => goToMonth(addMonths(monthKey, -1))}
-            className="h-[28px] min-h-[28px] shrink-0 whitespace-nowrap rounded border border-slate-300 bg-white px-1 text-[10px] font-bold leading-none md:h-auto md:min-h-14 md:rounded-xl md:border-2 md:px-4 md:text-xl"
+            className="min-h-8 shrink-0 whitespace-nowrap rounded-md border-2 border-slate-300 bg-white px-1.5 text-[11px] font-bold sm:min-h-14 sm:rounded-xl sm:px-4 sm:text-xl"
           >
-            ◀前
+            ◀ 前
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-center text-[13px] font-bold md:text-3xl lg:text-4xl">
+          <h1 className="min-w-0 flex-1 truncate text-center text-base font-bold sm:text-3xl md:text-4xl">
             {formatMonthKey(monthKey)}
           </h1>
           <button
             type="button"
             onClick={() => goToMonth(addMonths(monthKey, 1))}
-            className="h-[28px] min-h-[28px] shrink-0 whitespace-nowrap rounded border border-slate-300 bg-white px-1 text-[10px] font-bold leading-none md:h-auto md:min-h-14 md:rounded-xl md:border-2 md:px-4 md:text-xl"
+            className="min-h-8 shrink-0 whitespace-nowrap rounded-md border-2 border-slate-300 bg-white px-1.5 text-[11px] font-bold sm:min-h-14 sm:rounded-xl sm:px-4 sm:text-xl"
           >
-            次▶
+            次 ▶
           </button>
           <button
             type="button"
             onClick={goToToday}
-            className="h-[28px] min-h-[28px] shrink-0 whitespace-nowrap rounded border border-slate-300 bg-white px-1 text-[10px] font-bold leading-none md:h-auto md:min-h-14 md:rounded-xl md:border-2 md:px-4 md:text-xl"
+            className="min-h-8 shrink-0 whitespace-nowrap rounded-md border-2 border-slate-300 bg-white px-1.5 text-[11px] font-bold sm:min-h-14 sm:rounded-xl sm:px-4 sm:text-xl"
           >
             今日
           </button>
-          {loading && <span className="hidden text-xl text-slate-500 md:inline">読み込み中…</span>}
+          {loading && <span className="hidden text-xl text-slate-500 sm:inline">読み込み中…</span>}
         </div>
 
-        <div className="flex w-full flex-nowrap items-center gap-0.5 md:gap-2">
+        <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
           <div
-            className="flex min-w-0 flex-1 items-center gap-0.5 rounded border border-slate-300 bg-white p-0.5 md:flex-none md:gap-1 md:rounded-xl md:border-2 md:p-1"
+            className="flex min-w-0 flex-1 items-center gap-0.5 rounded-md border border-slate-300 bg-white p-0.5 sm:flex-none sm:gap-1 sm:rounded-xl sm:border-2 sm:p-1"
             role="group"
             aria-label="表示サイズ"
           >
@@ -296,7 +296,7 @@ export function MonthBoard() {
                   type="button"
                   aria-pressed={selected}
                   onClick={() => setDensityAndPersist(key)}
-                  className={`h-[26px] min-h-[26px] flex-1 rounded px-1 text-[10px] font-bold leading-none md:h-auto md:min-h-12 md:flex-none md:rounded-lg md:px-3 md:text-lg ${
+                  className={`min-h-7 flex-1 rounded px-1.5 text-[11px] font-bold sm:min-h-12 sm:flex-none sm:rounded-lg sm:px-3 sm:text-lg ${
                     selected
                       ? "bg-sky-800 text-white"
                       : "bg-white text-slate-700 hover:bg-slate-50"
@@ -311,7 +311,7 @@ export function MonthBoard() {
             <button
               type="button"
               onClick={() => setDialog({ date: defaultNewDate, entryType: "visit" })}
-              className="h-[28px] min-h-[28px] shrink-0 whitespace-nowrap rounded bg-sky-800 px-2 text-[10px] font-bold leading-none text-white shadow hover:bg-sky-900 md:h-auto md:min-h-16 md:rounded-xl md:px-6 md:text-2xl"
+              className="min-h-8 shrink-0 whitespace-nowrap rounded-md bg-sky-800 px-2 text-[11px] font-bold text-white shadow hover:bg-sky-900 sm:min-h-16 sm:rounded-xl sm:px-6 sm:text-2xl"
             >
               ＋予定
             </button>
