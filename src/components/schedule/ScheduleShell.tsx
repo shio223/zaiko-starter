@@ -23,16 +23,20 @@ const MAIN_TABS = [
 const SCHEDULE_FONT_FAMILY =
   '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", "Yu Gothic UI", sans-serif';
 
-/** スマホは1行に収めるため小さく。iPad/PC は従来サイズ */
+/**
+ * スマホ（〜767px）は必ず横一列・折り返しなし。
+ * min-height は px 固定（ブラウザの文字拡大で rem が膨らんでも折返しにくくする）。
+ * 大きなサイズは md（768px〜＝iPad/PC）から。
+ */
 const UTIL_BTN =
-  "inline-flex min-h-8 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-md border-2 px-0.5 text-[10px] font-bold leading-tight sm:min-h-12 sm:rounded-xl sm:px-2 sm:text-sm md:min-h-16 md:px-4 md:text-xl";
+  "inline-flex h-[28px] min-h-[28px] min-w-0 flex-1 items-center justify-center overflow-hidden whitespace-nowrap rounded border px-0.5 text-[9px] font-bold leading-none md:h-auto md:min-h-12 md:rounded-xl md:border-2 md:px-2 md:text-sm lg:min-h-16 lg:px-4 lg:text-xl";
 
 const TAB_BTN =
-  "inline-flex min-h-8 min-w-0 flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-0.5 text-[10px] font-bold leading-tight sm:min-h-12 sm:rounded-xl sm:px-2 sm:text-sm md:min-h-16 md:px-4 md:text-2xl";
+  "inline-flex h-[28px] min-h-[28px] min-w-0 flex-1 items-center justify-center gap-0.5 overflow-hidden whitespace-nowrap rounded px-0.5 text-[9px] font-bold leading-none md:h-auto md:min-h-12 md:rounded-xl md:px-2 md:text-sm lg:min-h-16 lg:px-4 lg:text-2xl";
 
 function CameraNavIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 sm:h-5 sm:w-5 md:h-7 md:w-7">
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3 w-3 shrink-0 md:h-5 md:w-5 lg:h-7 lg:w-7">
       <path
         d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"
         fill="none"
@@ -70,11 +74,12 @@ function StatusLine({
 }) {
   if (connection === "online" && !lastUpdatedAt) return null;
   return (
-    <p className="mt-0.5 truncate px-0.5 text-[10px] text-slate-600 sm:mt-1 sm:text-sm">
+    <p className="mt-0 truncate px-0.5 text-[9px] leading-tight text-slate-600 md:mt-1 md:text-sm">
       最終更新 {formatUpdatedAt(lastUpdatedAt)}
       {connection !== "online" ? (
-        <span className="ml-2 font-bold text-amber-800">
-          · {connectionLabel(connection)}（表示は最終取得の内容）
+        <span className="ml-1 font-bold text-amber-800 md:ml-2">
+          · {connectionLabel(connection)}
+          <span className="hidden md:inline">（表示は最終取得の内容）</span>
         </span>
       ) : null}
     </p>
@@ -101,8 +106,8 @@ function LockedDisplayShell({
       className="fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
       style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
     >
-      <div className="border-b border-sky-200 bg-white px-1 py-1 sm:px-3 sm:py-2">
-        <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:gap-2" aria-label="閲覧画面">
+      <div className="border-b border-sky-200 bg-white px-1 py-0.5 md:px-3 md:py-2">
+        <div className="flex w-full flex-nowrap items-stretch gap-0.5 md:gap-2" aria-label="閲覧画面">
           {MAIN_TABS.map((tab) => {
             const active = tab.match(pathname);
             return (
@@ -121,19 +126,19 @@ function LockedDisplayShell({
             );
           })}
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-2 px-0.5 sm:mt-1">
-          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 sm:text-sm">
+        <div className="mt-0.5 flex flex-nowrap items-center gap-1.5 overflow-hidden px-0.5 md:mt-1 md:gap-2">
+          <span className="shrink-0 rounded bg-slate-200 px-1 py-px text-[9px] font-bold text-slate-700 md:px-1.5 md:py-0.5 md:text-sm">
             閲覧専用
           </span>
           {deviceLabel ? (
-            <span className="truncate text-[10px] font-bold text-slate-600 sm:text-sm">
+            <span className="min-w-0 truncate text-[9px] font-bold text-slate-600 md:text-sm">
               {deviceLabel}
             </span>
           ) : null}
           <StatusLine lastUpdatedAt={display.lastUpdatedAt} connection={display.connection} />
         </div>
       </div>
-      <main className="px-1 py-1 sm:px-4 sm:py-2">{children}</main>
+      <main className="px-1 py-1 md:px-4 md:py-2">{children}</main>
     </div>
   );
 }
@@ -208,14 +213,14 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
       className="min-h-screen bg-slate-50 text-slate-900"
       style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
     >
-      <header className="sticky top-0 z-30 border-b-2 border-sky-200 bg-white shadow-sm print:static">
-        <div className="mx-auto max-w-[1600px] px-1 py-1 sm:px-3 sm:py-2 md:px-5 md:py-3">
-          <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:gap-2" role="navigation" aria-label="スケジュール共通">
+      <header className="sticky top-0 z-30 border-b border-sky-200 bg-white shadow-sm md:border-b-2 print:static">
+        <div className="mx-auto max-w-[1600px] px-1 py-0.5 md:px-3 md:py-2 lg:px-5 lg:py-3">
+          <div className="flex w-full flex-nowrap items-stretch gap-0.5 md:gap-2" role="navigation" aria-label="スケジュール共通">
             <Link
               href="/"
               className={`${UTIL_BTN} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}
             >
-              ← トップ
+              ←トップ
             </Link>
             <button
               type="button"
@@ -248,7 +253,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             </Link>
           </div>
 
-          <div className="mt-0.5 flex w-full flex-nowrap items-stretch gap-0.5 sm:mt-2 sm:gap-2" aria-label="スケジュール画面">
+          <div className="mt-0.5 flex w-full flex-nowrap items-stretch gap-0.5 md:mt-2 md:gap-2" aria-label="スケジュール画面">
             {MAIN_TABS.map((tab) => {
               const active = tab.match(pathname);
               return (
@@ -275,11 +280,11 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
                   ? "紙の予定を読み取る"
                   : "今日の配置または月間予定の画面で利用できます"
               }
-              className={`${TAB_BTN} border-2 ${
+              className={`${TAB_BTN} border ${
                 paperScanAvailable
                   ? "border-sky-700 bg-sky-50 text-sky-900 hover:bg-sky-100"
                   : "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
-              }`}
+              } md:border-2`}
             >
               <CameraNavIcon />
               <span>紙スキャン</span>
@@ -290,7 +295,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1600px] px-1 py-2 sm:px-5 sm:py-4">{children}</main>
+      <main className="mx-auto max-w-[1600px] px-1 py-1.5 md:px-5 md:py-4">{children}</main>
     </div>
   );
 }

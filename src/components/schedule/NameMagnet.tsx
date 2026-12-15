@@ -16,11 +16,11 @@ const SIZE_CLASSES = {
   lg: "min-h-12 px-4 py-2 text-2xl md:min-h-14 md:px-5 md:text-3xl",
   md: "min-h-11 px-4 py-1.5 text-xl",
   sm: "min-h-8 px-3 py-1 text-lg md:min-h-9 md:px-3.5 md:text-xl",
-  /** スマホはコンパクト、iPad/PC では従来の大マグネットに近づける */
-  xs: "min-h-6 px-1.5 py-0.5 text-[11px] leading-tight sm:min-h-11 sm:px-4 sm:py-1.5 sm:text-xl md:min-h-14 md:px-5 md:text-3xl",
-  /** 閲覧専用スマホ向け。iPad以上は xs と同じ見やすさ */
+  /** スマホはコンパクト、iPad/PC（md〜）では従来の大マグネット */
+  xs: "min-h-[22px] px-1 py-px text-[10px] leading-tight md:min-h-11 md:px-4 md:py-1.5 md:text-xl lg:min-h-14 lg:px-5 lg:text-3xl",
+  /** スマホ初期のさらに小さいマグネット。iPad以上は見やすいサイズへ */
   phone:
-    "min-h-5 px-1 py-px text-[10px] leading-tight sm:min-h-11 sm:px-4 sm:py-1.5 sm:text-xl md:min-h-14 md:px-5 md:text-3xl",
+    "min-h-[18px] px-1 py-px text-[9px] leading-tight md:min-h-11 md:px-4 md:py-1.5 md:text-xl lg:min-h-14 lg:px-5 lg:text-3xl",
 } as const;
 
 const BADGE_CLASSES = {
@@ -41,7 +41,7 @@ export function NameMagnet({
       className={`inline-flex max-w-full items-center break-words rounded-full border-2 font-bold leading-tight shadow-sm ${
         holidayRequest
           ? size === "xs" || size === "phone"
-            ? "min-h-5 border-orange-400 bg-orange-100 px-1 py-px text-[10px] font-bold text-orange-800 sm:min-h-10 sm:px-3 sm:text-base md:min-h-14 md:px-5 md:text-[1.7rem]"
+            ? "min-h-[18px] border-orange-400 bg-orange-100 px-1 py-px text-[9px] font-bold text-orange-800 md:min-h-10 md:px-3 md:text-base lg:min-h-14 lg:px-5 lg:text-[1.7rem]"
             : "min-h-14 border-orange-400 bg-orange-100 px-4 py-2 text-[1.7rem] font-bold text-orange-800 md:min-h-16 md:px-5 md:text-[2rem]"
           : `${SIZE_CLASSES[size]} ${magnetColorClass(member.id)}`
       }`}
