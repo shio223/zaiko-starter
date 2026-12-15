@@ -1,0 +1,14 @@
+---
+description: 正式本番は zaiko-starter のみ。blau へのデプロイ禁止
+alwaysApply: true
+---
+
+# 本番デプロイ運用（単一URL）
+
+- **正式本番環境は `zaiko-starter` のみ**（`https://zaiko-starter.vercel.app`）。
+- **`zaiko-starter-blau` へのデプロイは禁止**（Git 自動・CLI 手動の両方）。
+- CLI で `vercel deploy --prod` する場合も **`--project zaiko-starter` のみ**。
+- blau の pause / 削除 / env 変更は、ユーザーの**明示承認があるまで実行しない**。
+- `zaiko-starter`・GitHub・Supabase・登録端末・業務データに影響する操作を、blau 停止作業と混ぜない。
+
+詳細手順: `docs/production-single-url.md`
