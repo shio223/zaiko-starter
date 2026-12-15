@@ -4,6 +4,7 @@ import {
   isDeviceAuthConfigured,
   isDeviceAuthDevStoreEnabled,
 } from "@/lib/device-auth/config";
+import { getDeviceTokenFromRequest } from "@/lib/device-auth/api-guard";
 import {
   getDeviceCookieName,
   getDeviceCookieOptions,
@@ -18,6 +19,7 @@ type Body = {
   deviceType?: string;
   deviceLabel?: string;
   registrationCode?: string;
+  idempotencyKey?: string;
 };
 
 const DEVICE_TYPES = new Set(["smartphone", "tablet", "pc", "other"]);
@@ -62,6 +64,8 @@ export async function POST(request: Request) {
     deviceLabel: body.deviceLabel,
     registrationCode: body.registrationCode ?? "",
     clientIp: clientIp(request),
+    existingDeviceToken: getDeviceTokenFromRequest(request),
+    idempotencyKey: body.idempotencyKey,
   });
 
   if (!result.ok) {
@@ -74,9 +78,10 @@ export async function POST(request: Request) {
   }
 
   const response = NextResponse.json(
-    { ok: true },
+    { ok: true, reused: Boolean(result.reused) },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );
+  // 再利用時も Cookie を延長して書き戻す（ページ更新・スリープ復帰後の維持）
   response.cookies.set(
     getDeviceCookieName(),
     result.deviceToken,

@@ -1,8 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CompanyLogoMark } from "@/components/admin/AdminLogoTap";
+import {
+  personKeyFromDeviceSync,
+  personLabelFromDeviceSync,
+} from "@/lib/device-auth/person-identity";
 
 type DeviceRow = {
   id: string;
@@ -20,12 +24,25 @@ type DeviceRow = {
   scheduleDisplay?: boolean;
   /** 省略時は true（ロックあり）扱い */
   forkliftLockEnabled?: boolean;
+  revokedAt?: string | null;
+  revokedReason?: string;
 };
 
 type Summary = {
   activeCount: number;
   personalCount: number;
   sharedCount: number;
+};
+
+type PersonGroup = {
+  key: string;
+  kind: "personal" | "shared";
+  title: string;
+  subtitle: string;
+  freeNameCaution: boolean;
+  devices: DeviceRow[];
+  activeCount: number;
+  revokedCount: number;
 };
 
 const DEVICE_TYPE_LABEL: Record<string, string> = {
@@ -35,11 +52,114 @@ const DEVICE_TYPE_LABEL: Record<string, string> = {
   other: "その他",
 };
 
-function formatDt(iso: string | null): string {
+function formatDt(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleString("ja-JP", { hour12: false });
+}
+
+function buildGroups(devices: DeviceRow[]): PersonGroup[] {
+  const personalMap = new Map<string, DeviceRow[]>();
+  const shared: DeviceRow[] = [];
+
+  for (const d of devices) {
+    if (d.ownershipType === "shared") {
+      shared.push(d);
+      continue;
+    }
+    const syncDevice = {
+      id: d.id,
+      ownership_type: "personal" as const,
+      external_line_number: d.externalLineNumber,
+      registered_display_name: d.registeredDisplayName,
+      device_label: d.deviceLabel,
+      device_type: d.deviceType as "smartphone" | "tablet" | "pc" | "other",
+      status: d.status,
+      token_hash: "",
+      failed_unlock_attempts: 0,
+      locked_until: null,
+      registered_at: d.registeredAt,
+      registered_by: null,
+      last_used_at: d.lastUsedAt,
+      expires_at: d.expiresAt,
+      revoked_at: null,
+      revoked_by: null,
+      revoked_reason: "",
+      updated_at: d.registeredAt,
+    };
+    const key = personKeyFromDeviceSync(syncDevice) ?? `device:${d.id}`;
+    const list = personalMap.get(key) ?? [];
+    list.push(d);
+    personalMap.set(key, list);
+  }
+
+  const personalGroups: PersonGroup[] = [...personalMap.entries()].map(
+    ([key, list]) => {
+      const sorted = [...list].sort((a, b) => {
+        if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+        return b.registeredAt.localeCompare(a.registeredAt);
+      });
+      const head = sorted.find((x) => x.status === "active") ?? sorted[0]!;
+      const line = head.externalLineNumber || "—";
+      const freeNameCaution = line === "55";
+      const title = personLabelFromDeviceSync({
+        id: head.id,
+        ownership_type: "personal",
+        external_line_number: head.externalLineNumber,
+        registered_display_name: head.registeredDisplayName,
+        device_label: head.deviceLabel,
+        device_type: head.deviceType as "smartphone" | "tablet" | "pc" | "other",
+        status: head.status,
+        token_hash: "",
+        failed_unlock_attempts: 0,
+        locked_until: null,
+        registered_at: head.registeredAt,
+        registered_by: null,
+        last_used_at: head.lastUsedAt,
+        expires_at: head.expiresAt,
+        revoked_at: null,
+        revoked_by: null,
+        revoked_reason: "",
+        updated_at: head.registeredAt,
+      });
+      const activeCount = sorted.filter((x) => x.status === "active").length;
+      const revokedCount = sorted.length - activeCount;
+      return {
+        key,
+        kind: "personal" as const,
+        title,
+        subtitle: freeNameCaution
+          ? `内線 ${line}（手入力・端末単位）`
+          : `内線 ${line}`,
+        freeNameCaution,
+        devices: sorted,
+        activeCount,
+        revokedCount,
+      };
+    }
+  );
+
+  personalGroups.sort((a, b) => a.title.localeCompare(b.title, "ja"));
+
+  const sharedGroups: PersonGroup[] = shared
+    .slice()
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+      return (a.deviceLabel || "").localeCompare(b.deviceLabel || "", "ja");
+    })
+    .map((d) => ({
+      key: `shared:${d.id}`,
+      kind: "shared" as const,
+      title: d.deviceLabel.trim() || "（名称なし）",
+      subtitle: "共用端末",
+      freeNameCaution: false,
+      devices: [d],
+      activeCount: d.status === "active" ? 1 : 0,
+      revokedCount: d.status === "revoked" ? 1 : 0,
+    }));
+
+  return [...personalGroups, ...sharedGroups];
 }
 
 export function DeviceAdminPanel() {
@@ -49,6 +169,9 @@ export function DeviceAdminPanel() {
   const [devices, setDevices] = useState<DeviceRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  const groups = useMemo(() => buildGroups(devices), [devices]);
 
   const load = useCallback(async () => {
     try {
@@ -103,6 +226,10 @@ export function DeviceAdminPanel() {
       headers: { "Content-Type": "application/json" },
     });
     router.replace("/admin/login");
+  };
+
+  const toggle = (key: string) => {
+    setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const revoke = async (id: string) => {
@@ -201,7 +328,6 @@ export function DeviceAdminPanel() {
       return;
     }
     setBusyId(id);
-    // 一覧へ即時反映（保存失敗時は再読込で戻す）
     setDevices((list) =>
       list.map((row) => (row.id === id ? { ...row, deviceLabel: trimmed } : row))
     );
@@ -239,6 +365,9 @@ export function DeviceAdminPanel() {
     );
   }
 
+  const personalGroupCount = groups.filter((g) => g.kind === "personal").length;
+  const sharedGroupCount = groups.filter((g) => g.kind === "shared").length;
+
   return (
     <main
       className="mx-auto min-h-screen-safe max-w-5xl px-3 py-4 sm:px-6"
@@ -252,13 +381,21 @@ export function DeviceAdminPanel() {
             <p className="text-xs text-[#64748b]">管理者専用</p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void logout()}
-          className="min-h-10 rounded-lg border border-[#94a3b8] px-3 text-sm font-bold text-[#334155]"
-        >
-          ログアウト
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <a
+            href="/admin/announcements"
+            className="inline-flex min-h-10 items-center rounded-lg border border-[#1d4ed8] bg-[#eff6ff] px-3 text-sm font-bold text-[#1e3a8a]"
+          >
+            お知らせ配信
+          </a>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="min-h-10 rounded-lg border border-[#94a3b8] px-3 text-sm font-bold text-[#334155]"
+          >
+            ログアウト
+          </button>
+        </div>
       </header>
 
       {error && (
@@ -268,118 +405,256 @@ export function DeviceAdminPanel() {
       )}
 
       {summary && (
-        <section className="mb-4 grid grid-cols-3 gap-2">
+        <section className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <StatCard label="有効な登録端末" value={summary.activeCount} />
-          <StatCard label="個人端末" value={summary.personalCount} />
-          <StatCard label="共用端末" value={summary.sharedCount} />
+          <StatCard label="個人端末（有効）" value={summary.personalCount} />
+          <StatCard label="共用端末（有効）" value={summary.sharedCount} />
+          <StatCard label="社員グループ" value={personalGroupCount} />
         </section>
       )}
 
       <p className="mb-4 rounded-xl border border-[#cbd5e1] bg-white px-3 py-3 text-sm text-[#334155]">
-        新規端末の登録は各端末の初回画面から行います。共通の登録用認証コードを入力してください（都度発行・QR
-        は廃止済み）。不正な端末は下の一覧から登録解除できます。
+        社員単位でまとめています（初期は折りたたみ）。内線55の手入力は同姓同名の可能性があるため端末ごとに分けています。共用端末は個人と別枠です。既存端末の自動削除・統合は行いません。
       </p>
 
-      <section className="flex flex-col gap-3">
-        {devices.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#cbd5e1] p-6 text-center text-[#64748b]">
-            登録端末はまだありません。
-          </p>
-        ) : (
-          devices.map((d) => {
-            // 管理用名称は deviceLabel を正とする（内線マスタ氏名 registeredDisplayName と混同しない）
-            const managedName = d.deviceLabel.trim() || "（名称なし）";
-            const forkliftOn = d.forkliftLockEnabled !== false;
-            return (
-              <article
-                key={d.id}
-                className="rounded-xl border border-[#cbd5e1] bg-white p-4 shadow-sm"
-              >
-                <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="text-lg font-bold text-[#0f172a]">{managedName}</p>
-                    <p className="text-sm text-[#64748b]">
-                      {d.ownershipType === "personal" ? "個人端末" : "共用端末"}
-                      {d.scheduleDisplay ? " ／ 閲覧専用" : ""}
-                      {!forkliftOn ? " ／ ロックOFF" : ""} ／{" "}
-                      {DEVICE_TYPE_LABEL[d.deviceType] ?? d.deviceType}
-                    </p>
-                  </div>
-                  <StatusBadge status={d.status} requiresPassword={d.requiresPassword} />
-                </div>
-                <dl className="grid grid-cols-1 gap-1 text-sm text-[#334155] sm:grid-cols-2">
-                  {d.ownershipType === "personal" && (
-                    <>
-                      <div>内線: {d.externalLineNumber || "—"}</div>
-                      <div>内線マスタ氏名: {d.registeredDisplayName || "—"}</div>
-                    </>
-                  )}
-                  <div>管理用名称: {managedName}</div>
-                  <div>初回登録: {formatDt(d.registeredAt)}</div>
-                  <div>最終利用: {formatDt(d.lastUsedAt)}</div>
-                  <div>有効期限: {formatDt(d.expiresAt)}</div>
-                  <div>連続失敗: {d.failedUnlockAttempts} 回</div>
-                  <div>パスワード待ち: {d.requiresPassword ? "はい" : "いいえ"}</div>
-                  <div>閲覧専用: {d.scheduleDisplay ? "はい" : "いいえ"}</div>
-                  <div>フォークリフトロック: {forkliftOn ? "ON" : "OFF"}</div>
-                </dl>
-                {d.status === "active" && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={busyId === d.id}
-                      className="min-h-10 rounded-lg border border-[#94a3b8] px-3 text-sm font-bold"
-                      onClick={() => void rename(d.id, d.deviceLabel)}
-                    >
-                      名称変更
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === d.id || d.scheduleDisplay}
-                      title={
-                        d.scheduleDisplay
-                          ? "閲覧専用端末は別のロック省略仕様のため、ここでは変更しません"
-                          : undefined
-                      }
-                      className="min-h-10 rounded-lg border border-[#0f766e] bg-[#f0fdfa] px-3 text-sm font-bold text-[#115e59] disabled:cursor-not-allowed disabled:opacity-50"
-                      onClick={() => void setForkliftLock(d.id, !forkliftOn)}
-                    >
-                      {forkliftOn ? "フォークリフトロックをOFF" : "フォークリフトロックをON"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === d.id}
-                      className="min-h-10 rounded-lg border border-[#1d4ed8] bg-[#eff6ff] px-3 text-sm font-bold text-[#1e3a8a]"
-                      onClick={() => void setScheduleDisplay(d.id, !d.scheduleDisplay)}
-                    >
-                      {d.scheduleDisplay ? "閲覧専用を解除" : "閲覧専用にする"}
-                    </button>
-                    {d.requiresPassword && (
-                      <button
-                        type="button"
-                        disabled={busyId === d.id}
-                        className="min-h-10 rounded-lg border border-[#ca8a04] bg-[#fefce8] px-3 text-sm font-bold text-[#854d0e]"
-                        onClick={() => void resetPasswordGate(d.id)}
-                      >
-                        パスワード待ち解除
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busyId === d.id}
-                      className="min-h-10 rounded-lg border border-[#dc2626] bg-[#fef2f2] px-3 text-sm font-bold text-[#b91c1c]"
-                      onClick={() => void revoke(d.id)}
-                    >
-                      登録解除
-                    </button>
-                  </div>
-                )}
-              </article>
-            );
-          })
-        )}
+      <section className="mb-6">
+        <h2 className="mb-2 text-base font-bold text-[#1e3a5f]">
+          個人（{personalGroupCount}）
+        </h2>
+        <div className="flex flex-col gap-2">
+          {groups.filter((g) => g.kind === "personal").length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#cbd5e1] p-6 text-center text-[#64748b]">
+              個人端末はありません。
+            </p>
+          ) : (
+            groups
+              .filter((g) => g.kind === "personal")
+              .map((g) => (
+                <PersonGroupCard
+                  key={g.key}
+                  group={g}
+                  open={Boolean(expanded[g.key])}
+                  onToggle={() => toggle(g.key)}
+                  busyId={busyId}
+                  onRename={rename}
+                  onRevoke={revoke}
+                  onResetPassword={resetPasswordGate}
+                  onScheduleDisplay={setScheduleDisplay}
+                  onForkliftLock={setForkliftLock}
+                />
+              ))
+          )}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="mb-2 text-base font-bold text-[#1e3a5f]">
+          共用端末（{sharedGroupCount}）
+        </h2>
+        <div className="flex flex-col gap-2">
+          {groups.filter((g) => g.kind === "shared").length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#cbd5e1] p-6 text-center text-[#64748b]">
+              共用端末はありません。
+            </p>
+          ) : (
+            groups
+              .filter((g) => g.kind === "shared")
+              .map((g) => (
+                <PersonGroupCard
+                  key={g.key}
+                  group={g}
+                  open={Boolean(expanded[g.key])}
+                  onToggle={() => toggle(g.key)}
+                  busyId={busyId}
+                  onRename={rename}
+                  onRevoke={revoke}
+                  onResetPassword={resetPasswordGate}
+                  onScheduleDisplay={setScheduleDisplay}
+                  onForkliftLock={setForkliftLock}
+                />
+              ))
+          )}
+        </div>
       </section>
     </main>
+  );
+}
+
+function PersonGroupCard({
+  group,
+  open,
+  onToggle,
+  busyId,
+  onRename,
+  onRevoke,
+  onResetPassword,
+  onScheduleDisplay,
+  onForkliftLock,
+}: {
+  group: PersonGroup;
+  open: boolean;
+  onToggle: () => void;
+  busyId: string | null;
+  onRename: (id: string, current: string) => void;
+  onRevoke: (id: string) => void;
+  onResetPassword: (id: string) => void;
+  onScheduleDisplay: (id: string, enabled: boolean) => void;
+  onForkliftLock: (id: string, enabled: boolean) => void;
+}) {
+  return (
+    <article className="rounded-xl border border-[#cbd5e1] bg-white shadow-sm">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full items-start justify-between gap-3 px-4 py-3 text-left"
+        aria-expanded={open}
+      >
+        <div>
+          <p className="text-lg font-bold text-[#0f172a]">{group.title}</p>
+          <p className="text-sm text-[#64748b]">
+            {group.subtitle}
+            {group.freeNameCaution ? " ／ 氏名のみでは同一人物とみなしません" : ""}
+          </p>
+          <p className="mt-1 text-sm font-bold text-[#334155]">
+            登録端末 {group.devices.length} 台
+            （有効 {group.activeCount} / 解除済 {group.revokedCount}）
+          </p>
+        </div>
+        <span className="mt-1 shrink-0 text-sm font-bold text-[#1e40af]">
+          {open ? "閉じる ▲" : "詳細 ▼"}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-[#e2e8f0] px-3 pb-3 pt-2">
+          {group.devices.map((d) => (
+            <DeviceDetail
+              key={d.id}
+              d={d}
+              busyId={busyId}
+              onRename={onRename}
+              onRevoke={onRevoke}
+              onResetPassword={onResetPassword}
+              onScheduleDisplay={onScheduleDisplay}
+              onForkliftLock={onForkliftLock}
+            />
+          ))}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function DeviceDetail({
+  d,
+  busyId,
+  onRename,
+  onRevoke,
+  onResetPassword,
+  onScheduleDisplay,
+  onForkliftLock,
+}: {
+  d: DeviceRow;
+  busyId: string | null;
+  onRename: (id: string, current: string) => void;
+  onRevoke: (id: string) => void;
+  onResetPassword: (id: string) => void;
+  onScheduleDisplay: (id: string, enabled: boolean) => void;
+  onForkliftLock: (id: string, enabled: boolean) => void;
+}) {
+  const managedName = d.deviceLabel.trim() || "（名称なし）";
+  const forkliftOn = d.forkliftLockEnabled !== false;
+  const isActive = d.status === "active";
+
+  return (
+    <div
+      className={`mb-2 rounded-lg border px-3 py-3 ${
+        isActive ? "border-[#cbd5e1] bg-[#f8fafc]" : "border-[#fecaca] bg-[#fef2f2]"
+      }`}
+    >
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="font-bold text-[#0f172a]">{managedName}</p>
+          <p className="text-sm text-[#64748b]">
+            {DEVICE_TYPE_LABEL[d.deviceType] ?? d.deviceType}
+            {d.scheduleDisplay ? " ／ 閲覧専用" : ""}
+            {!forkliftOn ? " ／ ロックOFF" : ""}
+          </p>
+        </div>
+        <StatusBadge status={d.status} requiresPassword={d.requiresPassword} />
+      </div>
+      <dl className="grid grid-cols-1 gap-1 text-sm text-[#334155] sm:grid-cols-2">
+        <div>端末ID: {d.id}</div>
+        <div>管理用名称: {managedName}</div>
+        {d.ownershipType === "personal" && (
+          <>
+            <div>内線: {d.externalLineNumber || "—"}</div>
+            <div>登録時氏名: {d.registeredDisplayName || "—"}</div>
+          </>
+        )}
+        <div>初回登録: {formatDt(d.registeredAt)}</div>
+        <div>最終利用: {formatDt(d.lastUsedAt)}</div>
+        <div>有効期限: {formatDt(d.expiresAt)}</div>
+        <div>閲覧専用: {d.scheduleDisplay ? "はい" : "いいえ"}</div>
+        <div>フォークリフトロック: {forkliftOn ? "ON" : "OFF"}</div>
+        {!isActive && (
+          <>
+            <div>解除日時: {formatDt(d.revokedAt)}</div>
+            <div>解除理由: {d.revokedReason || "—"}</div>
+          </>
+        )}
+      </dl>
+      {isActive && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={busyId === d.id}
+            className="min-h-10 rounded-lg border border-[#94a3b8] px-3 text-sm font-bold"
+            onClick={() => void onRename(d.id, d.deviceLabel)}
+          >
+            名称変更
+          </button>
+          <button
+            type="button"
+            disabled={busyId === d.id || d.scheduleDisplay}
+            title={
+              d.scheduleDisplay
+                ? "閲覧専用端末は別のロック省略仕様のため、ここでは変更しません"
+                : undefined
+            }
+            className="min-h-10 rounded-lg border border-[#0f766e] bg-[#f0fdfa] px-3 text-sm font-bold text-[#115e59] disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => void onForkliftLock(d.id, !forkliftOn)}
+          >
+            {forkliftOn ? "フォークリフトロックをOFF" : "フォークリフトロックをON"}
+          </button>
+          <button
+            type="button"
+            disabled={busyId === d.id}
+            className="min-h-10 rounded-lg border border-[#1d4ed8] bg-[#eff6ff] px-3 text-sm font-bold text-[#1e3a8a]"
+            onClick={() => void onScheduleDisplay(d.id, !d.scheduleDisplay)}
+          >
+            {d.scheduleDisplay ? "閲覧専用を解除" : "閲覧専用にする"}
+          </button>
+          {d.requiresPassword && (
+            <button
+              type="button"
+              disabled={busyId === d.id}
+              className="min-h-10 rounded-lg border border-[#ca8a04] bg-[#fefce8] px-3 text-sm font-bold text-[#854d0e]"
+              onClick={() => void onResetPassword(d.id)}
+            >
+              パスワード待ち解除
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busyId === d.id}
+            className="min-h-10 rounded-lg border border-[#dc2626] bg-[#fef2f2] px-3 text-sm font-bold text-[#b91c1c]"
+            onClick={() => void onRevoke(d.id)}
+          >
+            登録解除
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

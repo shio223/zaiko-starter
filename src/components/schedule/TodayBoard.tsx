@@ -27,7 +27,6 @@ import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
 import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergencies";
 import {
   EMERGENCY_MISSING_MESSAGE,
-  createStandaloneEmergency,
   setScheduleEmergencyReturned,
   startScheduleEmergency,
 } from "@/lib/supabase/schedule-emergencies";
@@ -40,12 +39,16 @@ import {
   synthesizeScheduleForCarryOver,
 } from "@/lib/schedule/emergency-display";
 import {
+  getEquipmentUnits,
+  multiEquipmentLabel,
+} from "@/lib/schedule/equipment-units";
+import {
   emergencyResponseStatus,
   emergencyResponseStatusLabel,
   isEmergencyReturned,
 } from "@/lib/schedule/emergency-status";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
-import { saveSchedule, setScheduleReturned } from "@/lib/supabase/schedules";
+import { setScheduleReturned } from "@/lib/supabase/schedules";
 import {
   SCHEDULE_ENTRY_TYPE_LABELS,
   scheduleRequesterNote,
@@ -149,6 +152,7 @@ function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
     equipment_name_2: "",
     inspection_type_2: "",
     equipment2_member_ids: [],
+    equipment_units: [],
     start_time: null,
     end_time: null,
     notes: "",
@@ -294,6 +298,8 @@ export function TodayBoard() {
   const [emergencyEditId, setEmergencyEditId] = useState<string | null>(null);
   /** 未対応突発の対応開始（担当者選択） */
   const [emergencyBeginId, setEmergencyBeginId] = useState<string | null>(null);
+  /** ＋その他→突発：保存前の入力画面（DB 未作成） */
+  const [emergencyDraftOpen, setEmergencyDraftOpen] = useState(false);
   /** 帰社済みの時刻編集（通常帰社 or 突発帰社） */
   const [returnEdit, setReturnEdit] = useState<
     | { kind: "schedule"; schedule: Schedule }
@@ -537,65 +543,15 @@ export function TodayBoard() {
     }
   };
 
-  /**
-   * 「その他」メニューから突発を追加。
-   * 036 以降: create_standalone_emergency（土台＋突発一括、origin=standalone）。
-   * 036 未適用時のみ旧経路（土台 visit → start）へフォールバック。
-   */
-  const startStandaloneEmergency = async () => {
-    if (emergencyLockRef.current) {
-      return;
-    }
+  /** 「その他」→突発：入力画面のみ開く（保存するまで DB に書かない） */
+  const openStandaloneEmergencyDraft = () => {
     if (!emergencySupported) {
       setReturnError(EMERGENCY_MISSING_MESSAGE);
       return;
     }
-    emergencyLockRef.current = true;
     setOtherMenuOpen(false);
-    setEmergencyBusyId("__new__");
     setReturnError(null);
-    try {
-      let emergencyId: string;
-      try {
-        emergencyId = await createStandaloneEmergency({
-          schedule_date: date,
-          customer_name: "",
-          site_name: "",
-          equipment_name: "",
-          inspection_type: "",
-          notes: "",
-          member_ids: [],
-          case_owner: null,
-        });
-      } catch (primaryErr) {
-        const message = primaryErr instanceof Error ? primaryErr.message : "";
-        if (!message.includes("まだ作成されていません") && !message.includes("Could not find")) {
-          throw primaryErr;
-        }
-        const scheduleId = await saveSchedule({
-          schedule_date: date,
-          entry_type: "visit",
-          customer_name: "",
-          site_name: "突発",
-          equipment_name: "",
-          inspection_type: "",
-          start_time: null,
-          end_time: null,
-          notes: "",
-          member_ids: [],
-          is_tentative: false,
-        });
-        emergencyId = await startScheduleEmergency(scheduleId);
-      }
-      await reloadAll();
-      setEmergencyEditId(emergencyId);
-    } catch (err) {
-      console.error("[TodayBoard] start standalone emergency failed", err);
-      setReturnError(err instanceof Error ? err.message : "突発対応を始められませんでした。");
-    } finally {
-      emergencyLockRef.current = false;
-      setEmergencyBusyId(null);
-    }
+    setEmergencyDraftOpen(true);
   };
 
   /** 突発：未帰社→現在時刻。帰社済み→時刻編集 */
@@ -641,9 +597,11 @@ export function TodayBoard() {
   const beginningEmergency = emergencies.find((e) => e.id === emergencyBeginId) ?? null;
   const closeEmergency = useCallback(() => setEmergencyEditId(null), []);
   const closeEmergencyBegin = useCallback(() => setEmergencyBeginId(null), []);
+  const closeEmergencyDraft = useCallback(() => setEmergencyDraftOpen(false), []);
   const handleEmergencyChanged = useCallback(() => {
     setEmergencyEditId(null);
     setEmergencyBeginId(null);
+    setEmergencyDraftOpen(false);
     void reloadAll();
   }, [reloadAll]);
 
@@ -809,7 +767,7 @@ export function TodayBoard() {
                   type="button"
                   role="menuitem"
                   disabled={emergencyBusyId !== null}
-                  onClick={() => void startStandaloneEmergency()}
+                  onClick={() => openStandaloneEmergencyDraft()}
                   className="flex min-h-12 w-full items-center rounded-lg bg-rose-50 px-3 text-left text-lg font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
                 >
                   突発
@@ -1042,6 +1000,17 @@ export function TodayBoard() {
         />
       )}
 
+      {emergencyDraftOpen && !readOnly && (
+        <EmergencyDialog
+          key="emergency-draft"
+          mode="create"
+          scheduleDate={date}
+          members={members}
+          onClose={closeEmergencyDraft}
+          onChanged={handleEmergencyChanged}
+        />
+      )}
+
       {beginningEmergency && !readOnly && (
         <EmergencyBeginDialog
           key={`begin-${beginningEmergency.id}`}
@@ -1166,11 +1135,18 @@ const PlaceRow = memo(function PlaceRow({
   const receivedLabel = hasEmergency ? emergencyReceivedLabel(emergency) : null;
   const requester = scheduleRequesterNote(schedule);
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
-  const dual =
-    isVisit && Boolean(schedule.equipment_name_2 && schedule.equipment_name_2.trim());
-  const details = dual
+  const equipmentUnitsForRow =
+    isVisit && !hasEmergency ? getEquipmentUnits(schedule) : [];
+  const dual = equipmentUnitsForRow.length >= 2;
+  const multiLabel = multiEquipmentLabel(equipmentUnitsForRow.length);
+  /** 突発は機器・作業を別行表示するため、通常の details 行には載せない */
+  const details = dual || hasEmergency
     ? []
     : [timeRange, schedule.equipment_name, schedule.inspection_type].filter(Boolean);
+  const emergencyNameLine = hasEmergency
+    ? [schedule.customer_name.trim(), schedule.site_name.trim()].filter(Boolean).join("　") ||
+      "突発対応先未入力"
+    : "";
 
   const rowGrid = readOnly ? ROW_GRID_READONLY_CLASS : ROW_GRID_CLASS;
   const placeGrid = readOnly ? PLACE_GRID_READONLY_CLASS : PLACE_GRID_CLASS;
@@ -1214,7 +1190,7 @@ const PlaceRow = memo(function PlaceRow({
                 style={{ zIndex: 0 }}
               >
                 <span className="flex h-[18px] items-center justify-center px-1 text-center text-xs font-bold leading-none text-sky-950 sm:h-5 sm:text-sm md:h-[22px] md:text-base">
-                  1日2台
+                  {multiLabel}
                 </span>
               </span>
             )}
@@ -1257,14 +1233,36 @@ const PlaceRow = memo(function PlaceRow({
                       繰り越し
                     </span>
                   )}
-                  {scheduleTitle(schedule)}
+                  {hasEmergency ? emergencyNameLine : scheduleTitle(schedule)}
                   {receivedLabel && (
                     <span className="ml-1 whitespace-nowrap text-[10px] font-bold text-orange-800 sm:ml-2 sm:text-base md:text-lg">
                       {receivedLabel}
                     </span>
                   )}
                 </span>
-                {seriesLabel(schedule) && (
+                {hasEmergency && (
+                  <>
+                    {schedule.equipment_name.trim() && (
+                      <span
+                        className={`mt-0.5 break-words leading-snug text-slate-700 sm:mt-1 ${
+                          compactView ? "text-[10px] sm:text-base" : "text-[10px] sm:text-base md:text-lg"
+                        }`}
+                      >
+                        {schedule.equipment_name.trim()}
+                      </span>
+                    )}
+                    {schedule.inspection_type.trim() && (
+                      <span
+                        className={`mt-0.5 break-words font-bold leading-snug text-red-700 sm:mt-1 ${
+                          compactView ? "text-[10px] sm:text-base" : "text-[10px] sm:text-base md:text-lg"
+                        }`}
+                      >
+                        {schedule.inspection_type.trim()}
+                      </span>
+                    )}
+                  </>
+                )}
+                {!hasEmergency && seriesLabel(schedule) && (
                   <span
                     className="mt-0.5 inline-flex items-center text-[10px] font-bold text-slate-700 sm:mt-1 sm:text-base"
                     style={{
@@ -1275,21 +1273,20 @@ const PlaceRow = memo(function PlaceRow({
                     {seriesLabel(schedule)}
                   </span>
                 )}
-                {requester && (
+                {!hasEmergency && requester && (
                   <span className="mt-0.5 break-words text-[10px] leading-snug text-slate-600 sm:mt-1 sm:text-base">
                     依頼者：{requester}
                   </span>
                 )}
-                {dual && (
+                {!hasEmergency && dual && (
                   <span className="mt-0.5 space-y-0.5 break-words text-[10px] leading-snug text-slate-700 sm:mt-1.5 sm:text-base">
-                    <span className="block">
-                      1台目：
-                      {[schedule.equipment_name, schedule.inspection_type].filter(Boolean).join("　") || "—"}
-                    </span>
-                    <span className="block">
-                      2台目：
-                      {[schedule.equipment_name_2, schedule.inspection_type_2].filter(Boolean).join("　") || "—"}
-                    </span>
+                    {equipmentUnitsForRow.map((unit) => (
+                      <span key={`eq-${unit.unit_index}`} className="block">
+                        {unit.unit_index}台目：
+                        {[unit.equipment_name, unit.inspection_type].filter(Boolean).join("　") ||
+                          "—"}
+                      </span>
+                    ))}
                     {timeRange && <span className="block">{timeRange}</span>}
                   </span>
                 )}

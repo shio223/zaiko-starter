@@ -18,6 +18,19 @@ export type ScheduleMember = {
   updated_at: string;
 };
 
+/**
+ * 訪問1件あたりの機器スロット（1台目〜N台目）。
+ * DB: schedule_equipment_units（039）。未適用時は従来列から組み立てる。
+ */
+export type ScheduleEquipmentUnit = {
+  /** 1始まり */
+  unit_index: number;
+  equipment_name: string;
+  inspection_type: string;
+  /** 空配列＝予定共通の member_ids を使う */
+  member_ids: string[];
+};
+
 export type Schedule = {
   id: string;
   /** YYYY-MM-DD */
@@ -29,12 +42,16 @@ export type Schedule = {
   site_name: string;
   equipment_name: string;
   inspection_type: string;
-  /** 2台目の機器名。空＝1台のみ（既存・034 適用前も空） */
+  /** 2台目の機器名。空＝1台のみ（既存・034 適用前も空）。互換列 */
   equipment_name_2: string;
-  /** 2台目の作業内容 */
+  /** 2台目の作業内容（互換列） */
   inspection_type_2: string;
-  /** 2台目専用の担当者。空配列＝共通の member_ids を使う */
+  /** 2台目専用の担当者。空配列＝共通の member_ids を使う（互換列） */
   equipment2_member_ids: string[];
+  /**
+   * 機器スロット一覧（039）。未適用・未取得時は空配列で、表示時は従来列から導出する。
+   */
+  equipment_units: ScheduleEquipmentUnit[];
   /** HH:MM（未入力は null） */
   start_time: string | null;
   end_time: string | null;
@@ -106,6 +123,13 @@ export type ScheduleEmergencyInput = {
   member_ids: string[];
   /** standalone の案件担当者。省略時は土台の case_owner を変更しない */
   case_owner?: string | null;
+  /**
+   * 受付日時（ISO）。指定時のみ DB の received_at を更新／作成時に採用。
+   * 省略時は受付日時を変えない（create 時はサーバー NOW()）。
+   */
+  received_at?: string;
+  /** create_standalone 用。省略時は received_at の JST 暦日 */
+  schedule_date?: string;
 };
 
 /** 画面から保存する内容（source_type / source_id は画面から変更しない） */
@@ -116,10 +140,15 @@ export type ScheduleInput = {
   site_name: string;
   equipment_name: string;
   inspection_type: string;
-  /** 2台目。省略時は更新しない。空文字で1台に戻す */
+  /** 2台目。省略時は更新しない。空文字で1台に戻す（互換） */
   equipment_name_2?: string;
   inspection_type_2?: string;
   equipment2_member_ids?: string[];
+  /**
+   * N台機器。指定時は子テーブルへ全置換し、1〜2台目は互換列にも写す。
+   * 未指定時は従来どおり equipment_name_2 系だけを見る。
+   */
+  equipment_units?: ScheduleEquipmentUnit[];
   start_time: string | null;
   end_time: string | null;
   notes: string;

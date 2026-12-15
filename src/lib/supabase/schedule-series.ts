@@ -149,6 +149,13 @@ export type DualEquipmentFields = {
   equipment2_member_ids: string[];
 };
 
+export type EquipmentUnitWrite = {
+  unit_index: number;
+  equipment_name: string;
+  inspection_type: string;
+  member_ids: string[];
+};
+
 export async function writeDualEquipment(
   supabase: SupabaseClient,
   ids: string[],
@@ -190,6 +197,125 @@ export function isMissingDualEquipmentColumn(error: {
     message.includes("inspection_type_2") ||
     message.includes("equipment2_member_ids")
   );
+}
+
+function isMissingEquipmentUnitsTable(error: {
+  message?: string;
+  code?: string;
+} | null): boolean {
+  if (!error) return false;
+  const message = error.message ?? "";
+  return (
+    error.code === "42P01" ||
+    error.code === "PGRST205" ||
+    message.includes("schedule_equipment_units") ||
+    message.includes("does not exist")
+  );
+}
+
+/** 039 未適用なら missing。読み取り専用 */
+export async function loadEquipmentUnitsByScheduleIds(
+  supabase: SupabaseClient,
+  scheduleIds: string[]
+): Promise<{ status: "ok" | "missing"; bySchedule: Map<string, EquipmentUnitWrite[]> }> {
+  const bySchedule = new Map<string, EquipmentUnitWrite[]>();
+  if (scheduleIds.length === 0) return { status: "ok", bySchedule };
+  const { data, error } = await supabase
+    .from("schedule_equipment_units")
+    .select("schedule_id,unit_index,equipment_name,inspection_type,member_ids")
+    .in("schedule_id", scheduleIds)
+    .order("unit_index", { ascending: true });
+  if (error) {
+    if (isMissingEquipmentUnitsTable(error)) {
+      return { status: "missing", bySchedule };
+    }
+    throw new Error(error.message);
+  }
+  for (const row of data ?? []) {
+    const item = row as {
+      schedule_id: string;
+      unit_index: number;
+      equipment_name: string;
+      inspection_type: string;
+      member_ids: string[] | null;
+    };
+    const list = bySchedule.get(item.schedule_id) ?? [];
+    list.push({
+      unit_index: Number(item.unit_index),
+      equipment_name: String(item.equipment_name ?? ""),
+      inspection_type: String(item.inspection_type ?? ""),
+      member_ids: Array.isArray(item.member_ids) ? item.member_ids : [],
+    });
+    bySchedule.set(item.schedule_id, list);
+  }
+  return { status: "ok", bySchedule };
+}
+
+function unitsRpcPayload(units: EquipmentUnitWrite[]) {
+  return units.map((unit) => ({
+    unit_index: unit.unit_index,
+    equipment_name: unit.equipment_name,
+    inspection_type: unit.inspection_type,
+    member_ids: unit.member_ids,
+  }));
+}
+
+function isMissingEquipmentUnitsRpc(error: {
+  message?: string;
+  code?: string;
+} | null): boolean {
+  if (!error) return false;
+  const message = error.message ?? "";
+  return (
+    isMissingEquipmentUnitsTable(error) ||
+    error.code === "PGRST202" ||
+    message.includes("replace_schedule_equipment_units") ||
+    message.includes("save_schedule_with_equipment_units") ||
+    message.includes("Could not find the function")
+  );
+}
+
+/**
+ * 各予定の機器スロットを全置換（RPC・同一トランザクション）。
+ * 互換列 *_2 も RPC 内で同期する。039 未適用なら missing。
+ */
+export async function writeEquipmentUnits(
+  supabase: SupabaseClient,
+  ids: string[],
+  units: EquipmentUnitWrite[]
+): Promise<"ok" | "missing"> {
+  if (ids.length === 0) return "ok";
+  const { error } = await supabase.rpc("replace_schedule_equipment_units", {
+    p_schedule_ids: ids,
+    p_units: unitsRpcPayload(units),
+  });
+  if (!error) return "ok";
+  if (isMissingEquipmentUnitsRpc(error)) return "missing";
+  throw new Error(error.message);
+}
+
+/**
+ * 予定本体・共通担当・機器を同一トランザクションで保存。
+ * 039 未適用なら missing（呼び出し側で save_schedule にフォールバック）。
+ */
+export async function saveScheduleWithEquipmentUnits(
+  supabase: SupabaseClient,
+  id: string | null,
+  schedule: Record<string, unknown>,
+  memberIds: string[],
+  units: EquipmentUnitWrite[]
+): Promise<{ status: "ok"; id: string } | { status: "missing" }> {
+  const { data, error } = await supabase.rpc("save_schedule_with_equipment_units", {
+    p_id: id,
+    p_schedule: schedule,
+    p_member_ids: memberIds,
+    p_equipment_units: unitsRpcPayload(units),
+  });
+  if (!error) return { status: "ok", id: data as string };
+  if (isMissingEquipmentUnitsRpc(error)) return { status: "missing" };
+  const failure = new Error(error.message) as Error & { code?: string };
+  failure.code = error.code;
+  throw failure;
 }
 
 export async function readSeriesId(

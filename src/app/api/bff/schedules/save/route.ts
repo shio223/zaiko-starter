@@ -4,14 +4,20 @@ import { isIsoDate } from "@/lib/bff/guard";
 import { workDatesBetween, type BusinessDayOverridesMap } from "@/lib/schedule/business-days";
 import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import {
+  legacyDualFromUnits,
+  normalizeEquipmentUnits,
+} from "@/lib/schedule/equipment-units";
+import {
   datesBetween,
   loadSeriesRows,
   readSeriesId,
+  saveScheduleWithEquipmentUnits,
   SERIES_MISSING_MESSAGE,
   seriesColumnsReady,
   syncSeriesMembers,
   writeCaseOwner,
   writeDualEquipment,
+  writeEquipmentUnits,
   writeSeriesMeta,
 } from "@/lib/supabase/schedule-series";
 import {
@@ -35,6 +41,14 @@ type SaveBody = {
   inspectionType2?: string;
   equipment2MemberIds?: string[];
   applyDualEquipment?: boolean;
+  /** N台機器（039）。指定時は互換列にも写す */
+  equipmentUnits?: Array<{
+    unit_index?: number;
+    equipment_name?: string;
+    inspection_type?: string;
+    member_ids?: string[];
+  }>;
+  applyEquipmentUnits?: boolean;
 };
 
 async function loadOverrides(
@@ -90,7 +104,25 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseAdmin();
-  const saveOne = async (id: string | null, schedule: Record<string, unknown>) => {
+  /** 機器 units を本体と同じトランザクションで書く（可能なら）。戻り値 equipmentEmbedded=true なら後段の persistEquipment 不要 */
+  const saveOne = async (
+    id: string | null,
+    schedule: Record<string, unknown>
+  ): Promise<{ id: string; equipmentEmbedded: boolean }> => {
+    if (body.applyEquipmentUnits && !body.syncMembersOnly) {
+      const units = normalizeEquipmentUnits(body.equipmentUnits ?? []);
+      const combined = await saveScheduleWithEquipmentUnits(
+        supabase,
+        id,
+        schedule,
+        body.memberIds ?? [],
+        units
+      );
+      if (combined.status === "ok") {
+        return { id: combined.id, equipmentEmbedded: true };
+      }
+      // 039 未適用: 従来 save_schedule + 後段 dual へ
+    }
     const { data, error } = await supabase.rpc("save_schedule", {
       p_id: id,
       p_schedule: schedule,
@@ -101,7 +133,7 @@ export async function POST(request: Request) {
       failure.code = error.code;
       throw failure;
     }
-    return data as string;
+    return { id: data as string, equipmentEmbedded: false };
   };
 
   const persistCaseOwner = async (ids: string[]) => {
@@ -113,8 +145,35 @@ export async function POST(request: Request) {
     }
   };
 
-  const persistDualEquipment = async (ids: string[]) => {
-    if (!body.applyDualEquipment || body.syncMembersOnly) return;
+  const persistEquipment = async (ids: string[]) => {
+    if (body.syncMembersOnly) return;
+
+    if (body.applyEquipmentUnits) {
+      const units = normalizeEquipmentUnits(body.equipmentUnits ?? []);
+      // RPC が互換列 *_2 も同一トランザクションで同期する
+      const unitsWritten = await writeEquipmentUnits(supabase, ids, units);
+      if (unitsWritten === "ok") return;
+      if (units.length > 2) {
+        throw new Error(
+          "3台以上の機器を保存するには supabase/migrations/039_schedule_equipment_units.sql の適用が必要です。"
+        );
+      }
+      // 039 未適用時は従来どおり 1〜2 台を互換列のみへ
+      const legacy = legacyDualFromUnits(units);
+      const dualWritten = await writeDualEquipment(supabase, ids, {
+        equipment_name_2: legacy.equipment_name_2,
+        inspection_type_2: legacy.inspection_type_2,
+        equipment2_member_ids: legacy.equipment2_member_ids,
+      });
+      if (dualWritten === "missing" && legacy.equipment_name_2) {
+        throw new Error(
+          "2台目の機器を保存する準備がまだできていません。supabase/migrations/034_business_days_and_dual_equipment.sql を適用してください。"
+        );
+      }
+      return;
+    }
+
+    if (!body.applyDualEquipment) return;
     const equipment2 = typeof body.equipmentName2 === "string" ? body.equipmentName2.trim() : "";
     const inspection2 =
       typeof body.inspectionType2 === "string" ? body.inspectionType2.trim() : "";
@@ -131,11 +190,49 @@ export async function POST(request: Request) {
         "2台目の機器を保存する準備がまだできていません。supabase/migrations/034_business_days_and_dual_equipment.sql を適用してください。"
       );
     }
+    const schedulePayload = body.schedule ?? {};
+    const unit1Name =
+      typeof schedulePayload.equipment_name === "string" ? schedulePayload.equipment_name.trim() : "";
+    const unit1Type =
+      typeof schedulePayload.inspection_type === "string"
+        ? schedulePayload.inspection_type.trim()
+        : "";
+    const syncUnits = normalizeEquipmentUnits([
+      { equipment_name: unit1Name, inspection_type: unit1Type, member_ids: [] },
+      ...(equipment2
+        ? [{ equipment_name: equipment2, inspection_type: inspection2, member_ids: memberIds2 }]
+        : []),
+    ]);
+    await writeEquipmentUnits(supabase, ids, syncUnits);
+  };
+
+  const syncEquipmentToIds = async (
+    ids: string[],
+    alreadyEmbeddedId: string | null
+  ) => {
+    if (body.syncMembersOnly) return;
+    if (alreadyEmbeddedId && body.applyEquipmentUnits) {
+      const siblings = ids.filter((id) => id !== alreadyEmbeddedId);
+      if (siblings.length === 0) return;
+      const units = normalizeEquipmentUnits(body.equipmentUnits ?? []);
+      const written = await writeEquipmentUnits(supabase, siblings, units);
+      if (written === "missing" && units.length > 2) {
+        throw new Error(
+          "3台以上の機器を保存するには supabase/migrations/039_schedule_equipment_units.sql の適用が必要です。"
+        );
+      }
+      if (written === "missing") {
+        await persistEquipment(siblings);
+      }
+      return;
+    }
+    await persistEquipment(ids);
   };
 
   try {
     if (body.syncMembersOnly || !body.applySeries) {
-      const id = await saveOne(body.id ?? null, body.schedule);
+      const savedOne = await saveOne(body.id ?? null, body.schedule);
+      const id = savedOne.id;
       if (body.syncMembersOnly && (await seriesColumnsReady(supabase))) {
         await syncSeriesMembers(supabase, id, body.memberIds);
       }
@@ -143,7 +240,7 @@ export async function POST(request: Request) {
         const seriesRows = (await seriesColumnsReady(supabase)) ? await loadSeriesRows(supabase, id) : [];
         const ids = seriesRows.length > 0 ? seriesRows.map((row) => row.id) : [id];
         await persistCaseOwner(ids);
-        await persistDualEquipment(ids);
+        await syncEquipmentToIds(ids, savedOne.equipmentEmbedded ? id : null);
       }
       return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
     }
@@ -183,18 +280,21 @@ export async function POST(request: Request) {
       if (dates.length > 1 || body.isTentative) {
         return NextResponse.json({ error: SERIES_MISSING_MESSAGE }, { status: 503 });
       }
-      const id = await saveOne(body.id ?? null, { ...body.schedule, schedule_date: dates[0] });
-      await persistCaseOwner([id]);
-      await persistDualEquipment([id]);
-      return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
+      const savedOne = await saveOne(body.id ?? null, {
+        ...body.schedule,
+        schedule_date: dates[0],
+      });
+      await persistCaseOwner([savedOne.id]);
+      await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
+      return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (!wantsSeries && dates.length === 1 && !body.id) {
-      const id = await saveOne(null, { ...body.schedule, schedule_date: dates[0] });
-      await writeSeriesMeta(supabase, [{ id, date: dates[0] }], start, end, false);
-      await persistCaseOwner([id]);
-      await persistDualEquipment([id]);
-      return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
+      const savedOne = await saveOne(null, { ...body.schedule, schedule_date: dates[0] });
+      await writeSeriesMeta(supabase, [{ id: savedOne.id, date: dates[0] }], start, end, false);
+      await persistCaseOwner([savedOne.id]);
+      await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
+      return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
 
     const existing = body.id ? await loadSeriesRows(supabase, body.id) : [];
@@ -202,11 +302,29 @@ export async function POST(request: Request) {
     const existingIds = new Set(existing.map((row) => row.id));
     const byDate = new Map(existing.map((row) => [row.schedule_date, row]));
     const used = new Set<string>();
-    const created: string[] = [];
     const saved: { id: string; date: string }[] = [];
+    let allEquipmentEmbedded = body.applyEquipmentUnits === true;
+    let failedDate: string | null = null;
+
+    const finalizeSeries = async (rows: { id: string; date: string }[]) => {
+      // series_start/end は利用者が選んだ暦日の範囲。series_length は作業日数。
+      await writeSeriesMeta(
+        supabase,
+        rows,
+        start,
+        end,
+        Boolean(body.isTentative),
+        existingSeriesId
+      );
+      await persistCaseOwner(rows.map((row) => row.id));
+      if (!allEquipmentEmbedded) {
+        await persistEquipment(rows.map((row) => row.id));
+      }
+    };
 
     try {
       for (const date of dates) {
+        failedDate = date;
         const sameDate = byDate.get(date);
         const reusable =
           sameDate && !used.has(sameDate.id)
@@ -214,19 +332,44 @@ export async function POST(request: Request) {
             : existing.find((row) => !used.has(row.id) && !dates.includes(row.schedule_date));
         const payload = { ...body.schedule, schedule_date: date };
         if (reusable) {
-          const id = await saveOne(reusable.id, payload);
-          used.add(id);
-          saved.push({ id, date });
+          const savedOne = await saveOne(reusable.id, payload);
+          used.add(savedOne.id);
+          saved.push({ id: savedOne.id, date });
+          allEquipmentEmbedded = allEquipmentEmbedded && savedOne.equipmentEmbedded;
         } else {
-          const id = await saveOne(null, payload);
-          used.add(id);
-          created.push(id);
-          saved.push({ id, date });
+          const savedOne = await saveOne(null, payload);
+          used.add(savedOne.id);
+          saved.push({ id: savedOne.id, date });
+          allEquipmentEmbedded = allEquipmentEmbedded && savedOne.equipmentEmbedded;
         }
       }
+      failedDate = null;
     } catch (error) {
-      if (created.length > 0) {
-        await supabase.from("schedules").delete().in("id", created);
+      // 途中失敗: 登録済み日は残しシリーズ化。再試行時は body.id / series で日付再利用し重複しない。
+      if (saved.length > 0) {
+        try {
+          await finalizeSeries(saved);
+        } catch {
+          // 本体の失敗理由を優先して返す
+        }
+        const savedDates = saved.map((row) => row.date);
+        const failed = failedDate ?? "不明";
+        const message =
+          `複数日の登録が途中で失敗しました。登録済み: ${savedDates.join("、")}。` +
+          `失敗した日付: ${failed}。` +
+          `もう一度保存すると登録済みの日は更新のみで、同じ日の重複登録はしません。` +
+          (error instanceof Error && error.message ? `（原因: ${error.message}）` : "");
+        const partial = new Error(message) as Error & {
+          code?: string;
+          savedDates?: string[];
+          failedDate?: string;
+          id?: string;
+        };
+        partial.code = "SERIES_PARTIAL";
+        partial.savedDates = savedDates;
+        partial.failedDate = failed;
+        partial.id = saved[0]?.id;
+        throw partial;
       }
       throw error;
     }
@@ -239,23 +382,27 @@ export async function POST(request: Request) {
       }
     }
 
-    // series_start/end は利用者が選んだ暦日の範囲。series_length は作業日数。
-    await writeSeriesMeta(
-      supabase,
-      saved,
-      start,
-      end,
-      Boolean(body.isTentative),
-      existingSeriesId
-    );
-    await persistCaseOwner(saved.map((row) => row.id));
-    await persistDualEquipment(saved.map((row) => row.id));
+    await finalizeSeries(saved);
 
     const kept = saved.find((row) => existingIds.has(row.id)) ?? saved[0];
     return NextResponse.json({ id: kept?.id ?? saved[0]?.id }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    const err = error as Error & {
+      code?: string;
+      savedDates?: string[];
+      failedDate?: string;
+      id?: string;
+    };
     const message = error instanceof Error ? error.message : "保存できませんでした。";
-    const code = error instanceof Error ? (error as Error & { code?: string }).code : undefined;
-    return NextResponse.json({ error: message, code }, { status: 400 });
+    return NextResponse.json(
+      {
+        error: message,
+        code: err.code,
+        ...(Array.isArray(err.savedDates) ? { savedDates: err.savedDates } : {}),
+        ...(typeof err.failedDate === "string" ? { failedDate: err.failedDate } : {}),
+        ...(typeof err.id === "string" ? { id: err.id } : {}),
+      },
+      { status: 400 }
+    );
   }
 }

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { AuthLockProvider, useAuthLock } from "@/components/auth/AuthLockProvider";
+import { AnnouncementPopup } from "@/components/announcements/AnnouncementPopup";
 import { publishUnlockToken } from "@/lib/api/authed-fetch";
 import { fetchDeviceStatus } from "@/lib/auth/device-status-client";
 import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
@@ -112,7 +113,12 @@ function UnlockTokenBridge({
     );
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      <AnnouncementPopup />
+    </>
+  );
 }
 
 /**

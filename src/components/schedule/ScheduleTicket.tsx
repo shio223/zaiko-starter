@@ -9,7 +9,12 @@ import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
 import { seriesAccent, seriesLabel, seriesSoftBackground } from "@/lib/schedule/series-display";
-import { hasDualEquipment } from "@/lib/schedule/dual-equipment";
+import {
+  dualBackToneClass,
+  getEquipmentUnits,
+  hasMultiEquipment,
+  multiEquipmentLabel,
+} from "@/lib/schedule/equipment-units";
 
 type ScheduleTicketProps = {
   schedule: Schedule;
@@ -80,7 +85,7 @@ function spanRadius(span: "solo" | "start" | "mid" | "end"): string {
 
 /**
  * 月間予定の「紙のチケット」風カード（コンパクト版）。
- * 2台のときは背面を上に広げて「1日2台」を出し、前面に会社名・機器・ハンコを重ねる。
+ * 2台以上のときは背面を上に広げて「1日N台」を出し、前面に会社名・機器・ハンコを重ねる。
  */
 export const ScheduleTicket = memo(function ScheduleTicket({
   schedule,
@@ -97,14 +102,12 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   const monthView = variant === "month";
   const sharedNames = members.map((member) => member.name).join("・");
   const memberById = new Map(members.map((member) => [member.id, member.name]));
-  const dual = hasDualEquipment(schedule);
-  const equipment2Members =
-    dual && schedule.equipment2_member_ids.length > 0
-      ? schedule.equipment2_member_ids
-          .map((id) => memberById.get(id))
-          .filter((name): name is string => Boolean(name))
-          .join("・")
-      : sharedNames;
+  const equipmentUnits = getEquipmentUnits(schedule);
+  const dual = hasMultiEquipment(schedule);
+  const multiLabel = multiEquipmentLabel(equipmentUnits.length);
+  const hasSeparateUnitMembers = equipmentUnits.some(
+    (unit, index) => index > 0 && unit.member_ids.length > 0
+  );
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
   const requester = scheduleRequesterNote(schedule);
   const { scale, designWidth, compact } = ticketScaleFor(width, fullSizeWidth);
@@ -217,8 +220,8 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   }
 
   const frontTone = visitToneClass(schedule);
-  // 2台の背面は水色系で統一（続き日の淡色や帰社緑に引きずらない）
-  const backTone = "border-sky-400 bg-sky-200";
+  // 複数台の背面は水色系で統一（続き日の淡色や帰社緑に引きずらない）
+  const backTone = dualBackToneClass(frontTone) || "border-sky-400 bg-sky-200";
 
   const body = (
     <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="relative z-[2] min-w-0 overflow-hidden">
@@ -253,30 +256,29 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       {dual ? (
         monthView ? (
           <>
-            {schedule.inspection_type && (
-              <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
-                <span className="font-bold">1:</span> {schedule.inspection_type}
-              </div>
-            )}
-            {schedule.inspection_type_2 && (
-              <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
-                <span className="font-bold">2:</span> {schedule.inspection_type_2}
-              </div>
+            {equipmentUnits.map((unit) =>
+              unit.inspection_type ? (
+                <div
+                  key={`m-insp-${unit.unit_index}`}
+                  className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}
+                >
+                  <span className="font-bold">{unit.unit_index}:</span> {unit.inspection_type}
+                </div>
+              ) : null
             )}
           </>
         ) : (
           <>
-            {(schedule.equipment_name || schedule.inspection_type) && (
-              <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
-                <span className="font-bold">1:</span>{" "}
-                {[schedule.equipment_name, schedule.inspection_type].filter(Boolean).join(" / ")}
-              </div>
-            )}
-            {(schedule.equipment_name_2 || schedule.inspection_type_2) && (
-              <div className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
-                <span className="font-bold">2:</span>{" "}
-                {[schedule.equipment_name_2, schedule.inspection_type_2].filter(Boolean).join(" / ")}
-              </div>
+            {equipmentUnits.map((unit) =>
+              unit.equipment_name || unit.inspection_type ? (
+                <div
+                  key={`f-eq-${unit.unit_index}`}
+                  className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}
+                >
+                  <span className="font-bold">{unit.unit_index}:</span>{" "}
+                  {[unit.equipment_name, unit.inspection_type].filter(Boolean).join(" / ")}
+                </div>
+              ) : null
             )}
           </>
         )
@@ -307,10 +309,21 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         <div className={`${gapTop} text-[13px] text-slate-700 ${clamp1}`}>{timeRange}</div>
       )}
       <div className={`${compact || monthView ? "mt-0.5" : "mt-1"} text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
-        {dual && schedule.equipment2_member_ids.length > 0 ? (
+        {dual && hasSeparateUnitMembers ? (
           <>
-            <span className="block">1担当：{sharedNames || "未定"}</span>
-            <span className="block">2担当：{equipment2Members || "未定"}</span>
+            <span className="block">共通：{sharedNames || "未定"}</span>
+            {equipmentUnits.map((unit, index) => {
+              if (index === 0 || unit.member_ids.length === 0) return null;
+              const names = unit.member_ids
+                .map((id) => memberById.get(id))
+                .filter((name): name is string => Boolean(name))
+                .join("・");
+              return (
+                <span key={`mem-${unit.unit_index}`} className="block">
+                  {unit.unit_index}担当：{names || "未定"}
+                </span>
+              );
+            })}
           </>
         ) : (
           <>担当：{sharedNames || "未定"}</>
@@ -345,7 +358,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             className="flex shrink-0 items-center justify-center px-0.5 text-center font-bold leading-none text-sky-950"
             style={{ height: dualLabelBand, fontSize: dualLabelSize }}
           >
-            1日2台
+            {multiLabel}
           </span>
         </span>
       )}

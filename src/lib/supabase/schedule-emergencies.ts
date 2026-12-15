@@ -39,6 +39,7 @@ function toLinkedSchedule(row: Record<string, unknown>): Schedule {
     equipment2_member_ids: Array.isArray(row.equipment2_member_ids)
       ? (row.equipment2_member_ids as string[])
       : [],
+    equipment_units: [],
     start_time: row.start_time ? String(row.start_time).slice(0, 5) : null,
     end_time: row.end_time ? String(row.end_time).slice(0, 5) : null,
     notes: String(row.notes ?? ""),

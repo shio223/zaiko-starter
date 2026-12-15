@@ -3,10 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   cancelScheduleEmergency,
+  createStandaloneEmergency,
   saveScheduleEmergency,
   unbeginScheduleEmergency,
 } from "@/lib/supabase/schedule-emergencies";
 import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
+import {
+  emergencyReceivedAt,
+  isoToJstDateTimeParts,
+  jstDateTimePartsToIso,
+  jstNowDateTimeParts,
+} from "@/lib/schedule/emergency-received";
 import { isEmergencyInProgress } from "@/lib/schedule/emergency-status";
 import {
   scheduleTitle,
@@ -16,15 +23,26 @@ import {
 } from "@/lib/types/schedule";
 import { getSelectableFieldMembers } from "@/lib/utils/schedule";
 
-type EmergencyDialogProps = {
+type EmergencyDialogEditProps = {
+  mode?: "edit";
   emergency: ScheduleEmergency;
   /** 紐づく予定（standalone では土台。表示・案件担当の初期値に使う） */
   schedule: Schedule;
   members: ScheduleMember[];
   onClose: () => void;
-  /** 保存・取り消しのあと（画面の読み直し） */
   onChanged: () => void;
 };
+
+type EmergencyDialogCreateProps = {
+  mode: "create";
+  /** 今日の配置で開いている日（初期の schedule_date 候補） */
+  scheduleDate: string;
+  members: ScheduleMember[];
+  onClose: () => void;
+  onChanged: () => void;
+};
+
+type EmergencyDialogProps = EmergencyDialogEditProps | EmergencyDialogCreateProps;
 
 const INPUT_CLASS =
   "w-full max-w-full rounded-xl border-2 border-slate-300 bg-white px-4 py-3 text-xl focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200";
@@ -32,32 +50,45 @@ const LABEL_CLASS = "mb-2 block text-xl font-bold text-slate-800";
 const BUTTON_CLASS =
   "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-5 text-xl font-bold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50";
 
-/** 突発対応の内容を入力・編集する（依頼者・出頭先・機器名・作業内容・担当者・案件担当・備考）。取り消しもここから */
-export function EmergencyDialog({
-  emergency,
-  schedule,
-  members,
-  onClose,
-  onChanged,
-}: EmergencyDialogProps) {
-  const isStandalone = emergency.origin === "standalone";
-  const [customer, setCustomer] = useState(emergency.customer_name);
-  const [site, setSite] = useState(emergency.site_name);
-  const [equipment, setEquipment] = useState(emergency.equipment_name);
-  const [inspection, setInspection] = useState(emergency.inspection_type);
-  const [notes, setNotes] = useState(emergency.notes);
+function initialReceivedParts(emergency?: ScheduleEmergency | null) {
+  if (emergency) {
+    return (
+      isoToJstDateTimeParts(emergencyReceivedAt(emergency)) ?? jstNowDateTimeParts()
+    );
+  }
+  return jstNowDateTimeParts();
+}
+
+/** 突発の新規／編集。新規は保存するまで DB に書かない */
+export function EmergencyDialog(props: EmergencyDialogProps) {
+  const isCreate = props.mode === "create";
+  const emergency = isCreate ? null : props.emergency;
+  const schedule = isCreate ? null : props.schedule;
+  const members = props.members;
+  const onClose = props.onClose;
+  const onChanged = props.onChanged;
+
+  const isStandalone = isCreate || emergency?.origin === "standalone";
+  const [customer, setCustomer] = useState(emergency?.customer_name ?? "");
+  const [site, setSite] = useState(emergency?.site_name ?? "");
+  const [equipment, setEquipment] = useState(emergency?.equipment_name ?? "");
+  const [inspection, setInspection] = useState(emergency?.inspection_type ?? "");
+  const [notes, setNotes] = useState(emergency?.notes ?? "");
   const [caseOwner, setCaseOwner] = useState(
-    normalizeCaseOwner(schedule.case_owner) ?? ""
+    normalizeCaseOwner(schedule?.case_owner) ?? ""
   );
-  const [selected, setSelected] = useState<string[]>(emergency.member_ids);
+  const [selected, setSelected] = useState<string[]>(emergency?.member_ids ?? []);
+  const receivedInit = initialReceivedParts(emergency);
+  const [receivedDate, setReceivedDate] = useState(receivedInit.date);
+  const [receivedTime, setReceivedTime] = useState(receivedInit.time);
   const [saving, setSaving] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
 
   const choices = useMemo(
-    () => getSelectableFieldMembers(members, emergency.member_ids),
-    [members, emergency.member_ids]
+    () => getSelectableFieldMembers(members, emergency?.member_ids ?? []),
+    [members, emergency?.member_ids]
   );
 
   useEffect(() => {
@@ -100,16 +131,43 @@ export function EmergencyDialog({
       setError("突発対応先（出頭先）または依頼者を入力してください。");
       return;
     }
+    const receivedIso = jstDateTimePartsToIso(receivedDate, receivedTime);
+    if (!receivedIso) {
+      setError("受付日時を確認してください。");
+      return;
+    }
+
+    if (isCreate) {
+      void run(
+        () =>
+          createStandaloneEmergency({
+            // 月間は受付日基準。フォームの受付日を土台 schedule_date に使う
+            schedule_date: receivedDate,
+            customer_name: customer.trim(),
+            site_name: site.trim(),
+            equipment_name: equipment.trim(),
+            inspection_type: inspection.trim(),
+            notes: notes.trim(),
+            member_ids: selected,
+            case_owner: normalizeCaseOwner(caseOwner),
+            received_at: receivedIso,
+          }).then(() => undefined),
+        "突発対応を登録できませんでした。もう一度お試しください。"
+      );
+      return;
+    }
+
     void run(
       () =>
-        saveScheduleEmergency(emergency.id, {
+        saveScheduleEmergency(emergency!.id, {
           customer_name: customer.trim(),
           site_name: site.trim(),
           equipment_name: equipment.trim(),
           inspection_type: inspection.trim(),
           notes: notes.trim(),
           member_ids: selected,
-          ...(isStandalone || emergency.origin === undefined
+          received_at: receivedIso,
+          ...(isStandalone || emergency!.origin === undefined
             ? { case_owner: normalizeCaseOwner(caseOwner) }
             : {}),
         }),
@@ -117,22 +175,36 @@ export function EmergencyDialog({
     );
   };
 
-  const cancelEmergency = () =>
+  const cancelEmergency = () => {
+    if (!emergency) return;
     void run(
       () => cancelScheduleEmergency(emergency.id),
       "突発対応を取り消せませんでした。もう一度お試しください。"
     );
+  };
 
-  const unbeginEmergency = () =>
+  const unbeginEmergency = () => {
+    if (!emergency) return;
     void run(
       () => unbeginScheduleEmergency(emergency.id).then(() => undefined),
       "対応開始を取り消せませんでした。もう一度お試しください。"
     );
+  };
 
-  const canUnbegin = isEmergencyInProgress(emergency);
+  const canUnbegin = Boolean(emergency && isEmergencyInProgress(emergency));
   const cancelWarning = isStandalone
     ? "この突発対応を取り消しますか？入力内容と土台の予定も削除されます。"
     : "この突発対応を取り消しますか？入力した突発対応の内容は消えます。元の予定はそのまま残ります。";
+
+  const boardDateHint =
+    isCreate && props.mode === "create" ? props.scheduleDate : null;
+  const subtitle = isCreate
+    ? `保存するまで予定は登録されません。閉じると入力内容は破棄されます。${
+        boardDateHint ? `（配置の表示日：${boardDateHint}）` : ""
+      }`
+    : isStandalone
+      ? `登録日の土台予定：${scheduleTitle(schedule!)}（内容は土台予定にも同期されます）`
+      : `元の予定：${scheduleTitle(schedule!)}（元のお客様先予定は変更されません）`;
 
   return (
     <div
@@ -152,16 +224,50 @@ export function EmergencyDialog({
       >
         <div className="app-modal-header border-b-4 border-orange-400 bg-orange-50 px-5 py-4 sm:rounded-t-2xl">
           <h2 id="emergency-dialog-title" className="text-2xl font-bold text-orange-900 sm:text-3xl">
-            突発対応
+            {isCreate ? "突発対応を登録" : "突発対応"}
           </h2>
-          <p className="mt-1 break-words text-lg text-slate-700">
-            {isStandalone
-              ? `登録日の土台予定：${scheduleTitle(schedule)}（内容は土台予定にも同期されます）`
-              : `元の予定：${scheduleTitle(schedule)}（元のお客様先予定は変更されません）`}
-          </p>
+          <p className="mt-1 break-words text-lg text-slate-700">{subtitle}</p>
         </div>
 
         <div className="app-modal-body space-y-5 px-5 py-5">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="emergency-received-date" className={LABEL_CLASS}>
+                受付日
+              </label>
+              <input
+                id="emergency-received-date"
+                type="date"
+                value={receivedDate}
+                onChange={(e) => {
+                  setError(null);
+                  setReceivedDate(e.target.value);
+                }}
+                disabled={saving}
+                className={INPUT_CLASS}
+              />
+            </div>
+            <div>
+              <label htmlFor="emergency-received-time" className={LABEL_CLASS}>
+                受付時刻
+              </label>
+              <input
+                id="emergency-received-time"
+                type="time"
+                value={receivedTime}
+                onChange={(e) => {
+                  setError(null);
+                  setReceivedTime(e.target.value);
+                }}
+                disabled={saving}
+                className={INPUT_CLASS}
+              />
+            </div>
+          </div>
+          <p className="text-base text-slate-600">
+            受付日時は対応開始日時とは別です。繰り越し判定にも使います。
+          </p>
+
           <div>
             <label htmlFor="emergency-site" className={LABEL_CLASS}>
               突発対応先（出頭先）
@@ -215,7 +321,7 @@ export function EmergencyDialog({
             </div>
           </div>
 
-          {(isStandalone || emergency.origin === undefined) && (
+          {(isStandalone || emergency?.origin === undefined) && (
             <div>
               <span className={LABEL_CLASS}>案件担当者</span>
               <p className="mb-2 text-base text-slate-600">
@@ -263,8 +369,8 @@ export function EmergencyDialog({
             <span className={LABEL_CLASS}>
               担当者
               <span className="ml-2 text-base font-normal text-slate-500">
-                {isStandalone
-                  ? "現場の作業担当者です"
+                {isCreate || isStandalone
+                  ? "現場の作業担当者です（未対応のまま登録可）"
                   : "はじめは元の予定の担当者です。変更できます"}
               </span>
             </span>
@@ -315,7 +421,7 @@ export function EmergencyDialog({
             </p>
           )}
 
-          {confirmCancel && (
+          {confirmCancel && emergency && (
             <div className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3" role="alert">
               <p className="text-lg font-bold text-red-900">{cancelWarning}</p>
               <div className="mt-3 flex flex-wrap gap-3">
@@ -347,7 +453,7 @@ export function EmergencyDialog({
             disabled={saving}
             className="min-h-14 rounded-xl bg-orange-600 px-6 text-xl font-bold text-white shadow hover:bg-orange-700 disabled:opacity-60"
           >
-            {saving && !confirmCancel ? "保存中…" : "保存"}
+            {saving && !confirmCancel ? "保存中…" : isCreate ? "登録" : "保存"}
           </button>
           {canUnbegin && !confirmCancel && (
             <button
@@ -359,7 +465,7 @@ export function EmergencyDialog({
               対応開始を取り消す
             </button>
           )}
-          {!confirmCancel && (
+          {!isCreate && !confirmCancel && (
             <button
               type="button"
               onClick={() => setConfirmCancel(true)}
@@ -370,7 +476,7 @@ export function EmergencyDialog({
             </button>
           )}
           <button type="button" onClick={onClose} disabled={saving} className={`${BUTTON_CLASS} sm:ml-auto`}>
-            閉じる
+            {isCreate ? "キャンセル" : "閉じる"}
           </button>
         </div>
       </div>

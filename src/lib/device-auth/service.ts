@@ -94,11 +94,20 @@ export type RegisterDeviceInput = {
   deviceLabel?: string;
   registrationCode: string;
   clientIp: string;
+  /** 既存の有効端末 Cookie。あれば新規 INSERT せず維持する */
+  existingDeviceToken?: string | null;
+  /** 連打・同時リクエスト抑止用（クライアント生成） */
+  idempotencyKey?: string | null;
 };
 
 export type RegisterDeviceResult =
-  | { ok: true; deviceToken: string; device: RegisteredDevice }
-  | { ok: false; code: "rate_limited" | "invalid" | "expired" | "conflict"; message: string; retryAfterSec?: number };
+  | { ok: true; deviceToken: string; device: RegisteredDevice; reused?: boolean }
+  | {
+      ok: false;
+      code: "rate_limited" | "invalid" | "expired" | "conflict";
+      message: string;
+      retryAfterSec?: number;
+    };
 
 async function checkAndBumpRate(
   rateKey: string,
@@ -233,6 +242,19 @@ export async function registerDevice(
   const label = (input.deviceLabel ?? "").trim();
   const freeName = (input.personalDisplayName ?? "").trim();
 
+  // 有効な端末 Cookie がある場合は新規行を作らず維持する（再登録・連打対策）
+  if (input.existingDeviceToken) {
+    const existing = await resolveDeviceFromToken(input.existingDeviceToken);
+    if (existing) {
+      return {
+        ok: true,
+        deviceToken: input.existingDeviceToken,
+        device: existing,
+        reused: true,
+      };
+    }
+  }
+
   if (input.ownershipType === "personal" && !line) {
     return { ok: false, code: "invalid", message: "入力内容を確認してください。" };
   }
@@ -249,6 +271,43 @@ export async function registerDevice(
       code: "invalid",
       message: "認証の設定が完了していません。",
     };
+  }
+
+  const idem = (input.idempotencyKey ?? "").trim();
+  if (idem) {
+    const idemLock = await store.getRate(`reg_idem:${hashSecret(idem)}`);
+    if (idemLock?.locked_until) {
+      const until = new Date(idemLock.locked_until).getTime();
+      if (until > Date.now()) {
+        return {
+          ok: false,
+          code: "conflict",
+          message:
+            "登録処理中です。完了するまでお待ちください。画面を再読み込みしても改善しない場合は、しばらくしてから再度お試しください。",
+          retryAfterSec: Math.ceil((until - Date.now()) / 1000),
+        };
+      }
+    }
+  }
+
+  // 同一 IP + 同一人物キーでの短時間二重登録を抑止（既存行は削除・統合しない）
+  const dedupeSubject =
+    input.ownershipType === "personal"
+      ? `p:${line}:${freeName || "_"}`
+      : `s:${label}`;
+  const dedupeKey = `reg_dedupe:${hashSecret(input.clientIp)}:${hashSecret(dedupeSubject)}`;
+  const dedupe = await store.getRate(dedupeKey);
+  if (dedupe?.locked_until) {
+    const until = new Date(dedupe.locked_until).getTime();
+    if (until > Date.now()) {
+      return {
+        ok: false,
+        code: "conflict",
+        message:
+          "直前に同じ内容の登録がありました。ページを再読み込みして状態を確認してください。",
+        retryAfterSec: Math.ceil((until - Date.now()) / 1000),
+      };
+    }
   }
 
   const ipRate = await checkAndBumpRate(
@@ -328,6 +387,15 @@ export async function registerDevice(
     }
   }
 
+  if (idem) {
+    await store.upsertRate({
+      rate_key: `reg_idem:${hashSecret(idem)}`,
+      attempt_count: 1,
+      window_started_at: new Date().toISOString(),
+      locked_until: addMinutes(new Date(), 2).toISOString(),
+    });
+  }
+
   const deviceToken = randomToken(32);
   const expiresAt = addDays(new Date(), getDeviceRegistrationDays());
 
@@ -342,6 +410,13 @@ export async function registerDevice(
     expires_at: expiresAt.toISOString(),
   });
 
+  await store.upsertRate({
+    rate_key: dedupeKey,
+    attempt_count: 1,
+    window_started_at: new Date().toISOString(),
+    locked_until: addMinutes(new Date(), 1).toISOString(),
+  });
+
   await store.addAudit({
     event_type: "device_registered",
     actor_user_id: null,
@@ -352,6 +427,7 @@ export async function registerDevice(
       device_type: device.device_type,
       registration_mode: "shared_code",
       registered_display_name: registeredDisplayName || null,
+      idempotency_key_present: Boolean(idem),
     },
   });
 
@@ -384,8 +460,9 @@ export type UnlockResult =
  * （管理画面の表示・既存 API 互換のため関数は残す）
  */
 export function deviceRequiresPasswordUnlock(
-  _device: RegisteredDevice
+  _device?: RegisteredDevice
 ): boolean {
+  void _device;
   return false;
 }
 

@@ -31,7 +31,12 @@ import { normalizeKey } from "@/lib/ocr/text-normalize";
 import { savePaperScan } from "@/lib/supabase/paper-scans";
 import { scheduleDictionarySource } from "@/lib/supabase/schedule-dictionary";
 import { scanCorrectionSource } from "@/lib/supabase/scan-corrections";
-import { fetchSchedulesInRange, saveSchedule, saveScannedSchedule } from "@/lib/supabase/schedules";
+import {
+  fetchSchedulesInRange,
+  saveSchedule,
+  saveScannedSchedule,
+  type ScheduleSaveError,
+} from "@/lib/supabase/schedules";
 import { fetchBusinessDayOverrides } from "@/lib/supabase/business-days";
 import {
   holidayDatesBetween,
@@ -44,6 +49,18 @@ import type { ScheduleMember } from "@/lib/types/schedule";
 import { isValidDateKey, todayDateKey } from "@/lib/utils/schedule-date";
 import { getSelectableFieldMembers } from "@/lib/utils/schedule";
 import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
+import {
+  legacyDualFromUnits,
+  MAX_EQUIPMENT_UNITS,
+  normalizeEquipmentUnits,
+} from "@/lib/schedule/equipment-units";
+
+type ExtraEquipmentUnit = {
+  equipment: string;
+  inspection: string;
+  separateMembers: boolean;
+  memberIds: string[];
+};
 
 type PaperScanDialogProps = {
   onClose: () => void;
@@ -76,12 +93,11 @@ type CardForm = {
   startDate: string;
   endDate: string;
   includeHolidayDates: string[];
-  /** 1日2台（OCR では自動オンにしない） */
-  showEquipment2: boolean;
-  equipment2: string;
-  inspection2: string;
-  separateMembers2: boolean;
-  memberIds2: string[];
+  /**
+   * 2台目以降（OCR では自動追加しない）。
+   * 1台目は equipment / inspection。空配列＝1台のみ。
+   */
+  extraUnits: ExtraEquipmentUnit[];
 };
 
 type CardStatus = "editing" | "saving" | "registered";
@@ -311,11 +327,7 @@ function buildCard(
       startDate: previous?.form.multiDay ? previous.form.startDate : form.startDate,
       endDate: previous?.form.multiDay ? previous.form.endDate : form.endDate,
       includeHolidayDates: previous?.form.includeHolidayDates ?? [],
-      showEquipment2: previous?.form.showEquipment2 ?? false,
-      equipment2: previous?.form.showEquipment2 ? previous.form.equipment2 : "",
-      inspection2: previous?.form.showEquipment2 ? previous.form.inspection2 : "",
-      separateMembers2: previous?.form.separateMembers2 ?? false,
-      memberIds2: previous?.form.memberIds2 ?? [],
+      extraUnits: previous?.form.extraUnits ?? [],
     },
     photoDebug,
     status: "editing",
@@ -345,16 +357,12 @@ function formFromScan(scan: ScannedSlip): CardForm {
     memberIds: [],
     // OCR 結果から案件担当者は確定しない
     caseOwner: "",
-    // 複数日・2台目は利用者が明示したときだけ（OCR では自動確定しない）
+    // 複数日・追加機器は利用者が明示したときだけ（OCR では自動確定しない）
     multiDay: false,
     startDate: date || "",
     endDate: date || "",
     includeHolidayDates: [],
-    showEquipment2: false,
-    equipment2: "",
-    inspection2: "",
-    separateMembers2: false,
-    memberIds2: [],
+    extraUnits: [],
   };
 }
 
@@ -735,19 +743,79 @@ export function PaperScanDialog({
     );
   };
 
-  const toggleMember2 = (key: string, memberId: string) => {
+  const addExtraUnit = (key: string) => {
     setCards((current) =>
       current.map((c) => {
         if (c.key !== key) return c;
-        const has = c.form.memberIds2.includes(memberId);
+        if (c.form.extraUnits.length + 1 >= MAX_EQUIPMENT_UNITS) return c;
         return {
           ...c,
           error: null,
           form: {
             ...c.form,
-            memberIds2: has
-              ? c.form.memberIds2.filter((id) => id !== memberId)
-              : [...c.form.memberIds2, memberId],
+            extraUnits: [
+              ...c.form.extraUnits,
+              { equipment: "", inspection: "", separateMembers: false, memberIds: [] },
+            ],
+          },
+        };
+      })
+    );
+  };
+
+  const removeExtraUnit = (key: string, index: number) => {
+    setCards((current) =>
+      current.map((c) => {
+        if (c.key !== key) return c;
+        return {
+          ...c,
+          error: null,
+          form: {
+            ...c.form,
+            extraUnits: c.form.extraUnits.filter((_, i) => i !== index),
+          },
+        };
+      })
+    );
+  };
+
+  const patchExtraUnit = (key: string, index: number, patch: Partial<ExtraEquipmentUnit>) => {
+    setCards((current) =>
+      current.map((c) => {
+        if (c.key !== key) return c;
+        return {
+          ...c,
+          error: null,
+          form: {
+            ...c.form,
+            extraUnits: c.form.extraUnits.map((unit, i) =>
+              i === index ? { ...unit, ...patch } : unit
+            ),
+          },
+        };
+      })
+    );
+  };
+
+  const toggleExtraUnitMember = (key: string, index: number, memberId: string) => {
+    setCards((current) =>
+      current.map((c) => {
+        if (c.key !== key) return c;
+        return {
+          ...c,
+          error: null,
+          form: {
+            ...c.form,
+            extraUnits: c.form.extraUnits.map((unit, i) => {
+              if (i !== index) return unit;
+              const has = unit.memberIds.includes(memberId);
+              return {
+                ...unit,
+                memberIds: has
+                  ? unit.memberIds.filter((id) => id !== memberId)
+                  : [...unit.memberIds, memberId],
+              };
+            }),
           },
         };
       })
@@ -797,8 +865,10 @@ export function PaperScanDialog({
     if (!form.site.trim() && !form.customer.trim()) {
       return "出頭先または依頼者を入力してください。";
     }
-    if (form.showEquipment2 && !form.equipment2.trim()) {
-      return "2台目の機器名を入力するか、機器を1台に戻してください。";
+    for (let i = 0; i < form.extraUnits.length; i += 1) {
+      if (!form.extraUnits[i].equipment.trim()) {
+        return `${i + 2}台目の機器名を入力するか、その機器を削除してください。`;
+      }
     }
     return null;
   };
@@ -828,7 +898,8 @@ export function PaperScanDialog({
 
   const registerCard = async (key: string, confirmedDuplicate = false) => {
     const card = cards.find((c) => c.key === key);
-    if (!card || card.status !== "editing" || card.scheduleId || registering.current.has(key)) {
+    // status=registered は呼び出し側で除外。scheduleId があっても途中失敗の再試行は許可する
+    if (!card || card.status !== "editing" || registering.current.has(key)) {
       return; // 登録中・登録済みの用紙は登録しない
     }
     const problem = validateCard(card);
@@ -850,13 +921,26 @@ export function PaperScanDialog({
         }
       }
       const scheduleDate = form.multiDay ? form.startDate : form.date;
+      const unitsPayload = normalizeEquipmentUnits([
+        {
+          equipment_name: form.equipment.trim(),
+          inspection_type: form.inspection.trim(),
+          member_ids: [],
+        },
+        ...form.extraUnits.map((unit) => ({
+          equipment_name: unit.equipment.trim(),
+          inspection_type: unit.inspection.trim(),
+          member_ids: unit.separateMembers ? unit.memberIds : [],
+        })),
+      ]);
+      const legacy = legacyDualFromUnits(unitsPayload);
       const input = {
         schedule_date: scheduleDate,
         entry_type: "visit" as const,
         customer_name: form.customer.trim(),
         site_name: form.site.trim(),
-        equipment_name: form.equipment.trim(),
-        inspection_type: form.inspection.trim(),
+        equipment_name: legacy.equipment_name,
+        inspection_type: legacy.inspection_type,
         start_time: null,
         end_time: null,
         notes: form.notes.trim(),
@@ -867,26 +951,30 @@ export function PaperScanDialog({
         series_end: form.multiDay ? form.endDate : scheduleDate,
         include_holiday_dates: form.multiDay ? form.includeHolidayDates : [],
         is_tentative: false,
-        equipment_name_2: form.showEquipment2 ? form.equipment2.trim() : "",
-        inspection_type_2: form.showEquipment2 ? form.inspection2.trim() : "",
-        equipment2_member_ids:
-          form.showEquipment2 && form.separateMembers2 ? form.memberIds2 : [],
+        equipment_name_2: legacy.equipment_name_2,
+        inspection_type_2: legacy.inspection_type_2,
+        equipment2_member_ids: legacy.equipment2_member_ids,
+        equipment_units: unitsPayload,
       };
-      const needsSeriesOrDual = form.multiDay || form.showEquipment2;
-      if (needsSeriesOrDual) {
-        // 複数日・1日2台は通常の予定保存（series / dual）と共通
-        scheduleId = await saveSchedule(input);
-        created = true;
+      const needsSeriesOrMulti = form.multiDay || form.extraUnits.length > 0;
+      if (needsSeriesOrMulti) {
+        // 複数日・複数機器は通常の予定保存（series / equipment units）と共通
+        // 途中失敗後の再試行は card.scheduleId でシリーズを更新し重複を防ぐ
+        scheduleId = await saveSchedule(input, card.scheduleId ?? undefined);
+        created = !card.scheduleId;
       } else {
         const result = await saveScannedSchedule(card.scanKey, input);
         scheduleId = result.id;
         created = result.created;
       }
     } catch (error) {
+      const saveErr = error as ScheduleSaveError;
       const message = error instanceof Error ? error.message : "";
       const guarded = (error as { serverGuarded?: boolean } | null)?.serverGuarded !== false;
       patchCard(key, {
         status: "editing",
+        // 複数日途中失敗で残ったシリーズ id を保持し、再試行で重複登録しない
+        scheduleId: saveErr.partialId ?? card.scheduleId,
         error: !/fetch|network|timeout/i.test(message)
           ? `予定を登録できませんでした：${message || "不明なエラー"}`
           : guarded
@@ -971,10 +1059,22 @@ export function PaperScanDialog({
       series_start: form.multiDay ? form.startDate : undefined,
       series_end: form.multiDay ? form.endDate : undefined,
       include_holiday_dates: form.multiDay ? form.includeHolidayDates : undefined,
-      equipment_name_2: form.showEquipment2 ? form.equipment2 : undefined,
-      inspection_type_2: form.showEquipment2 ? form.inspection2 : undefined,
+      equipment_units: normalizeEquipmentUnits([
+        {
+          equipment_name: form.equipment,
+          inspection_type: form.inspection,
+          member_ids: [],
+        },
+        ...form.extraUnits.map((unit) => ({
+          equipment_name: unit.equipment,
+          inspection_type: unit.inspection,
+          member_ids: unit.separateMembers ? unit.memberIds : [],
+        })),
+      ]),
+      equipment_name_2: form.extraUnits[0]?.equipment,
+      inspection_type_2: form.extraUnits[0]?.inspection,
       equipment2_member_ids:
-        form.showEquipment2 && form.separateMembers2 ? form.memberIds2 : undefined,
+        form.extraUnits[0]?.separateMembers ? form.extraUnits[0].memberIds : undefined,
     });
   };
 
@@ -1551,62 +1651,59 @@ export function PaperScanDialog({
                             current={form.inspection}
                             onPick={(v) => updateForm(card.key, { inspection: v })}
                           />
-                          {!form.showEquipment2 ? (
-                            <button
-                              type="button"
-                              onClick={() => updateForm(card.key, { showEquipment2: true })}
-                              className="mt-3 min-h-12 w-full rounded-xl border-2 border-dashed border-sky-500 bg-sky-50 px-4 text-lg font-bold text-sky-900 hover:bg-sky-100"
+                          {form.extraUnits.map((unit, index) => (
+                            <div
+                              key={`${card.key}-extra-${index}`}
+                              className="mt-4 space-y-3 rounded-2xl border-2 border-sky-300 bg-sky-50/70 p-3"
                             >
-                              ＋ 機器追加
-                            </button>
-                          ) : (
-                            <div className="mt-4 space-y-3 rounded-2xl border-2 border-sky-300 bg-sky-50/70 p-3">
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-lg font-bold text-slate-900">2台目の機器</p>
+                                <p className="text-lg font-bold text-slate-900">
+                                  {index + 2}台目の機器
+                                </p>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    updateForm(card.key, {
-                                      showEquipment2: false,
-                                      equipment2: "",
-                                      inspection2: "",
-                                      separateMembers2: false,
-                                      memberIds2: [],
-                                    })
-                                  }
+                                  onClick={() => removeExtraUnit(card.key, index)}
                                   className="min-h-10 rounded-xl border-2 border-slate-300 bg-white px-3 text-base font-bold text-slate-700"
                                 >
-                                  機器を1台に戻す
+                                  この機器を削除
                                 </button>
                               </div>
                               <div>
-                                <label htmlFor={`${card.key}-equipment2`} className={LABEL_CLASS}>
-                                  機器名・型番（2台目）
+                                <label
+                                  htmlFor={`${card.key}-equipment-${index + 2}`}
+                                  className={LABEL_CLASS}
+                                >
+                                  機器名・型番（{index + 2}台目）
                                 </label>
                                 <input
-                                  id={`${card.key}-equipment2`}
+                                  id={`${card.key}-equipment-${index + 2}`}
                                   type="text"
-                                  value={form.equipment2}
-                                  onChange={(e) => updateForm(card.key, { equipment2: e.target.value })}
+                                  value={unit.equipment}
+                                  onChange={(e) =>
+                                    patchExtraUnit(card.key, index, { equipment: e.target.value })
+                                  }
                                   className={INPUT_CLASS}
-                                  placeholder="例：2台目の型番"
+                                  placeholder={`例：${index + 2}台目の型番`}
                                 />
                               </div>
                               <div>
-                                <label htmlFor={`${card.key}-inspection2`} className={LABEL_CLASS}>
-                                  点検・作業内容（2台目）
+                                <label
+                                  htmlFor={`${card.key}-inspection-${index + 2}`}
+                                  className={LABEL_CLASS}
+                                >
+                                  点検・作業内容（{index + 2}台目）
                                 </label>
                                 <div className="mb-2 flex flex-wrap gap-2">
                                   {INSPECTION_TYPE_PRESETS.map((preset) => {
-                                    const selected = form.inspection2 === preset;
+                                    const selected = unit.inspection === preset;
                                     return (
                                       <button
                                         key={preset}
                                         type="button"
                                         aria-pressed={selected}
                                         onClick={() =>
-                                          updateForm(card.key, {
-                                            inspection2: selected ? "" : preset,
+                                          patchExtraUnit(card.key, index, {
+                                            inspection: selected ? "" : preset,
                                           })
                                         }
                                         className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold ${
@@ -1621,38 +1718,42 @@ export function PaperScanDialog({
                                   })}
                                 </div>
                                 <input
-                                  id={`${card.key}-inspection2`}
+                                  id={`${card.key}-inspection-${index + 2}`}
                                   type="text"
-                                  value={form.inspection2}
-                                  onChange={(e) => updateForm(card.key, { inspection2: e.target.value })}
+                                  value={unit.inspection}
+                                  onChange={(e) =>
+                                    patchExtraUnit(card.key, index, { inspection: e.target.value })
+                                  }
                                   className={INPUT_CLASS}
-                                  placeholder="2台目の作業内容"
+                                  placeholder={`${index + 2}台目の作業内容`}
                                 />
                               </div>
                               <label className="flex items-center gap-3 text-lg font-bold text-slate-800">
                                 <input
                                   type="checkbox"
-                                  checked={form.separateMembers2}
+                                  checked={unit.separateMembers}
                                   onChange={(e) =>
-                                    updateForm(card.key, {
-                                      separateMembers2: e.target.checked,
-                                      memberIds2: e.target.checked ? form.memberIds2 : [],
+                                    patchExtraUnit(card.key, index, {
+                                      separateMembers: e.target.checked,
+                                      memberIds: e.target.checked ? unit.memberIds : [],
                                     })
                                   }
                                   className="h-5 w-5"
                                 />
-                                2台目の担当者を別に指定する
+                                {index + 2}台目の担当者を別に指定する
                               </label>
-                              {form.separateMembers2 && (
+                              {unit.separateMembers && (
                                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                                   {selectableMembers.map((member) => {
-                                    const selected = form.memberIds2.includes(member.id);
+                                    const selected = unit.memberIds.includes(member.id);
                                     return (
                                       <button
                                         key={member.id}
                                         type="button"
                                         aria-pressed={selected}
-                                        onClick={() => toggleMember2(card.key, member.id)}
+                                        onClick={() =>
+                                          toggleExtraUnitMember(card.key, index, member.id)
+                                        }
                                         className={`min-h-12 rounded-xl border-2 px-2 text-lg font-bold ${
                                           selected
                                             ? "border-sky-800 bg-sky-700 text-white"
@@ -1667,6 +1768,15 @@ export function PaperScanDialog({
                                 </div>
                               )}
                             </div>
+                          ))}
+                          {form.extraUnits.length + 1 < MAX_EQUIPMENT_UNITS && (
+                            <button
+                              type="button"
+                              onClick={() => addExtraUnit(card.key)}
+                              className="mt-3 min-h-12 w-full rounded-xl border-2 border-dashed border-sky-500 bg-sky-50 px-4 text-lg font-bold text-sky-900 hover:bg-sky-100"
+                            >
+                              ＋ 機器追加
+                            </button>
                           )}
                         </div>
 
@@ -1714,7 +1824,9 @@ export function PaperScanDialog({
 
                         <div>
                           <span className={LABEL_CLASS}>
-                            {form.showEquipment2 ? "作業担当者（共通）" : "担当者（お客様先へ行く人）"}
+                            {form.extraUnits.length > 0
+                              ? "作業担当者（共通）"
+                              : "担当者（お客様先へ行く人）"}
                             <span className="ml-2 text-base font-normal text-slate-500">任意</span>
                           </span>
                           {selectableMembers.length === 0 ? (

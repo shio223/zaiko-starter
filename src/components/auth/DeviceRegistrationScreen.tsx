@@ -1,8 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AdminLogoTap, CompanyLogoMark } from "@/components/admin/AdminLogoTap";
 import type { DeviceType, OwnershipType } from "@/lib/device-auth/types";
+
+function newIdempotencyKey(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // fall through
+  }
+  return `reg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 const LOCK_FONT =
   '"Hiragino Maru Gothic ProN", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif';
@@ -51,6 +62,7 @@ export function DeviceRegistrationScreen({
   const [extensions, setExtensions] = useState<ExtensionInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const idempotencyKeyRef = useRef(newIdempotencyKey());
 
   useEffect(() => {
     let cancelled = false;
@@ -108,12 +120,17 @@ export function DeviceRegistrationScreen({
           deviceType,
           deviceLabel: ownershipType === "shared" ? deviceLabel : undefined,
           registrationCode,
+          idempotencyKey: idempotencyKeyRef.current,
         }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
         setError(data.error ?? "登録できませんでした。入力内容を確認してください。");
         setSubmitting(false);
+        // 失敗時のみ新しいキー（成功時は画面遷移、連打は同一キーで conflict）
+        if (res.status !== 409) {
+          idempotencyKeyRef.current = newIdempotencyKey();
+        }
         return;
       }
       onRegistered();

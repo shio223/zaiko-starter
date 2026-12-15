@@ -54,7 +54,7 @@ export default function AdminLoginPage() {
         <div className="mb-5 flex flex-col items-center gap-2">
           <CompanyLogoMark />
           <h1 className="text-xl font-bold text-[#1e3a5f]">管理者ログイン</h1>
-          <p className="text-sm text-[#5a6b7d]">端末管理専用です</p>
+          <p className="text-sm text-[#5a6b7d]">端末管理・お知らせ配信</p>
         </div>
         <form
           onSubmit={handleSubmit}

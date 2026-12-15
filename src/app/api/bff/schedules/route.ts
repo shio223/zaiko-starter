@@ -3,6 +3,7 @@ import { requireAppApiUser } from "@/lib/auth/api-auth";
 import {
   isMissingDualEquipmentColumn,
   isMissingSeriesColumn,
+  loadEquipmentUnitsByScheduleIds,
 } from "@/lib/supabase/schedule-series";
 import { isMissingCaseOwnerColumn } from "@/lib/schedule/case-owner";
 import {
@@ -66,8 +67,29 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  const rows = (data ?? []) as unknown as Array<Record<string, unknown> & { id: string }>;
+  const ids = rows.map((row) => String(row.id ?? "")).filter(Boolean);
+  let withUnits: Array<Record<string, unknown>> = rows.map((row) => ({
+    ...row,
+    equipment_units: [],
+  }));
+  try {
+    const loaded = await loadEquipmentUnitsByScheduleIds(supabase, ids);
+    if (loaded.status === "ok") {
+      withUnits = rows.map((row) => ({
+        ...row,
+        equipment_units: loaded.bySchedule.get(String(row.id)) ?? [],
+      }));
+    }
+  } catch (loadError) {
+    return NextResponse.json(
+      { error: loadError instanceof Error ? loadError.message : "機器情報の取得に失敗しました。" },
+      { status: 500 }
+    );
+  }
+
   return NextResponse.json(
-    { data: data ?? [] },
+    { data: withUnits },
     { headers: { "Cache-Control": "no-store" } }
   );
 }

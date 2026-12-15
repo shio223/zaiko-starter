@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { deleteSchedule, isRedNoteSupported, saveSchedule } from "@/lib/supabase/schedules";
+import {
+  deleteSchedule,
+  isRedNoteSupported,
+  saveSchedule,
+  type ScheduleSaveError,
+} from "@/lib/supabase/schedules";
 import { fetchBusinessDayOverrides } from "@/lib/supabase/business-days";
 import {
   INSPECTION_TYPE_PRESETS,
@@ -23,6 +28,32 @@ import {
   workDatesBetween,
   type BusinessDayOverridesMap,
 } from "@/lib/schedule/business-days";
+import {
+  getEquipmentUnits,
+  legacyDualFromUnits,
+  MAX_EQUIPMENT_UNITS,
+  normalizeEquipmentUnits,
+} from "@/lib/schedule/equipment-units";
+import type { ScheduleEquipmentUnit } from "@/lib/types/schedule";
+
+type EquipmentUnitForm = {
+  equipment_name: string;
+  inspection_type: string;
+  separateMembers: boolean;
+  member_ids: string[];
+};
+
+function toUnitForms(
+  units: ScheduleEquipmentUnit[]
+): EquipmentUnitForm[] {
+  const list = units.length > 0 ? units : [{ unit_index: 1, equipment_name: "", inspection_type: "", member_ids: [] }];
+  return list.map((unit, index) => ({
+    equipment_name: unit.equipment_name,
+    inspection_type: unit.inspection_type,
+    separateMembers: index > 0 && unit.member_ids.length > 0,
+    member_ids: unit.member_ids,
+  }));
+}
 
 /** 紙スキャン OCR から渡す新規予定の初期値（編集時は使わない） */
 export type ScheduleOcrFormDraft = {
@@ -45,7 +76,7 @@ export type ScheduleOcrFormDraft = {
   dateYearAssumed?: boolean;
   /** 日付が未確定（利用者が日付を選ぶまで保存不可） */
   dateMissing?: boolean;
-  /** 紙スキャン確認で利用者が選んだ複数日・2台目（OCR 自動確定ではない） */
+  /** 紙スキャン確認で利用者が選んだ複数日・機器台数（OCR 自動確定ではない） */
   multi_day?: boolean;
   series_start?: string;
   series_end?: string;
@@ -53,6 +84,7 @@ export type ScheduleOcrFormDraft = {
   equipment_name_2?: string;
   inspection_type_2?: string;
   equipment2_member_ids?: string[];
+  equipment_units?: ScheduleEquipmentUnit[];
 };
 export type ScheduleDialogTarget = {
   /** 編集する予定（新規のときは undefined） */
@@ -151,27 +183,28 @@ export function ScheduleFormDialog({
   const [customerName, setCustomerName] = useState(
     editing?.customer_name ?? ocr?.customer_name ?? ""
   );
-  const [equipmentName, setEquipmentName] = useState(
-    editing?.equipment_name ?? ocr?.equipment_name ?? ""
-  );
-  const [inspectionType, setInspectionType] = useState(
-    editing?.inspection_type ?? ocr?.inspection_type ?? ""
-  );
-  const [showEquipment2, setShowEquipment2] = useState(
-    Boolean(editing?.equipment_name_2?.trim() || ocr?.equipment_name_2?.trim())
-  );
-  const [equipmentName2, setEquipmentName2] = useState(
-    editing?.equipment_name_2 ?? ocr?.equipment_name_2 ?? ""
-  );
-  const [inspectionType2, setInspectionType2] = useState(
-    editing?.inspection_type_2 ?? ocr?.inspection_type_2 ?? ""
-  );
-  const [separateMembers2, setSeparateMembers2] = useState(
-    Boolean(editing?.equipment2_member_ids?.length || ocr?.equipment2_member_ids?.length)
-  );
-  const [memberIds2, setMemberIds2] = useState<string[]>(
-    editing?.equipment2_member_ids ?? ocr?.equipment2_member_ids ?? []
-  );
+  const [equipmentUnits, setEquipmentUnits] = useState<EquipmentUnitForm[]>(() => {
+    if (editing) return toUnitForms(getEquipmentUnits(editing));
+    if (ocr?.equipment_units?.length) return toUnitForms(normalizeEquipmentUnits(ocr.equipment_units));
+    const first: EquipmentUnitForm = {
+      equipment_name: ocr?.equipment_name ?? "",
+      inspection_type: ocr?.inspection_type ?? "",
+      separateMembers: false,
+      member_ids: [],
+    };
+    if (ocr?.equipment_name_2?.trim()) {
+      return [
+        first,
+        {
+          equipment_name: ocr.equipment_name_2,
+          inspection_type: ocr.inspection_type_2 ?? "",
+          separateMembers: Boolean(ocr.equipment2_member_ids?.length),
+          member_ids: ocr.equipment2_member_ids ?? [],
+        },
+      ];
+    }
+    return [first];
+  });
   const [includeHolidayDates, setIncludeHolidayDates] = useState<string[]>(
     ocr?.include_holiday_dates ?? []
   );
@@ -190,6 +223,8 @@ export function ScheduleFormDialog({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 複数日の途中失敗後、再試行で同じシリーズを更新して重複登録を防ぐ */
+  const [partialSeriesId, setPartialSeriesId] = useState<string | null>(null);
   const fromOcr = Boolean(ocr);
 
   useEffect(() => {
@@ -261,11 +296,6 @@ export function ScheduleFormDialog({
         : getSelectableScheduleMembers(members, memberIds),
     [entryType, members, memberIds]
   );
-  const selectableFieldMembers2 = useMemo(
-    () => getSelectableFieldMembers(members, memberIds2),
-    [members, memberIds2]
-  );
-
   // 同じ日に他の予定へ配置済みの人 → その予定名
   const placedElsewhere = useMemo(() => {
     const placed = new Map<string, string[]>();
@@ -288,12 +318,39 @@ export function ScheduleFormDialog({
     );
   };
 
-  const toggleMember2 = (memberId: string) => {
-    setMemberIds2((current) =>
-      current.includes(memberId)
-        ? current.filter((id) => id !== memberId)
-        : [...current, memberId]
+  const updateUnit = (index: number, patch: Partial<EquipmentUnitForm>) => {
+    setEquipmentUnits((current) =>
+      current.map((unit, i) => (i === index ? { ...unit, ...patch } : unit))
     );
+  };
+
+  const toggleUnitMember = (index: number, memberId: string) => {
+    setEquipmentUnits((current) =>
+      current.map((unit, i) => {
+        if (i !== index) return unit;
+        const next = unit.member_ids.includes(memberId)
+          ? unit.member_ids.filter((id) => id !== memberId)
+          : [...unit.member_ids, memberId];
+        return { ...unit, member_ids: next };
+      })
+    );
+  };
+
+  const addEquipmentUnit = () => {
+    setEquipmentUnits((current) => {
+      if (current.length >= MAX_EQUIPMENT_UNITS) return current;
+      return [
+        ...current,
+        { equipment_name: "", inspection_type: "", separateMembers: false, member_ids: [] },
+      ];
+    });
+  };
+
+  const removeEquipmentUnit = (index: number) => {
+    setEquipmentUnits((current) => {
+      if (current.length <= 1 || index === 0) return current;
+      return current.filter((_, i) => i !== index);
+    });
   };
 
   const toggleIncludeHoliday = (day: string) => {
@@ -325,8 +382,12 @@ export function ScheduleFormDialog({
     if (entryType === "other" && !customerName.trim()) {
       return "項目名を入力してください。";
     }
-    if (entryType === "visit" && showEquipment2 && !equipmentName2.trim()) {
-      return "2台目の機器名を入力するか、「機器を1台に戻す」を選んでください。";
+    if (entryType === "visit") {
+      for (let i = 1; i < equipmentUnits.length; i += 1) {
+        if (!equipmentUnits[i].equipment_name.trim()) {
+          return `${i + 1}台目の機器名を入力するか、その機器を削除してください。`;
+        }
+      }
     }
     if (entryType !== "visit" && memberIds.length === 0) {
       return entryType === "other"
@@ -352,6 +413,16 @@ export function ScheduleFormDialog({
 
     const isVisit = entryType === "visit";
     const isOther = entryType === "other";
+    const unitsPayload = isVisit
+      ? normalizeEquipmentUnits(
+          equipmentUnits.map((unit) => ({
+            equipment_name: unit.equipment_name,
+            inspection_type: unit.inspection_type,
+            member_ids: unit.separateMembers ? unit.member_ids : [],
+          }))
+        )
+      : [];
+    const legacy = legacyDualFromUnits(unitsPayload);
     savingRef.current = true;
     setBusy(true);
     setError(null);
@@ -366,12 +437,12 @@ export function ScheduleFormDialog({
           // その他の項目名は customer_name に保存（027）
           customer_name: isVisit || isOther ? customerName.trim() : "",
           site_name: isVisit ? siteName.trim() : "",
-          equipment_name: isVisit ? equipmentName.trim() : "",
-          inspection_type: isVisit ? inspectionType.trim() : "",
-          equipment_name_2: isVisit && showEquipment2 ? equipmentName2.trim() : "",
-          inspection_type_2: isVisit && showEquipment2 ? inspectionType2.trim() : "",
-          equipment2_member_ids:
-            isVisit && showEquipment2 && separateMembers2 ? memberIds2 : [],
+          equipment_name: isVisit ? legacy.equipment_name : "",
+          inspection_type: isVisit ? legacy.inspection_type : "",
+          equipment_name_2: isVisit ? legacy.equipment_name_2 : "",
+          inspection_type_2: isVisit ? legacy.inspection_type_2 : "",
+          equipment2_member_ids: isVisit ? legacy.equipment2_member_ids : [],
+          equipment_units: isVisit ? unitsPayload : [],
           include_holiday_dates: multiDay ? includeHolidayDates : [],
           start_time: startTime || null,
           end_time: endTime || null,
@@ -381,10 +452,15 @@ export function ScheduleFormDialog({
           member_ids: memberIds,
           case_owner: normalizeCaseOwner(caseOwner),
         },
-        editing?.id
+        editing?.id ?? partialSeriesId ?? undefined
       );
+      setPartialSeriesId(null);
       onSaved();
     } catch (err) {
+      const saveErr = err as ScheduleSaveError;
+      if (typeof saveErr.partialId === "string" && saveErr.partialId) {
+        setPartialSeriesId(saveErr.partialId);
+      }
       setError(err instanceof Error ? err.message : "保存できませんでした。");
       setBusy(false);
       savingRef.current = false;
@@ -714,166 +790,147 @@ export function ScheduleFormDialog({
 
           {entryType === "visit" && (
             <div className={SECTION_CLASS}>
-              <p className="text-lg font-bold text-slate-900">
-                {showEquipment2 ? "1台目の機器" : "作業・機器"}
-              </p>
-              <section>
-                <label htmlFor="schedule-equipment" className={LABEL_CLASS}>
-                  機器名
-                  <span className="ml-2 text-lg font-normal text-slate-600">（型番・機器番号など）</span>
-                </label>
-                <input
-                  id="schedule-equipment"
-                  type="text"
-                  value={equipmentName}
-                  onChange={(event) => setEquipmentName(event.target.value)}
-                  placeholder="例：VS1060ADIII-55"
-                  className={INPUT_CLASS}
-                />
-              </section>
-
-              <section>
-                <label htmlFor="schedule-inspection" className={LABEL_CLASS}>
-                  作業内容
-                </label>
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {INSPECTION_TYPE_PRESETS.map((preset) => {
-                    const selected = inspectionType === preset;
-                    return (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setInspectionType(selected ? "" : preset)}
-                        aria-pressed={selected}
-                        className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
-                          selected
-                            ? "border-orange-700 bg-orange-600 text-white"
-                            : "border-orange-300 bg-white text-orange-800"
-                        }`}
-                      >
-                        {preset}
-                      </button>
-                    );
-                  })}
-                </div>
-                <input
-                  id="schedule-inspection"
-                  type="text"
-                  value={inspectionType}
-                  onChange={(event) => setInspectionType(event.target.value)}
-                  placeholder="その他はここに入力（例：5年点検）"
-                  className={INPUT_CLASS}
-                />
-              </section>
-
-              {!showEquipment2 ? (
+              {equipmentUnits.map((unit, index) => {
+                const multi = equipmentUnits.length > 1;
+                const unitMembers = getSelectableFieldMembers(members, unit.member_ids);
+                return (
+                  <div
+                    key={`equipment-unit-${index}`}
+                    className={
+                      index === 0
+                        ? "space-y-4"
+                        : "space-y-4 rounded-2xl border-2 border-sky-300 bg-sky-50/70 p-4"
+                    }
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-lg font-bold text-slate-900">
+                        {multi ? `${index + 1}台目の機器` : "作業・機器"}
+                      </p>
+                      {index > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => removeEquipmentUnit(index)}
+                          className="min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
+                        >
+                          この機器を削除
+                        </button>
+                      )}
+                    </div>
+                    <section>
+                      <label htmlFor={`schedule-equipment-${index}`} className={LABEL_CLASS}>
+                        機器名
+                        {index === 0 && (
+                          <span className="ml-2 text-lg font-normal text-slate-600">
+                            （型番・機器番号など）
+                          </span>
+                        )}
+                      </label>
+                      <input
+                        id={`schedule-equipment-${index}`}
+                        type="text"
+                        value={unit.equipment_name}
+                        onChange={(event) =>
+                          updateUnit(index, { equipment_name: event.target.value })
+                        }
+                        placeholder={index === 0 ? "例：VS1060ADIII-55" : `${index + 1}台目の型番`}
+                        className={INPUT_CLASS}
+                      />
+                    </section>
+                    <section>
+                      <label htmlFor={`schedule-inspection-${index}`} className={LABEL_CLASS}>
+                        作業内容
+                      </label>
+                      <div className="mb-2 flex flex-wrap gap-2">
+                        {INSPECTION_TYPE_PRESETS.map((preset) => {
+                          const selected = unit.inspection_type === preset;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                updateUnit(index, {
+                                  inspection_type: selected ? "" : preset,
+                                })
+                              }
+                              aria-pressed={selected}
+                              className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
+                                selected
+                                  ? "border-orange-700 bg-orange-600 text-white"
+                                  : "border-orange-300 bg-white text-orange-800"
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        id={`schedule-inspection-${index}`}
+                        type="text"
+                        value={unit.inspection_type}
+                        onChange={(event) =>
+                          updateUnit(index, { inspection_type: event.target.value })
+                        }
+                        placeholder={
+                          index === 0
+                            ? "その他はここに入力（例：5年点検）"
+                            : `${index + 1}台目の作業内容`
+                        }
+                        className={INPUT_CLASS}
+                      />
+                    </section>
+                    {index > 0 && (
+                      <>
+                        <label className="flex items-center gap-3 text-lg font-bold text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={unit.separateMembers}
+                            onChange={(event) =>
+                              updateUnit(index, {
+                                separateMembers: event.target.checked,
+                                member_ids: event.target.checked ? unit.member_ids : [],
+                              })
+                            }
+                            className="h-5 w-5"
+                          />
+                          {index + 1}台目の担当者を別に指定する
+                        </label>
+                        {unit.separateMembers && (
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                            {unitMembers.map((member) => {
+                              const selected = unit.member_ids.includes(member.id);
+                              return (
+                                <button
+                                  key={member.id}
+                                  type="button"
+                                  onClick={() => toggleUnitMember(index, member.id)}
+                                  aria-pressed={selected}
+                                  className={`flex min-h-14 items-center justify-center rounded-xl border-2 px-2 text-xl font-bold ${
+                                    selected
+                                      ? "border-sky-800 bg-sky-700 text-white"
+                                      : "border-slate-300 bg-white text-slate-900"
+                                  }`}
+                                >
+                                  {selected ? "✓ " : ""}
+                                  {member.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+              {equipmentUnits.length < MAX_EQUIPMENT_UNITS && (
                 <button
                   type="button"
-                  onClick={() => setShowEquipment2(true)}
+                  onClick={addEquipmentUnit}
                   className="min-h-14 w-full rounded-xl border-2 border-dashed border-sky-500 bg-sky-50 px-4 text-xl font-bold text-sky-900 hover:bg-sky-100"
                 >
-                  ＋ 機器を追加
+                  ＋ 機器追加
                 </button>
-              ) : (
-                <div className="space-y-4 rounded-2xl border-2 border-sky-300 bg-sky-50/70 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-lg font-bold text-slate-900">2台目の機器</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowEquipment2(false);
-                        setEquipmentName2("");
-                        setInspectionType2("");
-                        setSeparateMembers2(false);
-                        setMemberIds2([]);
-                      }}
-                      className="min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
-                    >
-                      機器を1台に戻す
-                    </button>
-                  </div>
-                  <section>
-                    <label htmlFor="schedule-equipment-2" className={LABEL_CLASS}>
-                      機器名
-                    </label>
-                    <input
-                      id="schedule-equipment-2"
-                      type="text"
-                      value={equipmentName2}
-                      onChange={(event) => setEquipmentName2(event.target.value)}
-                      placeholder="例：2台目の型番"
-                      className={INPUT_CLASS}
-                    />
-                  </section>
-                  <section>
-                    <label htmlFor="schedule-inspection-2" className={LABEL_CLASS}>
-                      作業内容
-                    </label>
-                    <div className="mb-2 flex flex-wrap gap-2">
-                      {INSPECTION_TYPE_PRESETS.map((preset) => {
-                        const selected = inspectionType2 === preset;
-                        return (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setInspectionType2(selected ? "" : preset)}
-                            aria-pressed={selected}
-                            className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
-                              selected
-                                ? "border-orange-700 bg-orange-600 text-white"
-                                : "border-orange-300 bg-white text-orange-800"
-                            }`}
-                          >
-                            {preset}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <input
-                      id="schedule-inspection-2"
-                      type="text"
-                      value={inspectionType2}
-                      onChange={(event) => setInspectionType2(event.target.value)}
-                      placeholder="2台目の作業内容"
-                      className={INPUT_CLASS}
-                    />
-                  </section>
-                  <label className="flex items-center gap-3 text-lg font-bold text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={separateMembers2}
-                      onChange={(event) => {
-                        setSeparateMembers2(event.target.checked);
-                        if (!event.target.checked) setMemberIds2([]);
-                      }}
-                      className="h-5 w-5"
-                    />
-                    2台目の担当者を別に指定する
-                  </label>
-                  {separateMembers2 && (
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-                      {selectableFieldMembers2.map((member) => {
-                        const selected = memberIds2.includes(member.id);
-                        return (
-                          <button
-                            key={member.id}
-                            type="button"
-                            onClick={() => toggleMember2(member.id)}
-                            aria-pressed={selected}
-                            className={`flex min-h-14 items-center justify-center rounded-xl border-2 px-2 text-xl font-bold ${
-                              selected
-                                ? "border-sky-800 bg-sky-700 text-white"
-                                : "border-slate-300 bg-white text-slate-900"
-                            }`}
-                          >
-                            {selected ? "✓ " : ""}
-                            {member.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
               )}
             </div>
           )}
@@ -924,7 +981,7 @@ export function ScheduleFormDialog({
             <section>
               <span className={LABEL_CLASS}>
                 {entryType === "visit"
-                  ? showEquipment2
+                  ? equipmentUnits.length > 1
                     ? "作業担当者（共通）"
                     : "担当者"
                   : entryType === "other"

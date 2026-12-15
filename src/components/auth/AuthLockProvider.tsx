@@ -135,7 +135,9 @@ export function AuthLockProvider({
         }),
       ]);
       if (!res.ok) {
-        setStatusError("認証状態を確認できませんでした。");
+        // 通信・サーバーエラー時は未登録とみなさない（登録画面へ落とさない）
+        setForkliftLockEnabled(true);
+        setStatusError("認証状態を確認できませんでした。ネットワークを確認して再試行してください。");
         setReady(true);
         return;
       }
@@ -187,9 +189,9 @@ export function AuthLockProvider({
       setStatusError(null);
       setReady(true);
     } catch {
-      // 取得失敗時はロック有効のまま（安全側）。画面は再試行を促す
+      // 一時的な通信エラーを未登録と誤判定しない（registered は変更しない）
       setForkliftLockEnabled(true);
-      setStatusError("認証状態を確認できませんでした。");
+      setStatusError("認証状態を確認できませんでした。ネットワークを確認して再試行してください。");
       setReady(true);
     } finally {
       window.clearTimeout(timeout);
@@ -198,9 +200,12 @@ export function AuthLockProvider({
 
   useEffect(() => {
     let cancelled = false;
-    // hydration / HMR で useEffect が遅延しても固着しない
+    // タイムアウト時も未登録画面へ落とさず、再試行を促す
     const failSafe = window.setTimeout(() => {
-      if (!cancelled) setReady(true);
+      if (!cancelled) {
+        setStatusError("認証状態を確認できませんでした。ネットワークを確認して再試行してください。");
+        setReady(true);
+      }
     }, 10000);
 
     void (async () => {

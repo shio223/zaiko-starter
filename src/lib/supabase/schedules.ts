@@ -17,7 +17,21 @@ export const SCHEDULE_TABLES_MISSING_MESSAGE =
 export const ENTRY_TYPE_MISSING_MESSAGE =
   "この予定区分を保存できませんでした。supabase/migrations/024_schedule_day_info.sql または 027_schedule_entry_type_other.sql を Supabase に適用してください。";
 
-function toScheduleError(error: { message: string; code?: string }): Error {
+export type ScheduleSaveError = Error & {
+  code?: string;
+  savedDates?: string[];
+  failedDate?: string;
+  /** 複数日の途中失敗時に残ったシリーズ側の id（再試行で重複登録を避ける） */
+  partialId?: string;
+};
+
+function toScheduleError(error: {
+  message: string;
+  code?: string;
+  savedDates?: string[];
+  failedDate?: string;
+  id?: string;
+}): ScheduleSaveError {
   // 024/027 の適用前は、新しい予定区分が制約で拒否される
   if (
     error.code === "23514" &&
@@ -33,7 +47,14 @@ function toScheduleError(error: { message: string; code?: string }): Error {
     error.code === "PGRST205" ||
     error.message.includes("does not exist") ||
     error.message.includes("Could not find");
-  return new Error(missing ? SCHEDULE_TABLES_MISSING_MESSAGE : error.message);
+  const err = new Error(
+    missing ? SCHEDULE_TABLES_MISSING_MESSAGE : error.message
+  ) as ScheduleSaveError;
+  err.code = error.code;
+  if (Array.isArray(error.savedDates)) err.savedDates = error.savedDates;
+  if (typeof error.failedDate === "string") err.failedDate = error.failedDate;
+  if (typeof error.id === "string") err.partialId = error.id;
+  return err;
 }
 
 type ScheduleRow = Omit<
@@ -52,6 +73,7 @@ type ScheduleRow = Omit<
   | "equipment_name_2"
   | "inspection_type_2"
   | "equipment2_member_ids"
+  | "equipment_units"
 > & {
   start_time: string | null;
   end_time: string | null;
@@ -66,6 +88,12 @@ type ScheduleRow = Omit<
   equipment_name_2?: string | null;
   inspection_type_2?: string | null;
   equipment2_member_ids?: string[] | null;
+  equipment_units?: Array<{
+    unit_index?: number;
+    equipment_name?: string;
+    inspection_type?: string;
+    member_ids?: string[] | null;
+  }> | null;
   schedule_assignments: { member_id: string }[] | null;
 };
 
@@ -130,8 +158,19 @@ function toSchedule(row: ScheduleRow): Schedule {
     equipment_name_2: equipmentName2,
     inspection_type_2: inspectionType2,
     equipment2_member_ids: equipment2MemberIds,
+    equipment_units: equipmentUnitsRaw,
     ...rest
   } = row;
+  const equipment_units = Array.isArray(equipmentUnitsRaw)
+    ? equipmentUnitsRaw.map((unit, index) => ({
+        unit_index: Number(unit.unit_index ?? index + 1),
+        equipment_name: String(unit.equipment_name ?? ""),
+        inspection_type: String(unit.inspection_type ?? ""),
+        member_ids: Array.isArray(unit.member_ids)
+          ? unit.member_ids.filter((id): id is string => typeof id === "string" && Boolean(id))
+          : [],
+      }))
+    : [];
   return {
     ...rest,
     red_note: redNote ?? "",
@@ -145,6 +184,7 @@ function toSchedule(row: ScheduleRow): Schedule {
     equipment_name_2: equipmentName2 ?? "",
     inspection_type_2: inspectionType2 ?? "",
     equipment2_member_ids: Array.isArray(equipment2MemberIds) ? equipment2MemberIds : [],
+    equipment_units,
     start_time: toHourMinute(row.start_time),
     end_time: toHourMinute(row.end_time),
     member_ids: (assignments ?? []).map((a) => a.member_id),
@@ -162,14 +202,20 @@ let membersCache: { at: number; data: ScheduleMember[] } | null = null;
 // ------------------------------------------------------------
 
 async function readBffJson<T>(res: Response): Promise<T> {
-  const data = (await res.json()) as T & { error?: string; code?: string };
+  const data = (await res.json()) as T & {
+    error?: string;
+    code?: string;
+    savedDates?: string[];
+    failedDate?: string;
+    id?: string;
+  };
   if (!res.ok) {
     throw toScheduleError({
-      message:
-        typeof (data as { error?: string }).error === "string"
-          ? (data as { error: string }).error
-          : `HTTP ${res.status}`,
-      code: (data as { code?: string }).code,
+      message: typeof data.error === "string" ? data.error : `HTTP ${res.status}`,
+      code: data.code,
+      savedDates: data.savedDates,
+      failedDate: data.failedDate,
+      id: data.id,
     });
   }
   return data;
@@ -268,6 +314,7 @@ async function toSchedulePayload(input: ScheduleInput): Promise<Record<string, u
     equipment_name_2: _equipment2,
     inspection_type_2: _inspection2,
     equipment2_member_ids: _equipment2Members,
+    equipment_units: _equipmentUnits,
     include_holiday_dates: _includeHolidays,
     ...schedule
   } = input;
@@ -276,6 +323,7 @@ async function toSchedulePayload(input: ScheduleInput): Promise<Record<string, u
   void _equipment2;
   void _inspection2;
   void _equipment2Members;
+  void _equipmentUnits;
   void _includeHolidays;
   if (redNote === undefined) {
     return schedule;
@@ -292,7 +340,8 @@ export async function saveSchedule(
   id?: string,
   options?: { syncMembersOnly?: boolean }
 ): Promise<string> {
-  const applyDual = input.equipment_name_2 !== undefined;
+  const applyUnits = input.equipment_units !== undefined;
+  const applyDual = !applyUnits && input.equipment_name_2 !== undefined;
   const res = await authedFetch("/api/bff/schedules/save", {
     method: "POST",
     body: JSON.stringify({
@@ -309,6 +358,8 @@ export async function saveSchedule(
       inspectionType2: input.inspection_type_2 ?? "",
       equipment2MemberIds: input.equipment2_member_ids ?? [],
       applyDualEquipment: applyDual,
+      equipmentUnits: input.equipment_units ?? [],
+      applyEquipmentUnits: applyUnits,
       syncMembersOnly: Boolean(options?.syncMembersOnly),
       applySeries: input.is_tentative !== undefined || input.series_start !== undefined,
     }),

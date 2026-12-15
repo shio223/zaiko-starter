@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
 import {
+  getDeviceRegistrationDays,
   isDeviceAuthConfigured,
   isDeviceAuthDevStoreEnabled,
   isLegacyLoginBypassDisabled,
 } from "@/lib/device-auth/config";
 import { getDeviceTokenFromRequest } from "@/lib/device-auth/api-guard";
+import {
+  getDeviceCookieName,
+  getDeviceCookieOptions,
+} from "@/lib/device-auth/cookies";
 import { isForkliftLockEnabled } from "@/lib/device-auth/forklift-lock";
 import {
   deviceRequiresPasswordUnlock,
@@ -13,6 +18,7 @@ import {
   resolveUnlockCredential,
 } from "@/lib/device-auth/service";
 import { isScheduleDisplayDevice } from "@/lib/device-auth/schedule-display";
+import { getDeviceStore } from "@/lib/device-auth/store";
 
 export async function GET(request: Request) {
   const legacyBypassAllowed = !isLegacyLoginBypassDisabled();
@@ -32,8 +38,8 @@ export async function GET(request: Request) {
   }
 
   const deviceToken = getDeviceTokenFromRequest(request);
-  const device = await resolveDeviceFromToken(deviceToken);
-  if (!device) {
+  let device = await resolveDeviceFromToken(deviceToken);
+  if (!device || !deviceToken) {
     return NextResponse.json(
       {
         configured: true,
@@ -49,6 +55,20 @@ export async function GET(request: Request) {
     );
   }
 
+  // 閲覧専用・ロックOFFでも Cookie / 登録期限が切れないよう、残日数が半分未満なら延長
+  const remainingMs = new Date(device.expires_at).getTime() - Date.now();
+  const halfMs = (getDeviceRegistrationDays() / 2) * 86_400_000;
+  if (remainingMs < halfMs) {
+    const nextExpiry = new Date(
+      Date.now() + getDeviceRegistrationDays() * 86_400_000
+    ).toISOString();
+    const updated = await getDeviceStore().updateDevice(device.id, {
+      expires_at: nextExpiry,
+      last_used_at: new Date().toISOString(),
+    });
+    if (updated) device = updated;
+  }
+
   const scheduleDisplay = isScheduleDisplayDevice(device);
   // 未設定・不明は true（ロックあり）へ倒す
   const forkliftLockEnabled = isForkliftLockEnabled(device);
@@ -62,7 +82,7 @@ export async function GET(request: Request) {
       ? true
       : Boolean(matched);
 
-  return NextResponse.json(
+  const response = NextResponse.json(
     {
       configured: true,
       registered: true,
@@ -93,4 +113,12 @@ export async function GET(request: Request) {
     },
     { headers: { "Cache-Control": "no-store" } }
   );
+
+  // ページ更新・スリープ復帰時の status 成功で Cookie 有効期限を延長（再登録防止）
+  response.cookies.set(
+    getDeviceCookieName(),
+    deviceToken,
+    getDeviceCookieOptions()
+  );
+  return response;
 }

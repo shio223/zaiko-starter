@@ -50,6 +50,7 @@ export function scheduleWithEmergencyOverlay(
     equipment_name_2: "",
     inspection_type_2: "",
     equipment2_member_ids: [],
+    equipment_units: [],
   };
 }
 
@@ -73,6 +74,7 @@ export function synthesizeScheduleForCarryOver(
     equipment_name_2: "",
     inspection_type_2: "",
     equipment2_member_ids: [],
+    equipment_units: [],
     start_time: null,
     end_time: null,
     notes: emergency.notes,

@@ -8,6 +8,10 @@ const DISPLAY_READ_PATHS = new Set([
   "/api/bff/schedule-business-days",
 ]);
 
+/** 閲覧専用でもお知らせの取得・確認のみ許可 */
+const DISPLAY_ANNOUNCEMENT_GET = new Set(["/api/announcements/pending"]);
+const DISPLAY_ANNOUNCEMENT_POST = new Set(["/api/announcements/ack"]);
+
 export function isScheduleDisplayDevice(device: {
   access_mode?: string | null;
   status?: string;
@@ -19,6 +23,16 @@ export function isScheduleDisplayDevice(device: {
 export function isScheduleDisplayReadAllowed(method: string, pathname: string): boolean {
   if (method.toUpperCase() !== "GET") return false;
   return DISPLAY_READ_PATHS.has(pathname);
+}
+
+export function isScheduleDisplayAnnouncementAllowed(
+  method: string,
+  pathname: string
+): boolean {
+  const m = method.toUpperCase();
+  if (m === "GET") return DISPLAY_ANNOUNCEMENT_GET.has(pathname);
+  if (m === "POST") return DISPLAY_ANNOUNCEMENT_POST.has(pathname);
+  return false;
 }
 
 export function requestPathname(request: Request): string {
