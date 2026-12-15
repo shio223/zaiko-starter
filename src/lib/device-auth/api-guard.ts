@@ -15,6 +15,7 @@ import {
   resolveUnlockCredential,
 } from "@/lib/device-auth/service";
 import type { RegisteredDevice } from "@/lib/device-auth/types";
+import { isForkliftLockEnabled } from "@/lib/device-auth/forklift-lock";
 import { isScheduleDisplayDevice } from "@/lib/device-auth/schedule-display";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -116,6 +117,25 @@ export async function requireUnlockedDevice(
   }
 
   const deviceToken = readDeviceCookie(request);
+  const cookieDevice = await resolveDeviceFromToken(deviceToken);
+
+  // ロックOFFの通常端末: 有効な端末登録だけで業務 API を許可（閲覧専用は別経路）
+  if (
+    cookieDevice &&
+    cookieDevice.status === "active" &&
+    !isScheduleDisplayDevice(cookieDevice) &&
+    !isForkliftLockEnabled(cookieDevice)
+  ) {
+    return {
+      ok: true,
+      auth: {
+        kind: "device",
+        device: cookieDevice,
+        unlockSessionId: "",
+      },
+    };
+  }
+
   const resolved = await resolveUnlockCredential(request);
   if (!resolved.inspection.ok) {
     return {
@@ -127,7 +147,6 @@ export async function requireUnlockedDevice(
     };
   }
 
-  const cookieDevice = await resolveDeviceFromToken(deviceToken);
   if (!cookieDevice || cookieDevice.id !== resolved.inspection.device.id) {
     return {
       ok: false,

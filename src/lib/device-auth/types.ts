@@ -24,6 +24,11 @@ export type RegisteredDevice = {
   updated_at: string;
   /** standard=通常端末 / schedule_display=スケジュール閲覧専用。未設定は通常端末 */
   access_mode?: "standard" | "schedule_display" | string | null;
+  /**
+   * フォークリフトロックをこの端末に適用するか。
+   * false=ロック画面・アイドル再ロックなし（端末登録は必須）。未設定は true 扱い。
+   */
+  forklift_lock_enabled?: boolean | null;
 };
 
 export type RegistrationCode = {

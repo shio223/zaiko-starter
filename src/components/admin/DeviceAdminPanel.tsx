@@ -18,6 +18,8 @@ type DeviceRow = {
   failedUnlockAttempts: number;
   requiresPassword: boolean;
   scheduleDisplay?: boolean;
+  /** 省略時は true（ロックあり）扱い */
+  forkliftLockEnabled?: boolean;
 };
 
 type Summary = {
@@ -158,6 +160,38 @@ export function DeviceAdminPanel() {
     await load();
   };
 
+  const setForkliftLock = async (id: string, enabled: boolean) => {
+    setBusyId(id);
+    setDevices((list) =>
+      list.map((row) => (row.id === id ? { ...row, forkliftLockEnabled: enabled } : row))
+    );
+    const res = await fetch(`/api/admin/devices/${id}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ forkliftLockEnabled: enabled }),
+    });
+    setBusyId(null);
+    if (!res.ok) {
+      setError(
+        enabled
+          ? "フォークリフトロックの有効化に失敗しました。"
+          : "フォークリフトロックの無効化に失敗しました。"
+      );
+      await load();
+      return;
+    }
+    const body = (await res.json()) as { forkliftLockEnabled?: boolean };
+    if (typeof body.forkliftLockEnabled === "boolean") {
+      setDevices((list) =>
+        list.map((row) =>
+          row.id === id ? { ...row, forkliftLockEnabled: body.forkliftLockEnabled } : row
+        )
+      );
+    }
+    setError(null);
+  };
+
   const rename = async (id: string, current: string) => {
     const next = window.prompt("管理用名称（端末の表示名）", current);
     if (next === null) return;
@@ -255,6 +289,7 @@ export function DeviceAdminPanel() {
           devices.map((d) => {
             // 管理用名称は deviceLabel を正とする（内線マスタ氏名 registeredDisplayName と混同しない）
             const managedName = d.deviceLabel.trim() || "（名称なし）";
+            const forkliftOn = d.forkliftLockEnabled !== false;
             return (
               <article
                 key={d.id}
@@ -265,7 +300,8 @@ export function DeviceAdminPanel() {
                     <p className="text-lg font-bold text-[#0f172a]">{managedName}</p>
                     <p className="text-sm text-[#64748b]">
                       {d.ownershipType === "personal" ? "個人端末" : "共用端末"}
-                      {d.scheduleDisplay ? " ／ 閲覧専用" : ""} ／{" "}
+                      {d.scheduleDisplay ? " ／ 閲覧専用" : ""}
+                      {!forkliftOn ? " ／ ロックOFF" : ""} ／{" "}
                       {DEVICE_TYPE_LABEL[d.deviceType] ?? d.deviceType}
                     </p>
                   </div>
@@ -285,6 +321,7 @@ export function DeviceAdminPanel() {
                   <div>連続失敗: {d.failedUnlockAttempts} 回</div>
                   <div>パスワード待ち: {d.requiresPassword ? "はい" : "いいえ"}</div>
                   <div>閲覧専用: {d.scheduleDisplay ? "はい" : "いいえ"}</div>
+                  <div>フォークリフトロック: {forkliftOn ? "ON" : "OFF"}</div>
                 </dl>
                 {d.status === "active" && (
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -295,6 +332,19 @@ export function DeviceAdminPanel() {
                       onClick={() => void rename(d.id, d.deviceLabel)}
                     >
                       名称変更
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === d.id || d.scheduleDisplay}
+                      title={
+                        d.scheduleDisplay
+                          ? "閲覧専用端末は別のロック省略仕様のため、ここでは変更しません"
+                          : undefined
+                      }
+                      className="min-h-10 rounded-lg border border-[#0f766e] bg-[#f0fdfa] px-3 text-sm font-bold text-[#115e59] disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => void setForkliftLock(d.id, !forkliftOn)}
+                    >
+                      {forkliftOn ? "フォークリフトロックをOFF" : "フォークリフトロックをON"}
                     </button>
                     <button
                       type="button"

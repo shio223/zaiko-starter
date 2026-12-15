@@ -4,10 +4,12 @@ import {
   isDeviceAuthConfigured,
   isDeviceAuthDevStoreEnabled,
 } from "@/lib/device-auth/config";
+import { isForkliftLockEnabled } from "@/lib/device-auth/forklift-lock";
 import {
   deviceRequiresPasswordUnlock,
   resetPasswordUnlockRequired,
   revokeDevice,
+  setDeviceForkliftLockEnabled,
   setDeviceScheduleDisplay,
   updateDeviceLabel,
 } from "@/lib/device-auth/service";
@@ -44,6 +46,8 @@ export async function GET(request: Request, context: RouteContext) {
         requiresPassword: deviceRequiresPasswordUnlock(device),
         revokedAt: device.revoked_at,
         revokedReason: device.revoked_reason,
+        scheduleDisplay: device.access_mode === "schedule_display",
+        forkliftLockEnabled: isForkliftLockEnabled(device),
       },
     },
     { headers: { "Cache-Control": "no-store" } }
@@ -58,7 +62,12 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   const { id } = await context.params;
-  let body: { deviceLabel?: string; resetPasswordUnlock?: boolean; scheduleDisplay?: boolean };
+  let body: {
+    deviceLabel?: string;
+    resetPasswordUnlock?: boolean;
+    scheduleDisplay?: boolean;
+    forkliftLockEnabled?: boolean;
+  };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -91,6 +100,21 @@ export async function PATCH(request: Request, context: RouteContext) {
       }
       return NextResponse.json(
         { ok: true, scheduleDisplay: updated.access_mode === "schedule_display" },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (typeof body.forkliftLockEnabled === "boolean") {
+      const updated = await setDeviceForkliftLockEnabled({
+        deviceId: id,
+        enabled: body.forkliftLockEnabled,
+        actorUserId: auth.auth.userId,
+      });
+      if (!updated) {
+        return NextResponse.json({ error: "端末が見つかりません。" }, { status: 404 });
+      }
+      return NextResponse.json(
+        { ok: true, forkliftLockEnabled: isForkliftLockEnabled(updated) },
         { headers: { "Cache-Control": "no-store" } }
       );
     }

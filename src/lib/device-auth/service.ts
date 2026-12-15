@@ -855,6 +855,35 @@ export async function setDeviceScheduleDisplay(input: {
   return updated;
 }
 
+/**
+ * フォークリフトロックの有効／無効。
+ * ON に戻すときは既存の解除セッションを失効させ、古いセッションでロックを回避できないようにする。
+ */
+export async function setDeviceForkliftLockEnabled(input: {
+  deviceId: string;
+  enabled: boolean;
+  actorUserId: string;
+}): Promise<RegisteredDevice | null> {
+  const store = getDeviceStore();
+  const device = await store.getDevice(input.deviceId);
+  if (!device || device.status !== "active") return null;
+
+  const updated = await store.updateDevice(input.deviceId, {
+    forklift_lock_enabled: input.enabled,
+  });
+  if (input.enabled) {
+    await store.revokeUnlockSessionsForDevice(input.deviceId);
+  }
+  await store.addAudit({
+    event_type: input.enabled ? "device_forklift_lock_on" : "device_forklift_lock_off",
+    actor_user_id: input.actorUserId,
+    device_id: input.deviceId,
+    external_line_number: device.external_line_number,
+    detail: { forkliftLockEnabled: input.enabled },
+  });
+  return updated;
+}
+
 export async function updateDeviceLabel(input: {
   deviceId: string;
   deviceLabel: string;

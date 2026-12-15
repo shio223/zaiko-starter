@@ -88,6 +88,7 @@ export const memoryDeviceStore = {
       revoked_reason: "",
       updated_at: nowIso(),
       access_mode: "standard",
+      forklift_lock_enabled: true,
     };
     store().devices.set(id, row);
     return { ...row };

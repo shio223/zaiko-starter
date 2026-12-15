@@ -5,6 +5,7 @@ import {
   isDeviceAuthDevStoreEnabled,
   getUnlockMaxAttempts,
 } from "@/lib/device-auth/config";
+import { isForkliftLockEnabled } from "@/lib/device-auth/forklift-lock";
 import {
   deviceRequiresPasswordUnlock,
   listRegisteredDevices,
@@ -47,6 +48,7 @@ export async function GET(request: Request) {
         revokedAt: d.revoked_at,
         revokedReason: d.revoked_reason,
         scheduleDisplay: d.access_mode === "schedule_display",
+        forkliftLockEnabled: isForkliftLockEnabled(d),
       })),
     },
     { headers: { "Cache-Control": "no-store" } }

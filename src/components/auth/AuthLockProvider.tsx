@@ -24,6 +24,8 @@ type AuthLockContextValue = {
   lockNow: () => Promise<void>;
   isUnlocked: boolean;
   scheduleDisplay: boolean;
+  /** true=フォークリフトロック適用。未取得時は true（安全側） */
+  forkliftLockEnabled: boolean;
   /** 端末の管理用名称（管理者変更が status 経由で届く） */
   deviceLabel: string | null;
 };
@@ -33,6 +35,7 @@ const AuthLockContext = createContext<AuthLockContextValue>({
   lockNow: async () => undefined,
   isUnlocked: false,
   scheduleDisplay: false,
+  forkliftLockEnabled: true,
   deviceLabel: null,
 });
 
@@ -50,6 +53,8 @@ type StatusResponse = {
   unlockedOn?: string | null;
   reason?: string | null;
   scheduleDisplay?: boolean;
+  /** 省略・不明時はクライアント側で true 扱い */
+  forkliftLockEnabled?: boolean;
   deviceLabel?: string | null;
 };
 
@@ -81,6 +86,7 @@ export function AuthLockProvider({
   const [absoluteExpiresAt, setAbsoluteExpiresAt] = useState<string | null>(null);
   const [unlockedOn, setUnlockedOn] = useState<string | null>(null);
   const [scheduleDisplay, setScheduleDisplay] = useState(false);
+  const [forkliftLockEnabled, setForkliftLockEnabled] = useState(true);
   const [deviceLabel, setDeviceLabel] = useState<string | null>(null);
   const mountCountRef = useRef(0);
   const lastActivitySentRef = useRef(0);
@@ -137,6 +143,9 @@ export function AuthLockProvider({
       setRegistered(Boolean(data.registered));
       setRequiresPassword(Boolean(data.requiresPassword));
       setScheduleDisplay(Boolean(data.scheduleDisplay));
+      // フラグ欠落・不明はロック有効（安全側）
+      const lockEnabled = data.forkliftLockEnabled !== false;
+      setForkliftLockEnabled(lockEnabled);
       setDeviceLabel(
         typeof data.deviceLabel === "string" && data.deviceLabel.trim()
           ? data.deviceLabel.trim()
@@ -148,15 +157,26 @@ export function AuthLockProvider({
         setAbsoluteExpiresAt(null);
         setUnlockedOn(null);
         publishUnlockToken(COOKIE_UNLOCK_MARKER);
+      } else if (data.registered && !lockEnabled) {
+        // ロックOFF: 解除セッションなしで業務画面へ（サーバー認可が正）
+        setUnlockToken(COOKIE_UNLOCK_MARKER);
+        setIdleExpiresAt(null);
+        setAbsoluteExpiresAt(null);
+        setUnlockedOn(null);
+        publishUnlockToken(COOKIE_UNLOCK_MARKER);
       } else if (data.unlocked) {
         setUnlockToken((current) => current ?? COOKIE_UNLOCK_MARKER);
         setIdleExpiresAt(data.idleExpiresAt ?? null);
         setAbsoluteExpiresAt(data.absoluteExpiresAt ?? null);
         setUnlockedOn(data.unlockedOn ?? null);
       } else if (unlockTokenRef.current) {
+        // ロックONに戻った／セッション失効／登録解除
         publishUnlockToken(null);
         setUnlockToken(null);
         setScheduleDisplay(false);
+        setIdleExpiresAt(null);
+        setAbsoluteExpiresAt(null);
+        setUnlockedOn(null);
         void import("@/lib/schedule/schedule-memory-cache").then((mod) => {
           mod.clearScheduleMemoryCache();
         });
@@ -166,6 +186,8 @@ export function AuthLockProvider({
       setStatusError(null);
       setReady(true);
     } catch {
+      // 取得失敗時はロック有効のまま（安全側）。画面は再試行を促す
+      setForkliftLockEnabled(true);
       setStatusError("認証状態を確認できませんでした。");
       setReady(true);
     } finally {
@@ -205,19 +227,20 @@ export function AuthLockProvider({
     };
   }, [refreshStatus]);
 
-  // 閲覧専用端末でも管理用名称の変更を取り込めるよう定期的に status を確認する
+  // 登録済み端末は既存の status ポーリングで管理画面のロック切替を取り込む（新規エンドポイントは増やさない）
   useEffect(() => {
-    if (!scheduleDisplay) return;
+    if (!registered) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refreshStatus();
       }
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [scheduleDisplay, refreshStatus]);
+  }, [registered, refreshStatus]);
 
+  // ロックONの通常解除セッションだけ、アイドル／絶対期限／日付跨ぎを監視する
   useEffect(() => {
-    if (!unlockToken || scheduleDisplay) return;
+    if (!unlockToken || scheduleDisplay || !forkliftLockEnabled) return;
 
     const sendActivity = () => {
       const now = Date.now();
@@ -271,12 +294,6 @@ export function AuthLockProvider({
       }
     }, 30_000);
 
-    const statusTimer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void refreshStatus();
-      }
-    }, 60_000);
-
     return () => {
       window.removeEventListener("pointerdown", onActivity);
       window.removeEventListener("keydown", onActivity);
@@ -286,9 +303,15 @@ export function AuthLockProvider({
       window.removeEventListener("scroll", onActivity, true);
       window.removeEventListener("wheel", onActivity);
       window.clearInterval(timer);
-      window.clearInterval(statusTimer);
     };
-  }, [unlockToken, idleExpiresAt, absoluteExpiresAt, unlockedOn, refreshStatus, scheduleDisplay]);
+  }, [
+    unlockToken,
+    idleExpiresAt,
+    absoluteExpiresAt,
+    unlockedOn,
+    scheduleDisplay,
+    forkliftLockEnabled,
+  ]);
 
   /** 業務 API が参照できるよう、state 更新前にトークンを公開する */
   const acceptUnlockToken = useCallback((token: string) => {
@@ -335,6 +358,7 @@ export function AuthLockProvider({
     lockNow,
     isUnlocked: Boolean(unlockToken),
     scheduleDisplay,
+    forkliftLockEnabled,
     deviceLabel,
   };
 

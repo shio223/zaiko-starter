@@ -5,6 +5,7 @@ import {
   isLegacyLoginBypassDisabled,
 } from "@/lib/device-auth/config";
 import { getDeviceTokenFromRequest } from "@/lib/device-auth/api-guard";
+import { isForkliftLockEnabled } from "@/lib/device-auth/forklift-lock";
 import {
   deviceRequiresPasswordUnlock,
   japanDateKey,
@@ -23,6 +24,7 @@ export async function GET(request: Request) {
         registered: false,
         unlocked: false,
         requiresPassword: false,
+        forkliftLockEnabled: true,
         legacyBypassAllowed,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
@@ -38,6 +40,7 @@ export async function GET(request: Request) {
         registered: false,
         unlocked: false,
         requiresPassword: false,
+        forkliftLockEnabled: true,
         ownershipType: null,
         legacyBypassAllowed,
         reason: "device_unregistered",
@@ -47,10 +50,17 @@ export async function GET(request: Request) {
   }
 
   const scheduleDisplay = isScheduleDisplayDevice(device);
+  // 未設定・不明は true（ロックあり）へ倒す
+  const forkliftLockEnabled = isForkliftLockEnabled(device);
   const resolved = await resolveUnlockCredential(request);
   const matched =
     resolved.inspection.ok && resolved.inspection.device.id === device.id;
-  const unlocked = scheduleDisplay ? true : Boolean(matched);
+  // 閲覧専用、またはロックOFFの通常端末は解除セッションなしで unlocked
+  const unlocked = scheduleDisplay
+    ? true
+    : !forkliftLockEnabled
+      ? true
+      : Boolean(matched);
 
   return NextResponse.json(
     {
@@ -60,6 +70,7 @@ export async function GET(request: Request) {
       requiresPassword: deviceRequiresPasswordUnlock(device),
       ownershipType: device.ownership_type,
       scheduleDisplay,
+      forkliftLockEnabled,
       deviceLabel: device.device_label,
       deviceType: device.device_type,
       expiresAt: device.expires_at,
@@ -69,11 +80,16 @@ export async function GET(request: Request) {
         : resolved.inspection.ok
           ? "device_mismatch"
           : resolved.inspection.reason,
-      idleExpiresAt: unlocked && resolved.inspection.ok ? resolved.inspection.session.idle_expires_at : null,
+      idleExpiresAt:
+        unlocked && forkliftLockEnabled && resolved.inspection.ok
+          ? resolved.inspection.session.idle_expires_at
+          : null,
       absoluteExpiresAt:
-        unlocked && resolved.inspection.ok ? resolved.inspection.session.absolute_expires_at : null,
-      unlockedOn: unlocked ? japanDateKey(new Date()) : null,
-      // 外線番号は日常画面に出さない（状態APIでも返さない）
+        unlocked && forkliftLockEnabled && resolved.inspection.ok
+          ? resolved.inspection.session.absolute_expires_at
+          : null,
+      unlockedOn:
+        unlocked && forkliftLockEnabled ? japanDateKey(new Date()) : null,
     },
     { headers: { "Cache-Control": "no-store" } }
   );
