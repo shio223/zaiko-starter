@@ -66,6 +66,12 @@ export type Schedule = {
  * DB: supabase/migrations/023_create_schedule_emergencies.sql
  * 元の予定（schedule_id）は変更せず、突発対応だけを別に持つ。
  */
+/** 突発の由来（036）。対応ステータスではない */
+export type ScheduleEmergencyOrigin = "from_schedule" | "standalone" | "unknown";
+
+/** 突発の対応ステータス（036）。origin とは独立 */
+export type ScheduleEmergencyStatus = "not_started" | "in_progress" | "returned";
+
 export type ScheduleEmergency = {
   id: string;
   /** 元の予定 */
@@ -77,6 +83,14 @@ export type ScheduleEmergency = {
   notes: string;
   /** 突発対応先から帰社した日時（null = 未帰社） */
   returned_at: string | null;
+  /** 036 未適用時は undefined */
+  origin?: ScheduleEmergencyOrigin;
+  /** 実開始時刻。不明・未開始は null。036 未適用時は undefined */
+  started_at?: string | null;
+  /** 受付日時。編集・繰り越しで変わらない。036 未適用時は created_at を代用 */
+  received_at?: string | null;
+  /** 未対応 / 対応中 / 帰社済。036 未適用時は undefined（returned_at から導出） */
+  status?: ScheduleEmergencyStatus;
   created_at: string;
   updated_at: string;
   member_ids: string[];
@@ -90,6 +104,8 @@ export type ScheduleEmergencyInput = {
   inspection_type: string;
   notes: string;
   member_ids: string[];
+  /** standalone の案件担当者。省略時は土台の case_owner を変更しない */
+  case_owner?: string | null;
 };
 
 /** 画面から保存する内容（source_type / source_id は画面から変更しない） */

@@ -1,8 +1,14 @@
 /**
  * 会社の営業日判定。
- * 既定: 月〜金＝営業日、第1・第3土曜＝営業日、その他の土日＝休日。
- * 個別上書き（祝日・お盆・臨時出勤など）があればそれを優先する。
+ * 優先順位:
+ *   1. 管理者の個別上書き（最優先）
+ *   2. 国民の祝日（振替休日・国民の休日含む）→ 原則休業
+ *   3. 既定: 月〜金＝営業日、第1・第3土曜＝営業日、その他の土日＝休日
+ * 祝日と第1・第3土曜が重なる場合は祝日を優先（休業）。
+ * 登録済み予定は営業日設定の変更では直さない（呼び出し側の責務）。
  */
+
+import { isNationalHoliday } from "@/lib/schedule/national-holidays";
 
 export type BusinessDayOverride = {
   /** YYYY-MM-DD */
@@ -49,6 +55,7 @@ export function isBusinessDay(
 ): boolean {
   const override = overrides?.[dateKey];
   if (override) return override.is_business_day;
+  if (isNationalHoliday(dateKey)) return false;
   return isDefaultBusinessDay(dateKey);
 }
 

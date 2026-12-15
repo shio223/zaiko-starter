@@ -4,7 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   cancelScheduleEmergency,
   saveScheduleEmergency,
+  unbeginScheduleEmergency,
 } from "@/lib/supabase/schedule-emergencies";
+import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
+import { isEmergencyInProgress } from "@/lib/schedule/emergency-status";
 import {
   scheduleTitle,
   type Schedule,
@@ -15,7 +18,7 @@ import { getSelectableFieldMembers } from "@/lib/utils/schedule";
 
 type EmergencyDialogProps = {
   emergency: ScheduleEmergency;
-  /** 元の予定（表示するだけ。変更しない） */
+  /** 紐づく予定（standalone では土台。表示・案件担当の初期値に使う） */
   schedule: Schedule;
   members: ScheduleMember[];
   onClose: () => void;
@@ -29,7 +32,7 @@ const LABEL_CLASS = "mb-2 block text-xl font-bold text-slate-800";
 const BUTTON_CLASS =
   "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-5 text-xl font-bold text-slate-700 hover:bg-slate-50 active:bg-slate-100 disabled:opacity-50";
 
-/** 突発対応の内容を入力・編集する（依頼者・出頭先・機器名・作業内容・担当者・備考）。取り消しもここから */
+/** 突発対応の内容を入力・編集する（依頼者・出頭先・機器名・作業内容・担当者・案件担当・備考）。取り消しもここから */
 export function EmergencyDialog({
   emergency,
   schedule,
@@ -37,11 +40,15 @@ export function EmergencyDialog({
   onClose,
   onChanged,
 }: EmergencyDialogProps) {
+  const isStandalone = emergency.origin === "standalone";
   const [customer, setCustomer] = useState(emergency.customer_name);
   const [site, setSite] = useState(emergency.site_name);
   const [equipment, setEquipment] = useState(emergency.equipment_name);
   const [inspection, setInspection] = useState(emergency.inspection_type);
   const [notes, setNotes] = useState(emergency.notes);
+  const [caseOwner, setCaseOwner] = useState(
+    normalizeCaseOwner(schedule.case_owner) ?? ""
+  );
   const [selected, setSelected] = useState<string[]>(emergency.member_ids);
   const [saving, setSaving] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -102,6 +109,9 @@ export function EmergencyDialog({
           inspection_type: inspection.trim(),
           notes: notes.trim(),
           member_ids: selected,
+          ...(isStandalone || emergency.origin === undefined
+            ? { case_owner: normalizeCaseOwner(caseOwner) }
+            : {}),
         }),
       "突発対応を保存できませんでした。もう一度お試しください。"
     );
@@ -112,6 +122,17 @@ export function EmergencyDialog({
       () => cancelScheduleEmergency(emergency.id),
       "突発対応を取り消せませんでした。もう一度お試しください。"
     );
+
+  const unbeginEmergency = () =>
+    void run(
+      () => unbeginScheduleEmergency(emergency.id).then(() => undefined),
+      "対応開始を取り消せませんでした。もう一度お試しください。"
+    );
+
+  const canUnbegin = isEmergencyInProgress(emergency);
+  const cancelWarning = isStandalone
+    ? "この突発対応を取り消しますか？入力内容と土台の予定も削除されます。"
+    : "この突発対応を取り消しますか？入力した突発対応の内容は消えます。元の予定はそのまま残ります。";
 
   return (
     <div
@@ -134,7 +155,9 @@ export function EmergencyDialog({
             突発対応
           </h2>
           <p className="mt-1 break-words text-lg text-slate-700">
-            元の予定：{scheduleTitle(schedule)}（元の予定は変更されません）
+            {isStandalone
+              ? `登録日の土台予定：${scheduleTitle(schedule)}（内容は土台予定にも同期されます）`
+              : `元の予定：${scheduleTitle(schedule)}（元のお客様先予定は変更されません）`}
           </p>
         </div>
 
@@ -192,11 +215,57 @@ export function EmergencyDialog({
             </div>
           </div>
 
+          {(isStandalone || emergency.origin === undefined) && (
+            <div>
+              <span className={LABEL_CLASS}>案件担当者</span>
+              <p className="mb-2 text-base text-slate-600">
+                現場の作業担当者とは別です。通常のお客様先と同じハンコです。
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+                {CASE_OWNERS.map((name) => {
+                  const on = caseOwner === name;
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={saving}
+                      onClick={() => setCaseOwner(on ? "" : name)}
+                      className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
+                        on
+                          ? "border-red-800 bg-red-700 text-white"
+                          : "border-red-200 bg-white text-red-800 hover:bg-red-50"
+                      }`}
+                    >
+                      {on ? "✓ " : ""}
+                      {name}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  aria-pressed={!caseOwner}
+                  disabled={saving}
+                  onClick={() => setCaseOwner("")}
+                  className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
+                    !caseOwner
+                      ? "border-slate-600 bg-slate-600 text-white"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  指定なし
+                </button>
+              </div>
+            </div>
+          )}
+
           <div>
             <span className={LABEL_CLASS}>
               担当者
               <span className="ml-2 text-base font-normal text-slate-500">
-                はじめは元の予定の担当者です。変更できます
+                {isStandalone
+                  ? "現場の作業担当者です"
+                  : "はじめは元の予定の担当者です。変更できます"}
               </span>
             </span>
             {choices.length === 0 ? (
@@ -248,9 +317,7 @@ export function EmergencyDialog({
 
           {confirmCancel && (
             <div className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3" role="alert">
-              <p className="text-lg font-bold text-red-900">
-                この突発対応を取り消しますか？入力した突発対応の内容は消えます。元の予定はそのまま残ります。
-              </p>
+              <p className="text-lg font-bold text-red-900">{cancelWarning}</p>
               <div className="mt-3 flex flex-wrap gap-3">
                 <button
                   type="button"
@@ -282,6 +349,16 @@ export function EmergencyDialog({
           >
             {saving && !confirmCancel ? "保存中…" : "保存"}
           </button>
+          {canUnbegin && !confirmCancel && (
+            <button
+              type="button"
+              onClick={unbeginEmergency}
+              disabled={saving}
+              className="min-h-14 rounded-xl border-2 border-orange-400 bg-white px-5 text-xl font-bold text-orange-800 hover:bg-orange-50 disabled:opacity-50"
+            >
+              対応開始を取り消す
+            </button>
+          )}
           {!confirmCancel && (
             <button
               type="button"

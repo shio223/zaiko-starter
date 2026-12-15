@@ -9,6 +9,7 @@ import {
   weekdayOfDateKey,
   type BusinessDayOverridesMap,
 } from "@/lib/schedule/business-days";
+import { nationalHolidayName } from "@/lib/schedule/national-holidays";
 import {
   fetchBusinessDayOverrides,
   saveBusinessDayOverrides,
@@ -136,8 +137,9 @@ export function BusinessDaysPanel() {
       <div className="rounded-2xl border-2 border-sky-200 bg-white p-4 sm:p-5">
         <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">営業日設定</h1>
         <p className="mt-2 text-lg text-slate-700">
-          既定：月〜金と第1・第3土曜日が営業日。日曜とその他の土曜は休日。
-          祝日・お盆・年末年始・臨時出勤は、管理者がカレンダーで日付ごとに変更します。
+          既定：月〜金と第1・第3土曜日が営業日。日曜・その他の土曜・国民の祝日（振替休日・国民の休日含む）は休日。
+          祝日と第1・第3土曜が重なる日は祝日を優先して休業です。
+          お盆・年末年始・臨時出勤など、管理者の個別設定が最優先です。
         </p>
         <p className="mt-1 text-base font-bold text-amber-900">
           設定を後から変えても、すでに登録した予定は自動では増えたり消えたりしません。
@@ -201,7 +203,7 @@ export function BusinessDaysPanel() {
           {days.map((day) => {
             const business = isBusinessDay(day, overrides);
             const overridden = Boolean(overrides[day]);
-            const defaultBusiness = isDefaultBusinessDay(day);
+            const holiday = nationalHolidayName(day);
             const active = selected === day;
             return (
               <button
@@ -220,15 +222,19 @@ export function BusinessDaysPanel() {
                   business ? "bg-emerald-50 text-emerald-950" : "bg-rose-50 text-rose-950"
                 }`}
               >
-                <span className="block text-lg font-bold">{Number(day.slice(8))}</span>
+                <span className={`block text-lg font-bold ${holiday ? "text-rose-800" : ""}`}>
+                  {Number(day.slice(8))}
+                </span>
                 <span className="block text-sm font-bold">
                   {business ? "営業" : "休日"}
                 </span>
+                {holiday && (
+                  <span className="mt-0.5 block truncate text-[10px] font-bold text-rose-800" title={holiday}>
+                    {holiday}
+                  </span>
+                )}
                 {overridden && (
                   <span className="mt-0.5 block text-xs font-bold text-sky-800">個別</span>
-                )}
-                {!overridden && business !== defaultBusiness && (
-                  <span className="mt-0.5 block text-xs">※</span>
                 )}
               </button>
             );
@@ -240,12 +246,19 @@ export function BusinessDaysPanel() {
         <div className="rounded-2xl border-2 border-slate-200 bg-white p-4 space-y-3">
           <p className="text-xl font-bold text-slate-900">
             {selected.replace(/-/g, "/")}（{weekdayLabelJa(selected)}）
+            {nationalHolidayName(selected) && (
+              <span className="ml-2 text-lg font-bold text-rose-800">
+                {nationalHolidayName(selected)}
+              </span>
+            )}
           </p>
           <p className="text-lg text-slate-700">
             現在：{selectedIsBusiness ? "営業日" : "休日"}
             {selectedOverride
-              ? "（個別設定あり）"
-              : `（既定：${isDefaultBusinessDay(selected) ? "営業日" : "休日"}）`}
+              ? "（個別設定あり・最優先）"
+              : nationalHolidayName(selected)
+                ? "（国民の祝日のため休業。個別設定で営業日にもできます）"
+                : `（既定：${isDefaultBusinessDay(selected) ? "営業日" : "休日"}）`}
           </p>
           {selectedOverride?.note && !canEdit && (
             <p className="text-base text-slate-700">メモ：{selectedOverride.note}</p>

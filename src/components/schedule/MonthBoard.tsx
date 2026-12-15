@@ -46,6 +46,7 @@ import {
   type MonthDensity,
   type MonthDensityLayout,
 } from "@/lib/schedule/month-density";
+import { nationalHolidayName } from "@/lib/schedule/national-holidays";
 
 /** 日付ごとの備考欄の計算に使う左右の余白（px）。備考欄の位置・大きさは変えない */
 const ROW_PADDING = 12;
@@ -110,15 +111,45 @@ export function dayLayoutFor(
   return { ...base, cardWidth };
 }
 
-function dayRowColors(date: string): { row: string; dateCell: string } {
+function dayRowColors(date: string): {
+  row: string;
+  dateCell: string;
+  linkChip: string;
+  holidayName: string | null;
+} {
+  const holidayName = nationalHolidayName(date);
   const weekday = weekdayOf(date);
+  // 日曜の既存デザインを維持。祝日（日曜以外）も同じ赤系に揃える
   if (weekday === 0) {
-    return { row: "bg-sky-50/70", dateCell: "bg-sky-100 text-rose-800" };
+    return {
+      row: "bg-sky-50/70",
+      dateCell: "bg-sky-100 text-rose-800",
+      linkChip: "bg-sky-100/80",
+      holidayName,
+    };
+  }
+  if (holidayName) {
+    return {
+      row: "bg-sky-50/70",
+      dateCell: "bg-sky-100 text-rose-800",
+      linkChip: "bg-rose-50/90",
+      holidayName,
+    };
   }
   if (weekday === 6) {
-    return { row: "bg-sky-50/60", dateCell: "bg-sky-100 text-sky-900" };
+    return {
+      row: "bg-sky-50/60",
+      dateCell: "bg-sky-100 text-sky-900",
+      linkChip: "bg-sky-100/80",
+      holidayName: null,
+    };
   }
-  return { row: "bg-slate-50", dateCell: "bg-sky-50 text-slate-800" };
+  return {
+    row: "bg-slate-50",
+    dateCell: "bg-sky-50 text-slate-800",
+    linkChip: "bg-sky-100/80",
+    holidayName: null,
+  };
 }
 
 /** 月間予定（ホワイトボード2枚目）：日付ごとに予定チケットを並べる */
@@ -477,6 +508,7 @@ const DayRow = memo(function DayRow({
   const hiddenDayOff = dayOffMembers.length - shownDayOff.length;
   const requestText = "text-orange-800";
   const slots = Array.from({ length: Math.max(laneCount, 1) }, (_, index) => laneCells[index]);
+  const holidayTextClass = colors.holidayName ? "text-rose-800" : "";
 
   return (
     <div
@@ -499,11 +531,27 @@ const DayRow = memo(function DayRow({
                 : `/schedule?display=always&date=${date}`
               : `/schedule?date=${date}`
           }
-          aria-label={`${dayOfMonth(date)}日の配置を見る`}
-          className="flex w-full flex-col items-center rounded-md bg-sky-100/80 px-0.5 py-0.5"
+          aria-label={`${dayOfMonth(date)}日の配置を見る${
+            colors.holidayName ? `（${colors.holidayName}）` : ""
+          }`}
+          className={`flex w-full flex-col items-center rounded-md px-0.5 py-0.5 ${colors.linkChip}`}
         >
-          <span className={`${layout.dateDayText} font-bold leading-none`}>{dayOfMonth(date)}</span>
-          <span className={`mt-0.5 ${layout.dateWeekText} font-bold leading-tight`}>（{weekdayLabel(date)}）</span>
+          <span className={`${layout.dateDayText} font-bold leading-none ${holidayTextClass}`}>
+            {dayOfMonth(date)}
+          </span>
+          <span
+            className={`mt-0.5 ${layout.dateWeekText} font-bold leading-tight ${holidayTextClass}`}
+          >
+            （{weekdayLabel(date)}）
+          </span>
+          {colors.holidayName && (
+            <span
+              className={`mt-0.5 max-w-full truncate px-0.5 text-center text-[9px] font-bold leading-tight text-rose-800 sm:text-[10px]`}
+              title={colors.holidayName}
+            >
+              {colors.holidayName}
+            </span>
+          )}
           {isToday && <span className="mt-0.5 rounded bg-sky-700 px-1.5 text-xs font-bold text-white">今日</span>}
         </Link>
 
