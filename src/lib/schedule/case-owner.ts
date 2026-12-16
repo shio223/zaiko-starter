@@ -1,4 +1,4 @@
-export const CASE_OWNERS = ["衣笠", "蔵元", "深澤", "塩田"] as const;
+export const CASE_OWNERS = ["衣笠", "蔵元", "深澤", "塩田", "社長"] as const;
 
 export type CaseOwner = (typeof CASE_OWNERS)[number];
 

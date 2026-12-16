@@ -8,6 +8,7 @@ import { formatTimeRange } from "@/lib/utils/schedule-date";
 import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
+import { monthSeriesPaint, monthVisitPaint } from "@/lib/schedule/month-card-tone";
 import { seriesAccent, seriesLabel, seriesSoftBackground } from "@/lib/schedule/series-display";
 import {
   dualBackToneClass,
@@ -37,6 +38,8 @@ type ScheduleTicketProps = {
   variant?: "full" | "month";
   /** 表示サイズ「小」のときなど、カード内文字の等倍基準を広げる（小さく見える） */
   fullSizeWidth?: number;
+  /** このカードが突発の土台予定か。月間予定だけで使う */
+  standaloneEmergency?: boolean;
 };
 
 const PLACE_TICKET_COLORS: Record<Exclude<ScheduleEntryType, "visit">, string> = {
@@ -98,6 +101,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   boardWidth = null,
   variant = "full",
   fullSizeWidth = DEFAULT_FULL_SIZE_WIDTH,
+  standaloneEmergency = false,
 }: ScheduleTicketProps) {
   const monthView = variant === "month";
   const sharedNames = members.map((member) => member.name).join("・");
@@ -129,8 +133,23 @@ export const ScheduleTicket = memo(function ScheduleTicket({
     schedule.case_owner && showHeader ? stampBoxForTicketWidth(width, boardWidth) : 0;
   const stampPad = stampBox ? Math.ceil(stampBox / scale) + 4 : 0;
   const connected = span !== "solo";
-  const softBg = connected ? seriesSoftBackground(schedule.series_id) ?? undefined : undefined;
-  const accent = seriesAccent(schedule.series_id) ?? "#94a3b8";
+  const monthVisit = monthView && schedule.entry_type === "visit";
+  const monthSeries = monthVisit ? monthSeriesPaint(schedule.series_length) : null;
+  const monthPaint = monthVisit
+    ? monthVisitPaint({
+        seriesLength: schedule.series_length,
+        emergency: standaloneEmergency,
+      })
+    : null;
+  const softBg = monthPaint
+    ? monthPaint.background
+    : connected
+      ? seriesSoftBackground(schedule.series_id) ?? undefined
+      : undefined;
+  const accent = monthSeries
+    ? monthSeries.border
+    : seriesAccent(schedule.series_id) ?? "#94a3b8";
+  const bridgeFill = monthSeries?.background ?? softBg;
   const radiusClass = spanRadius(span);
   const bridgeHeight = rowPad * 2 + 2;
   const bridge =
@@ -141,7 +160,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         style={{
           top: "100%",
           height: bridgeHeight,
-          backgroundColor: softBg,
+          backgroundColor: bridgeFill,
           borderLeft: `3px solid ${accent}`,
           zIndex: 3,
         }}
@@ -219,9 +238,16 @@ export const ScheduleTicket = memo(function ScheduleTicket({
     );
   }
 
-  const frontTone = visitToneClass(schedule);
-  // 複数台の背面は水色系で統一（続き日の淡色や帰社緑に引きずらない）
-  const backTone = dualBackToneClass(frontTone) || "border-sky-400 bg-sky-200";
+  const frontTone = monthPaint
+    ? "border-2 text-black"
+    : monthView
+      ? "border-sky-200 border-l-sky-500 bg-sky-50 text-slate-900"
+      : visitToneClass(schedule);
+  const backTone = monthPaint
+    ? "border-2"
+    : monthView
+      ? "border-sky-400 bg-sky-200"
+      : dualBackToneClass(frontTone) || "border-sky-400 bg-sky-200";
 
   const body = (
     <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="relative z-[2] min-w-0 overflow-hidden">
@@ -297,7 +323,11 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         <div className={`${compact || monthView ? "mt-0.5" : "mt-1"} flex flex-wrap items-center gap-x-1.5 gap-y-0.5`}>
           {schedule.inspection_type && (
             <span
-              className={`min-w-0 max-w-full rounded bg-sky-700 px-1.5 text-[13px] font-bold text-white ${PLACE_TEXT} ${clamp1}`}
+              className={
+                monthView
+                  ? `min-w-0 max-w-full text-[13px] font-bold text-slate-900 ${PLACE_TEXT} ${clamp1}`
+                  : `min-w-0 max-w-full rounded bg-sky-700 px-1.5 text-[13px] font-bold text-white ${PLACE_TEXT} ${clamp1}`
+              }
             >
               {schedule.inspection_type}
             </span>
@@ -355,10 +385,14 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             bottom: dualOffset,
             left: dualPadRight,
             zIndex: 0,
+            backgroundColor: monthPaint?.background,
+            borderColor: monthPaint?.border,
           }}
         >
           <span
-            className="flex shrink-0 items-center justify-center px-0.5 text-center font-bold leading-none text-sky-950"
+            className={`flex shrink-0 items-center justify-center px-0.5 text-center font-bold leading-none ${
+              monthPaint ? "text-black" : "text-sky-950"
+            }`}
             style={{ height: dualLabelBand, fontSize: dualLabelSize }}
           >
             {multiLabel}
@@ -370,12 +404,20 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         onClick={onOpen}
         style={{
           width,
-          backgroundColor: softBg,
+          backgroundColor: monthPaint ? monthPaint.background : softBg,
+          color: monthPaint ? "#111111" : undefined,
           borderLeftWidth: compact ? 2 : connected ? 3 : 4,
           borderTopWidth: span === "mid" || span === "end" ? 0 : connected ? 4 : undefined,
           borderBottomWidth: span === "start" || span === "mid" ? 0 : undefined,
-          borderTopColor: span === "start" || span === "solo" ? accent : undefined,
-          borderLeftColor: connected ? accent : undefined,
+          borderTopColor: monthPaint
+            ? monthPaint.border
+            : span === "start" || span === "solo"
+              ? accent
+              : undefined,
+          borderLeftColor: monthPaint ? monthPaint.border : connected ? accent : undefined,
+          borderRightColor: monthPaint ? monthPaint.border : undefined,
+          borderBottomColor:
+            monthPaint && (span === "end" || span === "solo") ? monthPaint.border : undefined,
         }}
         className={`relative z-[1] flex h-full min-h-[3rem] overflow-visible border text-left shadow-sm transition ${radiusClass} ${frontTone}`}
       >

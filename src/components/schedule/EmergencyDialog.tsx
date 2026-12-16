@@ -370,7 +370,7 @@ export function EmergencyDialog(props: EmergencyDialogProps) {
               <p className="mb-2 text-base text-slate-600">
                 現場の作業担当者とは別です。通常のお客様先と同じハンコです。
               </p>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
                 {CASE_OWNERS.map((name) => {
                   const on = caseOwner === name;
                   return (

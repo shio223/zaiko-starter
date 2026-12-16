@@ -970,7 +970,7 @@ export function ScheduleFormDialog({
               <p className="mb-2 text-base text-slate-600">
                 現場の作業担当者とは別です。ハンコを選んでも、下の現場作業担当者には自動では入りません。
               </p>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
                 {CASE_OWNERS.map((name) => {
                   const selected = caseOwner === name;
                   return (

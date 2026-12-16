@@ -83,16 +83,14 @@ import {
 } from "@/lib/utils/schedule-date";
 
 /**
- * 1行 = 行き先＋担当者 | 帰社欄。
- * iPad 縦（md）は会社名を広く、担当者列を狭くする。横向きと PC（lg）は少し余裕を戻す。
- * 帰社列は押しやすい幅を残し、minmax(0,…) で横スクロールを出さない。
+ * 会社情報と担当者をほぼ同じ幅、帰社は約12％。
+ * スマホでは帰社列を 4.25rem 以上にして、ボタンが押しにくい幅まで縮めない。
  */
 const ROW_GRID_CLASS =
-  "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_4.25rem] md:grid-cols-[minmax(0,1fr)_5.5rem] lg:grid-cols-[minmax(0,1fr)_7.5rem]";
-const ROW_GRID_READONLY_CLASS =
-  "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_4.25rem] md:grid-cols-[minmax(0,1fr)_5.5rem] lg:grid-cols-[minmax(0,1fr)_7rem]";
+  "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(4.25rem,12%)]";
+const ROW_GRID_READONLY_CLASS = ROW_GRID_CLASS;
 const PLACE_GRID_CLASS =
-  "grid w-full min-w-0 grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] md:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]";
+  "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)]";
 const PLACE_GRID_READONLY_CLASS = PLACE_GRID_CLASS;
 const RETURN_CELL_CLASS =
   "flex min-w-0 items-center justify-center border-l border-slate-300 p-0.5 md:p-1 lg:p-2";
@@ -110,7 +108,7 @@ const returnedTimeFormatter = new Intl.DateTimeFormat("ja-JP", {
 const LABEL_CELL_CLASS =
   "flex min-w-0 flex-col justify-center overflow-hidden border-r-2 border-slate-500 px-1.5 py-1 sm:px-2 sm:py-1.5 lg:border-r-4 lg:px-4 lg:py-4";
 const MAGNET_CELL_CLASS =
-  "flex min-h-0 min-w-0 flex-wrap content-center items-center gap-1 overflow-hidden px-1 py-1 sm:gap-1.5 sm:px-2 sm:py-1.5 lg:min-h-24 lg:gap-2 lg:px-4 lg:py-3";
+  "flex min-h-0 min-w-0 flex-wrap content-center items-center gap-1 overflow-hidden px-1 py-1 sm:gap-1 sm:px-1.5 sm:py-1.5 md:gap-1 lg:min-h-0 lg:gap-1.5 lg:px-2 lg:py-2";
 /** 未配置者行用（ラベルなし・コンパクト） */
 const UNPLACED_LABEL_CELL_CLASS =
   "min-w-0 border-r-2 border-slate-400 bg-slate-100 px-1.5 py-1 sm:border-r-4 sm:px-3 sm:py-1.5 md:px-5";
@@ -1112,14 +1110,14 @@ function visitWorkLines(
 
 function visitTitleClass(compactView: boolean): string {
   return compactView
-    ? "break-words font-bold leading-tight text-slate-900 text-[12px] sm:text-sm md:text-base lg:text-2xl"
-    : "break-words font-bold leading-tight text-slate-900 text-[13px] sm:text-base md:text-lg lg:text-3xl";
+    ? "break-words font-bold leading-tight text-slate-900 text-[12px] sm:text-sm md:text-[16px] lg:text-[24px]"
+    : "break-words font-bold leading-tight text-slate-900 text-[13px] sm:text-base md:text-[18px] lg:text-[30px]";
 }
 
 function boardSubClass(compactView: boolean): string {
   return compactView
-    ? "break-words leading-snug text-[11px] sm:text-xs md:text-sm lg:text-lg"
-    : "break-words leading-snug text-[11px] sm:text-sm md:text-base lg:text-xl";
+    ? "break-words leading-snug text-[11px] sm:text-xs md:text-[14px] lg:text-[18px]"
+    : "break-words leading-snug text-[11px] sm:text-sm md:text-[16px] lg:text-[20px]";
 }
 
 function TentativeBadge() {

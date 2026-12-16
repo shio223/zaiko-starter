@@ -1790,7 +1790,7 @@ export function PaperScanDialog({
                           <p className="mb-2 text-base text-slate-600">
                             現場の作業担当者とは別です。読み取り結果からは自動で決めません。
                           </p>
-                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
                             {CASE_OWNERS.map((name) => {
                               const selected = form.caseOwner === name;
                               return (

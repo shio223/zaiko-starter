@@ -21,6 +21,7 @@ import { useScheduleData } from "@/components/schedule/useScheduleData";
 import { useScheduleDisplay } from "@/components/schedule/schedule-display";
 import { useScheduleLiveSync } from "@/components/schedule/useScheduleLiveSync";
 import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
+import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergencies";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
@@ -28,6 +29,7 @@ import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/u
 import { formatDayOffName } from "@/lib/schedule/day-off-period";
 import { buildMonthLaneDays, type MonthLaneCell } from "@/lib/schedule/month-lanes";
 import {
+  addDays,
   addMonths,
   datesOfMonth,
   dayOfMonth,
@@ -111,51 +113,89 @@ export function dayLayoutFor(
   return { ...base, cardWidth };
 }
 
-function dayRowColors(date: string): {
+function dateTextClass(date: string, holidayName: string | null): string {
+  const weekday = weekdayOf(date);
+  if (weekday === 0 || holidayName) return "text-rose-800";
+  if (weekday === 6) return "text-sky-900";
+  return "text-slate-800";
+}
+
+function dayRowColors(
+  date: string,
+  today: string
+): {
   row: string;
   dateCell: string;
   linkChip: string;
   holidayName: string | null;
 } {
   const holidayName = nationalHolidayName(date);
+  const text = dateTextClass(date, holidayName);
   const weekday = weekdayOf(date);
-  // 日曜の既存デザインを維持。祝日（日曜以外）も同じ赤系に揃える
+  let row = "bg-slate-50";
+  let dateCell = `bg-sky-50 ${text}`;
+  let linkChip = "bg-sky-100/80";
   if (weekday === 0) {
+    row = "bg-sky-50/70";
+    dateCell = `bg-sky-100 ${text}`;
+  } else if (holidayName) {
+    row = "bg-sky-50/70";
+    dateCell = `bg-sky-100 ${text}`;
+    linkChip = "bg-rose-50/90";
+  } else if (weekday === 6) {
+    row = "bg-sky-50/60";
+    dateCell = `bg-sky-100 ${text}`;
+  }
+  if (date < today) {
     return {
-      row: "bg-sky-50/70",
-      dateCell: "bg-sky-100 text-rose-800",
-      linkChip: "bg-sky-100/80",
+      row: "bg-[#E5E7EB]",
+      dateCell: `bg-[#D1D5DB] ${text}`,
+      linkChip: "bg-transparent",
       holidayName,
     };
   }
-  if (holidayName) {
+  if (date === today) {
     return {
-      row: "bg-sky-50/70",
-      dateCell: "bg-sky-100 text-rose-800",
-      linkChip: "bg-rose-50/90",
+      row,
+      dateCell: `bg-yellow-200 ${text}`,
+      linkChip: "bg-yellow-100/90",
       holidayName,
     };
   }
-  if (weekday === 6) {
-    return {
-      row: "bg-sky-50/60",
-      dateCell: "bg-sky-100 text-sky-900",
-      linkChip: "bg-sky-100/80",
-      holidayName: null,
+  return { row, dateCell, linkChip, holidayName };
+}
+
+/** 日本時間の午前0時を越えたら「今日」を更新する */
+function useTokyoToday(): string {
+  const [today, setToday] = useState(todayDateKey);
+  useEffect(() => {
+    let timer = 0;
+    const arm = () => {
+      const nextKey = addDays(todayDateKey(), 1);
+      const nextMidnight = new Date(`${nextKey}T00:00:00+09:00`).getTime();
+      const wait = Math.max(1000, nextMidnight - Date.now() + 500);
+      timer = window.setTimeout(() => {
+        setToday(todayDateKey());
+        arm();
+      }, wait);
     };
-  }
-  return {
-    row: "bg-slate-50",
-    dateCell: "bg-sky-50 text-slate-800",
-    linkChip: "bg-sky-100/80",
-    holidayName: null,
-  };
+    arm();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setToday(todayDateKey());
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  return today;
 }
 
 /** 月間予定（ホワイトボード2枚目）：日付ごとに予定チケットを並べる */
 export function MonthBoard() {
   const searchParams = useSearchParams();
-  const today = todayDateKey();
+  const today = useTokyoToday();
   const currentMonth = monthKeyOf(today);
   const paramMonth = searchParams.get("ym");
   const [heldMonth, setHeldMonth] = useState<string | null>(null);
@@ -174,6 +214,15 @@ export function MonthBoard() {
   const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
     useScheduleData(dates[0], dates[dates.length - 1]);
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
+  const scheduleIds = useMemo(() => schedules.map((schedule) => schedule.id), [schedules]);
+  const { emergencies } = useScheduleEmergencies(scheduleIds);
+  const standaloneEmergencyIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const emergency of emergencies) {
+      if (emergency.origin === "standalone") ids.add(emergency.schedule_id);
+    }
+    return ids;
+  }, [emergencies]);
   const monthLanes = useMemo(
     () => buildMonthLaneDays(dates, schedulesByDate),
     [dates, schedulesByDate]
@@ -407,6 +456,8 @@ export function MonthBoard() {
               onAdd={() => setDialog({ date, entryType: "visit" })}
               onEditDayOff={() => setDayOffDate(date)}
               onEditNote={() => setNoteDate(date)}
+              today={today}
+              standaloneEmergencyIds={standaloneEmergencyIds}
             />
           ))}
         </div>
@@ -478,6 +529,8 @@ type DayRowProps = {
   onAdd: () => void;
   onEditDayOff: () => void;
   onEditNote: () => void;
+  today: string;
+  standaloneEmergencyIds: Set<string>;
 };
 
 const DayRow = memo(function DayRow({
@@ -497,8 +550,10 @@ const DayRow = memo(function DayRow({
   onAdd,
   onEditDayOff,
   onEditNote,
+  today,
+  standaloneEmergencyIds,
 }: DayRowProps) {
-  const colors = dayRowColors(date);
+  const colors = dayRowColors(date, today);
   const layout = dayLayoutFor(availableWidth, laneCount, densityLayout);
   const dayOffMembers = dayOffIds
     .map((id) => memberById.get(id))
@@ -519,9 +574,7 @@ const DayRow = memo(function DayRow({
       {/* 日付・曜日・休み希望は左に固定（横スクロールしても見える）。背景は不透明にして、下の予定が透けないようにする */}
       <div
         style={{ width: layout.dateColWidth }}
-        className={`sticky left-0 z-20 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1 ${
-          isToday ? "bg-sky-200 text-sky-950" : colors.dateCell
-        }`}
+        className={`sticky left-0 z-20 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1 ${colors.dateCell}`}
       >
         <Link
           href={
@@ -552,7 +605,9 @@ const DayRow = memo(function DayRow({
               {colors.holidayName}
             </span>
           )}
-          {isToday && <span className="mt-0.5 rounded bg-sky-700 px-1.5 text-xs font-bold text-white">今日</span>}
+          {isToday && (
+            <span className="mt-0.5 rounded bg-yellow-400 px-1.5 text-xs font-bold text-yellow-950">今日</span>
+          )}
         </Link>
 
         {/* 休み希望：見出し＋名前を小さな赤文字で縦に並べる。見出しの＋／✎ または名前を押すと編集 */}
@@ -627,6 +682,7 @@ const DayRow = memo(function DayRow({
                   boardWidth={availableWidth}
                   variant="month"
                   fullSizeWidth={layout.ticketFullSizeWidth}
+                  standaloneEmergency={standaloneEmergencyIds.has(cell.schedule.id)}
                 />
               ) : (
                 <div
