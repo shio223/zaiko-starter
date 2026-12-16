@@ -74,6 +74,7 @@ type ScheduleRow = Omit<
   | "inspection_type_2"
   | "equipment2_member_ids"
   | "equipment_units"
+  | "is_factory_work"
 > & {
   start_time: string | null;
   end_time: string | null;
@@ -94,6 +95,7 @@ type ScheduleRow = Omit<
     inspection_type?: string;
     member_ids?: string[] | null;
   }> | null;
+  is_factory_work?: boolean | null;
   schedule_assignments: { member_id: string }[] | null;
 };
 
@@ -159,6 +161,7 @@ function toSchedule(row: ScheduleRow): Schedule {
     inspection_type_2: inspectionType2,
     equipment2_member_ids: equipment2MemberIds,
     equipment_units: equipmentUnitsRaw,
+    is_factory_work: factoryWork,
     ...rest
   } = row;
   const equipment_units = Array.isArray(equipmentUnitsRaw)
@@ -185,6 +188,7 @@ function toSchedule(row: ScheduleRow): Schedule {
     inspection_type_2: inspectionType2 ?? "",
     equipment2_member_ids: Array.isArray(equipment2MemberIds) ? equipment2MemberIds : [],
     equipment_units,
+    is_factory_work: Boolean(factoryWork),
     start_time: toHourMinute(row.start_time),
     end_time: toHourMinute(row.end_time),
     member_ids: (assignments ?? []).map((a) => a.member_id),
@@ -451,6 +455,29 @@ export async function setScheduleReturned(
   return {
     id: row.id,
     returned_at: row.returned_at ?? null,
+  };
+}
+
+/** その日の訪問予定を工場作業にする / 外す。帰社とは同時にならない。 */
+export async function setScheduleFactoryWork(
+  scheduleId: string,
+  factoryWork: boolean
+): Promise<Pick<Schedule, "id" | "returned_at" | "is_factory_work">> {
+  const res = await authedFetch("/api/bff/schedules/factory-work", {
+    method: "POST",
+    body: JSON.stringify({ scheduleId, factoryWork }),
+  });
+  const body = await readBffJson<{
+    data: { id: string; returned_at: string | null; is_factory_work: boolean } | null;
+  }>(res);
+  const row = body.data;
+  if (!row?.id) {
+    throw new Error("工場作業の更新結果を確認できませんでした。");
+  }
+  return {
+    id: row.id,
+    returned_at: row.returned_at ?? null,
+    is_factory_work: Boolean(row.is_factory_work),
   };
 }
 

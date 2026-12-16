@@ -413,12 +413,13 @@ export function ScheduleFormDialog({
 
     const isVisit = entryType === "visit";
     const isOther = entryType === "other";
+    const blankNewVisitSeries = isVisit && multiDay && !editing;
     const unitsPayload = isVisit
       ? normalizeEquipmentUnits(
           equipmentUnits.map((unit) => ({
             equipment_name: unit.equipment_name,
             inspection_type: unit.inspection_type,
-            member_ids: unit.separateMembers ? unit.member_ids : [],
+            member_ids: blankNewVisitSeries || !unit.separateMembers ? [] : unit.member_ids,
           }))
         )
       : [];
@@ -449,7 +450,7 @@ export function ScheduleFormDialog({
           notes: notes.trim(),
           // 赤文字メモの欄が無い（022 適用前）ときは、紙スキャンの赤文字だけ備考に含めて保存する
           red_note: redSupported ? (isVisit ? redNote.trim() : "") : !editing && redNote.trim() ? redNote.trim() : undefined,
-          member_ids: memberIds,
+          member_ids: blankNewVisitSeries ? [] : memberIds,
           case_owner: normalizeCaseOwner(caseOwner),
         },
         editing?.id ?? partialSeriesId ?? undefined
@@ -879,7 +880,7 @@ export function ScheduleFormDialog({
                         className={INPUT_CLASS}
                       />
                     </section>
-                    {index > 0 && (
+                    {index > 0 && !(entryType === "visit" && multiDay && !editing) && (
                       <>
                         <label className="flex items-center gap-3 text-lg font-bold text-slate-800">
                           <input
@@ -979,6 +980,18 @@ export function ScheduleFormDialog({
 
           <div className={SECTION_CLASS}>
             <section>
+              {entryType === "visit" && multiDay && !editing ? (
+                <p className="rounded-xl bg-white px-4 py-3 text-lg text-slate-700">
+                  連続日程の登録では、現場担当者は入れません。今日の配置で、その日ごとに決めてください。案件担当者のハンコはこれまでどおり選べます。
+                </p>
+              ) : null}
+              {entryType === "visit" && multiDay && editing ? (
+                <p className="mb-3 rounded-xl bg-white px-4 py-3 text-lg text-slate-700">
+                  担当者の追加・変更・解除は、いま開いている日だけに反映されます。他の日の担当者はそのままです。
+                </p>
+              ) : null}
+              {!(entryType === "visit" && multiDay && !editing) && (
+              <>
               <span className={LABEL_CLASS}>
                 {entryType === "visit"
                   ? equipmentUnits.length > 1
@@ -1025,6 +1038,8 @@ export function ScheduleFormDialog({
                     );
                   })}
                 </div>
+              )}
+              </>
               )}
             </section>
           </div>

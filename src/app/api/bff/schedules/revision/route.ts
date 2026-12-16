@@ -1,4 +1,5 @@
 import { bffError, bffGuard, bffJson, isIsoDate, isMissingDbObject } from "@/lib/bff/guard";
+import { isMissingFactoryWorkColumn } from "@/lib/schedule/factory-work";
 
 function hashText(text: string): string {
   let hash = 2166136261;
@@ -30,8 +31,13 @@ export async function GET(request: Request) {
       .order("id", { ascending: true });
 
   let schedules = await loadSchedules(
-    "id,updated_at,returned_at,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)"
+    "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)"
   );
+  if (schedules.error && isMissingFactoryWorkColumn(schedules.error)) {
+    schedules = await loadSchedules(
+      "id,updated_at,returned_at,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)"
+    );
+  }
   if (schedules.error) {
     schedules = await loadSchedules("id,updated_at,returned_at,schedule_assignments(member_id)");
   }
@@ -44,6 +50,7 @@ export async function GET(request: Request) {
     id: string;
     updated_at: string;
     returned_at: string | null;
+    is_factory_work?: boolean | null;
     case_owner?: string | null;
     series_id?: string | null;
     series_index?: number | null;
@@ -190,6 +197,7 @@ export async function GET(request: Request) {
       id: row.id,
       updated_at: row.updated_at,
       returned_at: row.returned_at,
+      is_factory_work: Boolean(row.is_factory_work),
       case_owner: row.case_owner ?? null,
       series_id: row.series_id ?? null,
       series_index: row.series_index ?? null,

@@ -308,27 +308,30 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       {!monthView && dual && timeRange && (
         <div className={`${gapTop} text-[13px] text-slate-700 ${clamp1}`}>{timeRange}</div>
       )}
+      {(sharedNames || (dual && hasSeparateUnitMembers)) && (
       <div className={`${compact || monthView ? "mt-0.5" : "mt-1"} text-sm font-bold text-slate-900 ${PLACE_TEXT} ${clamp2}`}>
         {dual && hasSeparateUnitMembers ? (
           <>
-            <span className="block">共通：{sharedNames || "未定"}</span>
+            {sharedNames ? <span className="block">共通：{sharedNames}</span> : null}
             {equipmentUnits.map((unit, index) => {
               if (index === 0 || unit.member_ids.length === 0) return null;
               const names = unit.member_ids
                 .map((id) => memberById.get(id))
                 .filter((name): name is string => Boolean(name))
                 .join("・");
+              if (!names) return null;
               return (
                 <span key={`mem-${unit.unit_index}`} className="block">
-                  {unit.unit_index}担当：{names || "未定"}
+                  {unit.unit_index}担当：{names}
                 </span>
               );
             })}
           </>
         ) : (
-          <>担当：{sharedNames || "未定"}</>
+          <>担当：{sharedNames}</>
         )}
       </div>
+      )}
     </div>
   );
 

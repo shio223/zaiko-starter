@@ -28,7 +28,6 @@ import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergen
 import {
   EMERGENCY_MISSING_MESSAGE,
   setScheduleEmergencyReturned,
-  startScheduleEmergency,
 } from "@/lib/supabase/schedule-emergencies";
 import {
   compareEmergenciesByReceivedAsc,
@@ -48,7 +47,7 @@ import {
   isEmergencyReturned,
 } from "@/lib/schedule/emergency-status";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
-import { setScheduleReturned } from "@/lib/supabase/schedules";
+import { setScheduleFactoryWork, setScheduleReturned } from "@/lib/supabase/schedules";
 import {
   SCHEDULE_ENTRY_TYPE_LABELS,
   scheduleRequesterNote,
@@ -160,6 +159,7 @@ function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
     source_type: "manual",
     source_id: null,
     returned_at: null,
+    is_factory_work: false,
     is_tentative: false,
     series_id: null,
     series_start: null,
@@ -510,36 +510,19 @@ export function TodayBoard() {
     }
   };
 
-  /** 突発ボタン：元の予定は変えずに突発を作る。担当0人なら担当選択必須 */
-  const startEmergency = async (schedule: Schedule) => {
-    if (emergencyLockRef.current) {
-      return;
-    }
-    if (!emergencySupported) {
-      setReturnError(EMERGENCY_MISSING_MESSAGE);
-      return;
-    }
-    emergencyLockRef.current = true;
-    setEmergencyBusyId(schedule.id);
+  /** 工場作業にする / 外す。帰社とは同時にならない */
+  const handleFactoryClick = async (schedule: Schedule) => {
+    if (readOnly || returningId) return;
+    setReturningId(schedule.id);
     setReturnError(null);
     try {
-      const fieldMemberCount = schedule.member_ids.filter((id) => {
-        const member = memberById.get(id);
-        return member && member.is_active && !isOfficeStaffMemberName(member.name);
-      }).length;
-      const id = await startScheduleEmergency(schedule.id);
-      await reloadAll();
-      if (fieldMemberCount < 1) {
-        setEmergencyBeginId(id);
-      } else {
-        setEmergencyEditId(id);
-      }
+      await setScheduleFactoryWork(schedule.id, !schedule.is_factory_work);
+      await reload({ silent: true });
     } catch (err) {
-      console.error("[TodayBoard] start emergency failed", err);
-      setReturnError(err instanceof Error ? err.message : "突発対応を始められませんでした。");
+      console.error("[TodayBoard] factory work failed", err);
+      setReturnError(err instanceof Error ? err.message : "工場作業を更新できませんでした。もう一度お試しください。");
     } finally {
-      emergencyLockRef.current = false;
-      setEmergencyBusyId(null);
+      setReturningId(null);
     }
   };
 
@@ -911,12 +894,12 @@ export function TodayBoard() {
                   returning={returningId === schedule.id}
                   returnDisabled={returningId !== null}
                   onToggleReturned={() => handleReturnClick(schedule)}
+                  onToggleFactory={() => void handleFactoryClick(schedule)}
                   emergency={emergency}
                   carryOver={isCarryOver}
                   memberById={memberById}
                   emergencyBusy={emergencyBusyId === schedule.id}
                   anyBusy={emergencyBusyId !== null}
-                  onStartEmergency={() => void startEmergency(schedule)}
                   onBeginEmergency={(em) => setEmergencyBeginId(em.id)}
                   onOpenEmergency={(em) => setEmergencyEditId(em.id)}
                   onToggleEmergencyReturned={(em) => handleEmergencyReturnClick(em)}
@@ -1083,6 +1066,8 @@ type PlaceRowProps = {
   /** どれかの行で帰社状態を保存中（連打防止） */
   returnDisabled: boolean;
   onToggleReturned: () => void;
+  /** 工場作業にする / 外す */
+  onToggleFactory: () => void;
   /** この予定の突発対応（無ければ null） */
   emergency: ScheduleEmergency | null;
   /** 未対応の繰り越し表示 */
@@ -1092,7 +1077,6 @@ type PlaceRowProps = {
   emergencyBusy: boolean;
   /** どこかの突発対応を保存中（連打防止） */
   anyBusy: boolean;
-  onStartEmergency: () => void;
   onBeginEmergency: (emergency: ScheduleEmergency) => void;
   onOpenEmergency: (emergency: ScheduleEmergency) => void;
   onToggleEmergencyReturned: (emergency: ScheduleEmergency) => void;
@@ -1114,11 +1098,11 @@ const PlaceRow = memo(function PlaceRow({
   returning,
   returnDisabled,
   onToggleReturned,
+  onToggleFactory,
   emergency,
   carryOver = false,
   emergencyBusy,
   anyBusy,
-  onStartEmergency,
   onBeginEmergency,
   onOpenEmergency,
   onToggleEmergencyReturned,
@@ -1347,9 +1331,7 @@ const PlaceRow = memo(function PlaceRow({
                   }
                 />
               ))
-            ) : (
-              <span className="text-[10px] text-slate-500 sm:text-xl">未定</span>
-            )}
+            ) : null}
             {!readOnly && (
             <span
               className={`rounded-full border border-dashed px-1.5 py-0.5 text-[9px] font-bold sm:border-2 sm:px-3 sm:py-1 sm:text-base ${
@@ -1375,7 +1357,9 @@ const PlaceRow = memo(function PlaceRow({
                     ? "bg-emerald-600 text-white"
                     : hasEmergency
                       ? "border border-orange-400 bg-orange-50 text-orange-900 sm:border-2"
-                      : "border border-slate-300 bg-white text-slate-600 sm:border-2"
+                      : schedule.is_factory_work
+                        ? "bg-blue-600 text-white"
+                        : "border border-slate-300 bg-white text-slate-600 sm:border-2"
                 }`}
                 aria-label={
                   returned
@@ -1384,7 +1368,9 @@ const PlaceRow = memo(function PlaceRow({
                       : "帰社済"
                     : hasEmergency
                       ? `突発・${emergencyStatusLabel ?? "未帰社"}`
-                      : "未帰社"
+                      : schedule.is_factory_work
+                        ? "工場作業"
+                        : "未帰社"
                 }
               >
                 {returned ? (
@@ -1400,6 +1386,8 @@ const PlaceRow = memo(function PlaceRow({
                   <span className="text-[10px] font-bold sm:text-base">
                     {emergencyStatusLabel ?? "未対応"}
                   </span>
+                ) : schedule.is_factory_work ? (
+                  <span className="text-[10px] font-bold sm:text-base">工場作業</span>
                 ) : (
                   <span className="text-[10px] font-bold sm:text-base">未帰社</span>
                 )}
@@ -1450,6 +1438,30 @@ const PlaceRow = memo(function PlaceRow({
               )}
             </button>
           ) : (
+            isVisit && schedule.is_factory_work ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onToggleFactory}
+                  disabled={returnDisabled}
+                  aria-pressed
+                  title="もう一度押すと工場作業を外します"
+                  className={`flex min-h-10 w-full flex-col items-center justify-center rounded-md border border-blue-800 bg-blue-600 px-0.5 py-1 font-bold leading-tight text-white hover:bg-blue-700 disabled:cursor-wait sm:min-h-[4.5rem] sm:rounded-xl sm:border-2 sm:px-1 sm:py-2 ${
+                    returnDisabled && !returning ? "opacity-60" : ""
+                  }`}
+                >
+                  <span className="text-[11px] sm:text-xl">{returning ? "…" : "工場作業"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleReturned}
+                  disabled={returnDisabled}
+                  className="flex h-5 w-full items-center justify-center rounded border border-emerald-600 bg-white text-[9px] font-bold leading-none text-emerald-800 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60 sm:h-6 sm:rounded-md sm:border-2 sm:text-sm"
+                >
+                  帰社
+                </button>
+              </>
+            ) : (
             isVisit && (
               <>
                 <button
@@ -1481,14 +1493,15 @@ const PlaceRow = memo(function PlaceRow({
                 {!returned && (
                   <button
                     type="button"
-                    onClick={onStartEmergency}
-                    disabled={anyBusy || returnDisabled}
-                    className="flex h-5 w-full items-center justify-center rounded border border-orange-500 bg-white text-[9px] font-bold leading-none text-orange-600 hover:bg-orange-50 active:bg-orange-100 disabled:cursor-wait disabled:opacity-60 sm:h-6 sm:rounded-md sm:border-2 sm:text-sm"
+                    onClick={onToggleFactory}
+                    disabled={returnDisabled}
+                    className="flex h-5 w-full items-center justify-center rounded border border-blue-600 bg-white text-[9px] font-bold leading-none text-blue-700 hover:bg-blue-50 active:bg-blue-100 disabled:cursor-wait disabled:opacity-60 sm:h-6 sm:rounded-md sm:border-2 sm:text-sm"
                   >
-                    {emergencyBusy ? "…" : "突発"}
+                    {returning ? "…" : "工場作業"}
                   </button>
                 )}
               </>
+            )
             )
           )}
           {!readOnly && !isVisit && onEditDayOff && (

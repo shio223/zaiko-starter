@@ -70,31 +70,25 @@ export async function loadSeriesRows(
   return (siblings.data ?? []) as SeriesRow[];
 }
 
-export async function replaceAssignments(
+/** 予定ごとの共通担当。連続日程の他の日へはコピーしない。 */
+export async function loadAssignmentMemberIds(
   supabase: SupabaseClient,
-  scheduleId: string,
-  memberIds: string[]
-): Promise<void> {
-  const removed = await supabase.from("schedule_assignments").delete().eq("schedule_id", scheduleId);
-  if (removed.error) throw new Error(removed.error.message);
-  const unique = [...new Set(memberIds)];
-  if (unique.length === 0) return;
-  const inserted = await supabase.from("schedule_assignments").insert(
-    unique.map((memberId) => ({ schedule_id: scheduleId, member_id: memberId }))
-  );
-  if (inserted.error) throw new Error(inserted.error.message);
-}
-
-export async function syncSeriesMembers(
-  supabase: SupabaseClient,
-  scheduleId: string,
-  memberIds: string[]
-): Promise<void> {
-  const rows = await loadSeriesRows(supabase, scheduleId);
-  for (const row of rows) {
-    if (row.id === scheduleId) continue;
-    await replaceAssignments(supabase, row.id, memberIds);
+  scheduleIds: string[]
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  if (scheduleIds.length === 0) return map;
+  const { data, error } = await supabase
+    .from("schedule_assignments")
+    .select("schedule_id,member_id")
+    .in("schedule_id", scheduleIds);
+  if (error) throw new Error(error.message);
+  for (const row of data ?? []) {
+    const item = row as { schedule_id: string; member_id: string };
+    const list = map.get(item.schedule_id) ?? [];
+    list.push(item.member_id);
+    map.set(item.schedule_id, list);
   }
+  return map;
 }
 
 export async function writeSeriesMeta(

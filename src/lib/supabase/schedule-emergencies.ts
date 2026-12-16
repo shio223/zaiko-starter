@@ -47,6 +47,7 @@ function toLinkedSchedule(row: Record<string, unknown>): Schedule {
     source_type: (row.source_type as Schedule["source_type"]) || "manual",
     source_id: row.source_id == null ? null : String(row.source_id),
     returned_at: row.returned_at == null ? null : String(row.returned_at),
+    is_factory_work: Boolean(row.is_factory_work),
     is_tentative: Boolean(row.is_tentative),
     series_id: row.series_id == null ? null : String(row.series_id),
     series_start: row.series_start == null ? null : String(row.series_start),

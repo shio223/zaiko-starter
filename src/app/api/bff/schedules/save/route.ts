@@ -8,13 +8,19 @@ import {
   normalizeEquipmentUnits,
 } from "@/lib/schedule/equipment-units";
 import {
+  assigneesForSeriesDay,
+  equipmentUnitsForSeriesDay,
+  type SeriesDayUnit,
+} from "@/lib/schedule/series-day-assignees";
+import {
   datesBetween,
+  loadAssignmentMemberIds,
+  loadEquipmentUnitsByScheduleIds,
   loadSeriesRows,
   readSeriesId,
   saveScheduleWithEquipmentUnits,
   SERIES_MISSING_MESSAGE,
   seriesColumnsReady,
-  syncSeriesMembers,
   writeCaseOwner,
   writeDualEquipment,
   writeEquipmentUnits,
@@ -104,18 +110,24 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseAdmin();
+  const visit = String(body.schedule.entry_type ?? "visit") === "visit";
+  const submittedUnits = body.applyEquipmentUnits
+    ? normalizeEquipmentUnits(body.equipmentUnits ?? [])
+    : [];
+
   /** 機器 units を本体と同じトランザクションで書く（可能なら）。戻り値 equipmentEmbedded=true なら後段の persistEquipment 不要 */
   const saveOne = async (
     id: string | null,
-    schedule: Record<string, unknown>
+    schedule: Record<string, unknown>,
+    memberIds: string[],
+    units: SeriesDayUnit[] | null
   ): Promise<{ id: string; equipmentEmbedded: boolean }> => {
-    if (body.applyEquipmentUnits && !body.syncMembersOnly) {
-      const units = normalizeEquipmentUnits(body.equipmentUnits ?? []);
+    if (units && body.applyEquipmentUnits && !body.syncMembersOnly) {
       const combined = await saveScheduleWithEquipmentUnits(
         supabase,
         id,
         schedule,
-        body.memberIds ?? [],
+        memberIds,
         units
       );
       if (combined.status === "ok") {
@@ -126,7 +138,7 @@ export async function POST(request: Request) {
     const { data, error } = await supabase.rpc("save_schedule", {
       p_id: id,
       p_schedule: schedule,
-      p_member_ids: body.memberIds,
+      p_member_ids: memberIds,
     });
     if (error) {
       const failure = new Error(error.message) as Error & { code?: string };
@@ -231,16 +243,36 @@ export async function POST(request: Request) {
 
   try {
     if (body.syncMembersOnly || !body.applySeries) {
-      const savedOne = await saveOne(body.id ?? null, body.schedule);
+      const savedOne = await saveOne(
+        body.id ?? null,
+        body.schedule,
+        body.memberIds ?? [],
+        body.applyEquipmentUnits ? submittedUnits : null
+      );
       const id = savedOne.id;
-      if (body.syncMembersOnly && (await seriesColumnsReady(supabase))) {
-        await syncSeriesMembers(supabase, id, body.memberIds);
-      }
       if (!body.syncMembersOnly) {
         const seriesRows = (await seriesColumnsReady(supabase)) ? await loadSeriesRows(supabase, id) : [];
         const ids = seriesRows.length > 0 ? seriesRows.map((row) => row.id) : [id];
         await persistCaseOwner(ids);
-        await syncEquipmentToIds(ids, savedOne.equipmentEmbedded ? id : null);
+        if (ids.length <= 1 || !body.applyEquipmentUnits) {
+          await syncEquipmentToIds(ids, savedOne.equipmentEmbedded ? id : null);
+        } else {
+          const loaded = await loadEquipmentUnitsByScheduleIds(supabase, ids);
+          for (const siblingId of ids) {
+            if (siblingId === id && savedOne.equipmentEmbedded) continue;
+            const units = equipmentUnitsForSeriesDay({
+              visit,
+              sameDate: true,
+              anchor: siblingId === id,
+              submitted: submittedUnits,
+              existingUnits: loaded.bySchedule.get(siblingId) ?? [],
+            });
+            const written = await writeEquipmentUnits(supabase, [siblingId], units);
+            if (written === "missing") {
+              await persistEquipment([siblingId]);
+            }
+          }
+        }
       }
       return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
     }
@@ -280,17 +312,27 @@ export async function POST(request: Request) {
       if (dates.length > 1 || body.isTentative) {
         return NextResponse.json({ error: SERIES_MISSING_MESSAGE }, { status: 503 });
       }
-      const savedOne = await saveOne(body.id ?? null, {
-        ...body.schedule,
-        schedule_date: dates[0],
-      });
+      const savedOne = await saveOne(
+        body.id ?? null,
+        {
+          ...body.schedule,
+          schedule_date: dates[0],
+        },
+        body.memberIds ?? [],
+        body.applyEquipmentUnits ? submittedUnits : null
+      );
       await persistCaseOwner([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (!wantsSeries && dates.length === 1 && !body.id) {
-      const savedOne = await saveOne(null, { ...body.schedule, schedule_date: dates[0] });
+      const savedOne = await saveOne(
+        null,
+        { ...body.schedule, schedule_date: dates[0] },
+        body.memberIds ?? [],
+        body.applyEquipmentUnits ? submittedUnits : null
+      );
       await writeSeriesMeta(supabase, [{ id: savedOne.id, date: dates[0] }], start, end, false);
       await persistCaseOwner([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
@@ -303,6 +345,14 @@ export async function POST(request: Request) {
     const byDate = new Map(existing.map((row) => [row.schedule_date, row]));
     const used = new Set<string>();
     const saved: { id: string; date: string }[] = [];
+    const assignmentMap = await loadAssignmentMemberIds(
+      supabase,
+      existing.map((row) => row.id)
+    );
+    const existingUnitLoad = await loadEquipmentUnitsByScheduleIds(
+      supabase,
+      existing.map((row) => row.id)
+    );
     let allEquipmentEmbedded = body.applyEquipmentUnits === true;
     let failedDate: string | null = null;
 
@@ -325,23 +375,36 @@ export async function POST(request: Request) {
     try {
       for (const date of dates) {
         failedDate = date;
-        const sameDate = byDate.get(date);
+        const sameDayRow = byDate.get(date);
         const reusable =
-          sameDate && !used.has(sameDate.id)
-            ? sameDate
+          sameDayRow && !used.has(sameDayRow.id)
+            ? sameDayRow
             : existing.find((row) => !used.has(row.id) && !dates.includes(row.schedule_date));
         const payload = { ...body.schedule, schedule_date: date };
-        if (reusable) {
-          const savedOne = await saveOne(reusable.id, payload);
-          used.add(savedOne.id);
-          saved.push({ id: savedOne.id, date });
-          allEquipmentEmbedded = allEquipmentEmbedded && savedOne.equipmentEmbedded;
-        } else {
-          const savedOne = await saveOne(null, payload);
-          used.add(savedOne.id);
-          saved.push({ id: savedOne.id, date });
-          allEquipmentEmbedded = allEquipmentEmbedded && savedOne.equipmentEmbedded;
-        }
+        const keepsAssignees = Boolean(reusable && reusable.schedule_date === date);
+        const anchor = Boolean(body.id && reusable && reusable.id === body.id && keepsAssignees);
+        const memberIds = assigneesForSeriesDay({
+          visit,
+          sameDate: keepsAssignees,
+          anchor,
+          submittedMemberIds: body.memberIds ?? [],
+          existingMemberIds: reusable ? assignmentMap.get(reusable.id) ?? [] : [],
+        });
+        const dayUnits = body.applyEquipmentUnits
+          ? equipmentUnitsForSeriesDay({
+              visit,
+              sameDate: keepsAssignees,
+              anchor,
+              submitted: submittedUnits,
+              existingUnits: reusable
+                ? existingUnitLoad.bySchedule.get(reusable.id) ?? []
+                : [],
+            })
+          : null;
+        const savedOne = await saveOne(reusable ? reusable.id : null, payload, memberIds, dayUnits);
+        used.add(savedOne.id);
+        saved.push({ id: savedOne.id, date });
+        allEquipmentEmbedded = allEquipmentEmbedded && savedOne.equipmentEmbedded;
       }
       failedDate = null;
     } catch (error) {

@@ -62,6 +62,8 @@ export type Schedule = {
   source_id: string | null;
   /** 帰社日時（null = 未帰社）。お客様先の予定だけ。保存は set_schedule_returned で行う */
   returned_at: string | null;
+  /** その日が工場作業か。時刻は無い。帰社とは同時に成立しない。041 未適用時は false */
+  is_factory_work: boolean;
   /** 仮予定。030 適用前は false */
   is_tentative: boolean;
   /** 複数日予定のまとまり。1日予定と 030 適用前は null */

@@ -213,6 +213,7 @@ function sameScheduleList(a: Schedule[], b: Schedule[]): boolean {
       left.id !== right.id ||
       left.updated_at !== right.updated_at ||
       left.returned_at !== right.returned_at ||
+      left.is_factory_work !== right.is_factory_work ||
       left.member_ids.length !== right.member_ids.length ||
       left.member_ids.some((id, index) => id !== right.member_ids[index]) ||
       left.site_name !== right.site_name ||

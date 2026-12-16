@@ -921,6 +921,7 @@ export function PaperScanDialog({
         }
       }
       const scheduleDate = form.multiDay ? form.startDate : form.date;
+      const blankSeriesAssignees = form.multiDay;
       const unitsPayload = normalizeEquipmentUnits([
         {
           equipment_name: form.equipment.trim(),
@@ -930,7 +931,7 @@ export function PaperScanDialog({
         ...form.extraUnits.map((unit) => ({
           equipment_name: unit.equipment.trim(),
           inspection_type: unit.inspection.trim(),
-          member_ids: unit.separateMembers ? unit.memberIds : [],
+          member_ids: blankSeriesAssignees || !unit.separateMembers ? [] : unit.memberIds,
         })),
       ]);
       const legacy = legacyDualFromUnits(unitsPayload);
@@ -945,7 +946,7 @@ export function PaperScanDialog({
         end_time: null,
         notes: form.notes.trim(),
         red_note: normalizeRedText(form.redNote),
-        member_ids: form.memberIds,
+        member_ids: blankSeriesAssignees ? [] : form.memberIds,
         case_owner: normalizeCaseOwner(form.caseOwner),
         series_start: form.multiDay ? form.startDate : scheduleDate,
         series_end: form.multiDay ? form.endDate : scheduleDate,
@@ -1728,6 +1729,8 @@ export function PaperScanDialog({
                                   placeholder={`${index + 2}台目の作業内容`}
                                 />
                               </div>
+                              {!form.multiDay && (
+                              <>
                               <label className="flex items-center gap-3 text-lg font-bold text-slate-800">
                                 <input
                                   type="checkbox"
@@ -1766,6 +1769,8 @@ export function PaperScanDialog({
                                     );
                                   })}
                                 </div>
+                              )}
+                              </>
                               )}
                             </div>
                           ))}
@@ -1823,6 +1828,12 @@ export function PaperScanDialog({
                         </div>
 
                         <div>
+                          {form.multiDay ? (
+                            <p className="rounded-xl bg-slate-50 px-3 py-2 text-base text-slate-700">
+                              連続日程の登録では、現場担当者は入れません。今日の配置で、その日ごとに決めてください。
+                            </p>
+                          ) : (
+                          <>
                           <span className={LABEL_CLASS}>
                             {form.extraUnits.length > 0
                               ? "作業担当者（共通）"
@@ -1857,6 +1868,8 @@ export function PaperScanDialog({
                           <p className="mt-1 text-base text-slate-500">
                             まだ決まっていなければ、選ばずに登録できます（自動では割り当てません）。担当者はあとから「今日の配置」や予定の編集で設定・変更できます。
                           </p>
+                          </>
+                          )}
                         </div>
 
                         <div>

@@ -6,6 +6,7 @@ import {
   loadEquipmentUnitsByScheduleIds,
 } from "@/lib/supabase/schedule-series";
 import { isMissingCaseOwnerColumn } from "@/lib/schedule/case-owner";
+import { isMissingFactoryWorkColumn } from "@/lib/schedule/factory-work";
 import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
@@ -21,6 +22,7 @@ const SERIES_SELECT =
 const CASE_OWNER_SELECT = SERIES_SELECT + ",case_owner";
 const DUAL_SELECT =
   CASE_OWNER_SELECT + ",equipment_name_2,inspection_type_2,equipment2_member_ids";
+const FACTORY_SELECT = DUAL_SELECT + ",is_factory_work";
 
 export async function GET(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -46,7 +48,12 @@ export async function GET(request: Request) {
       .order("schedule_date", { ascending: true })
       .order("start_time", { ascending: true, nullsFirst: false });
 
-  let { data, error } = await query(DUAL_SELECT);
+  let { data, error } = await query(FACTORY_SELECT);
+  if (error && isMissingFactoryWorkColumn(error)) {
+    const withoutFactory = await query(DUAL_SELECT);
+    data = withoutFactory.data;
+    error = withoutFactory.error;
+  }
   if (error && isMissingDualEquipmentColumn(error)) {
     const withoutDual = await query(CASE_OWNER_SELECT);
     data = withoutDual.data;

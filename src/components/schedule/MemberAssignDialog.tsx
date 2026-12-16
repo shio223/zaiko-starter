@@ -214,7 +214,7 @@ export function MemberAssignDialog({
               disabled={saving}
               className={BUTTON_CLASS}
             >
-              全員はずす（未定にする）
+              全員はずす
             </button>
           )}
           <button type="button" onClick={onClose} disabled={saving} className={`${BUTTON_CLASS} sm:ml-auto`}>

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isMissingFactoryWorkColumn } from "@/lib/schedule/factory-work";
 import { isUuid } from "@/lib/bff/guard";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
@@ -189,16 +190,20 @@ export async function GET(request: Request) {
   let linkedSchedules: Record<string, unknown>[] = [];
   if (extraScheduleIds.length > 0) {
     const uniqueIds = [...new Set(extraScheduleIds)];
-    const { data: linked, error: linkedError } = await supabase
+    const linkedSelect =
+      "id,schedule_date,entry_type,customer_name,site_name,equipment_name,inspection_type," +
+      "start_time,end_time,notes,red_note,source_type,source_id,returned_at,created_at,updated_at," +
+      "is_tentative,series_id,series_start,series_end,series_index,series_length,case_owner," +
+      "equipment_name_2,inspection_type_2,equipment2_member_ids," +
+      "schedule_assignments(member_id)";
+    let linkedQuery = await supabase
       .from("schedules")
-      .select(
-        "id,schedule_date,entry_type,customer_name,site_name,equipment_name,inspection_type," +
-          "start_time,end_time,notes,red_note,source_type,source_id,returned_at,created_at,updated_at," +
-          "is_tentative,series_id,series_start,series_end,series_index,series_length,case_owner," +
-          "equipment_name_2,inspection_type_2,equipment2_member_ids," +
-          "schedule_assignments(member_id)"
-      )
+      .select(linkedSelect + ",is_factory_work")
       .in("id", uniqueIds);
+    if (linkedQuery.error && isMissingFactoryWorkColumn(linkedQuery.error)) {
+      linkedQuery = await supabase.from("schedules").select(linkedSelect).in("id", uniqueIds);
+    }
+    const { data: linked, error: linkedError } = linkedQuery;
 
     if (!linkedError && linked) {
       linkedSchedules = linked as unknown as Record<string, unknown>[];
