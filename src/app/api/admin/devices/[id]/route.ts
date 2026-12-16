@@ -7,6 +7,7 @@ import {
 import { isForkliftLockEnabled } from "@/lib/device-auth/forklift-lock";
 import {
   deviceRequiresPasswordUnlock,
+  reassignActiveDevice,
   resetPasswordUnlockRequired,
   revokeDevice,
   setDeviceForkliftLockEnabled,
@@ -67,6 +68,13 @@ export async function PATCH(request: Request, context: RouteContext) {
     resetPasswordUnlock?: boolean;
     scheduleDisplay?: boolean;
     forkliftLockEnabled?: boolean;
+    reassign?: {
+      ownershipType?: "personal" | "shared";
+      externalLineNumber?: string;
+      personalDisplayName?: string;
+      deviceLabel?: string;
+      confirmWarnings?: boolean;
+    };
   };
   try {
     body = (await request.json()) as typeof body;
@@ -75,6 +83,55 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   try {
+    if (body.reassign && typeof body.reassign === "object") {
+      const ownershipType = body.reassign.ownershipType;
+      if (ownershipType !== "personal" && ownershipType !== "shared") {
+        return NextResponse.json({ error: "区分を選択してください。" }, { status: 400 });
+      }
+      const result = await reassignActiveDevice({
+        deviceId: id,
+        actorUserId: auth.auth.userId,
+        ownershipType,
+        externalLineNumber: body.reassign.externalLineNumber,
+        personalDisplayName: body.reassign.personalDisplayName,
+        deviceLabel: body.reassign.deviceLabel,
+        confirmWarnings: body.reassign.confirmWarnings === true,
+      });
+      if (!result.ok) {
+        const status =
+          result.code === "not_found" ? 404 : result.code === "invalid" ? 400 : 409;
+        return NextResponse.json(
+          { error: result.message, code: result.code, warnings: result.warnings ?? [] },
+          { status }
+        );
+      }
+      const device = result.device;
+      return NextResponse.json(
+        {
+          ok: true,
+          device: {
+            id: device.id,
+            ownershipType: device.ownership_type,
+            externalLineNumber: device.external_line_number,
+            registeredDisplayName: device.registered_display_name ?? "",
+            deviceLabel: device.device_label,
+            deviceType: device.device_type,
+            status: device.status,
+            registeredAt: device.registered_at,
+            lastUsedAt: device.last_used_at,
+            expiresAt: device.expires_at,
+            failedUnlockAttempts: device.failed_unlock_attempts,
+            requiresPassword: deviceRequiresPasswordUnlock(device),
+            revokedAt: device.revoked_at,
+            revokedReason: device.revoked_reason,
+            scheduleDisplay: device.access_mode === "schedule_display",
+            forkliftLockEnabled: isForkliftLockEnabled(device),
+          },
+        },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     if (body.resetPasswordUnlock === true) {
       const updated = await resetPasswordUnlockRequired({
         deviceId: id,

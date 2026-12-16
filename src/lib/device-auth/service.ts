@@ -22,6 +22,7 @@ import {
   randomToken,
   safeEqualSecret,
 } from "@/lib/device-auth/crypto";
+import { planDeviceReassign } from "@/lib/device-auth/device-reassign";
 import {
   normalizeExtensionInput,
   resolveExtensionEntry,
@@ -808,6 +809,7 @@ export async function inspectUnlockSession(
     return { ok: false, reason: "absolute_expired" };
   }
 
+  // 解除セッションは端末IDだけを持つ。所有者は毎回端末行から読む。
   const device = await store.getDevice(session.device_id);
   if (!device || device.status !== "active") {
     return { ok: false, reason: "device_inactive" };
@@ -866,6 +868,129 @@ export async function revokeUnlockToken(
   await store.updateUnlockSession(session.id, {
     revoked_at: new Date().toISOString(),
   });
+}
+
+/**
+ * 登録解除済み端末の行だけを消す。有効端末は拒否する。
+ * 内線マスタ・社員マスタ・他端末は触らない。
+ * お知らせの配信対象・確認履歴はスナップショット列が残る（FK は SET NULL）。
+ */
+export async function purgeRevokedDevice(input: {
+  deviceId: string;
+  actorUserId: string;
+}): Promise<"deleted" | "not_found" | "still_active"> {
+  const store = getDeviceStore();
+  const device = await store.getDevice(input.deviceId);
+  if (!device) return "not_found";
+  if (device.status !== "revoked") return "still_active";
+
+  const result = await store.deleteRevokedDevice(input.deviceId);
+  if (result !== "deleted") return result;
+
+  await store.addAudit({
+    event_type: "device_purged",
+    actor_user_id: input.actorUserId,
+    device_id: null,
+    external_line_number: device.external_line_number,
+    detail: {
+      purged_device_id: device.id,
+      ownership_type: device.ownership_type,
+      device_label: device.device_label,
+      registered_display_name: device.registered_display_name ?? "",
+    },
+  });
+  return "deleted";
+}
+
+/**
+ * 有効端末の区分・所有者だけを変える。端末ID・トークン・閲覧専用・ロックは維持。
+ * お知らせの確認履歴と配信スナップショットは更新しない。
+ */
+export async function reassignActiveDevice(input: {
+  deviceId: string;
+  actorUserId: string;
+  ownershipType: "personal" | "shared";
+  externalLineNumber?: string;
+  personalDisplayName?: string;
+  deviceLabel?: string;
+  confirmWarnings?: boolean;
+}): Promise<
+  | { ok: true; device: RegisteredDevice }
+  | {
+      ok: false;
+      code: "not_found" | "not_active" | "invalid" | "warnings";
+      message: string;
+      warnings?: string[];
+    }
+> {
+  const store = getDeviceStore();
+  const device = await store.getDevice(input.deviceId);
+  if (!device) {
+    return { ok: false, code: "not_found", message: "端末が見つかりません。" };
+  }
+  if (device.status !== "active") {
+    return {
+      ok: false,
+      code: "not_active",
+      message: "有効な端末だけ区分・所有者を変更できます。",
+    };
+  }
+
+  const extension =
+    input.ownershipType === "personal"
+      ? await resolveExtensionEntry(input.externalLineNumber ?? "")
+      : null;
+  const planned = planDeviceReassign(
+    device,
+    {
+      ownershipType: input.ownershipType,
+      externalLineNumber: input.externalLineNumber,
+      personalDisplayName: input.personalDisplayName,
+      deviceLabel: input.deviceLabel,
+      confirmWarnings: input.confirmWarnings,
+    },
+    extension
+  );
+  if (!planned.ok) {
+    return {
+      ok: false,
+      code: planned.code,
+      message: planned.message,
+      warnings: planned.warnings,
+    };
+  }
+
+  const updated = await store.updateActiveDeviceOwnership(input.deviceId, planned.patch);
+  if (!updated) {
+    return {
+      ok: false,
+      code: "not_active",
+      message: "有効な端末だけ区分・所有者を変更できます。",
+    };
+  }
+
+  await store.addAudit({
+    event_type: "device_reassigned",
+    actor_user_id: input.actorUserId,
+    device_id: device.id,
+    external_line_number: updated.external_line_number,
+    detail: {
+      before: {
+        ownership_type: device.ownership_type,
+        external_line_number: device.external_line_number,
+        registered_display_name: device.registered_display_name ?? "",
+        device_label: device.device_label,
+      },
+      after: {
+        ownership_type: updated.ownership_type,
+        external_line_number: updated.external_line_number,
+        registered_display_name: updated.registered_display_name ?? "",
+        device_label: updated.device_label,
+      },
+    },
+  });
+
+  return { ok: true, device: updated };
 }
 
 export async function revokeDevice(input: {

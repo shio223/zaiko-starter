@@ -105,6 +105,62 @@ export const memoryDeviceStore = {
     return { ...next };
   },
 
+  /** 有効端末だけ、区分・所有者の列だけ更新する。トークンと既存設定は維持。 */
+  async updateActiveDeviceOwnership(
+    id: string,
+    patch: Pick<
+      RegisteredDevice,
+      | "ownership_type"
+      | "external_line_number"
+      | "registered_display_name"
+      | "device_label"
+    >
+  ): Promise<RegisteredDevice | null> {
+    const current = store().devices.get(id);
+    if (!current || current.status !== "active") return null;
+    const next: RegisteredDevice = {
+      ...current,
+      ownership_type: patch.ownership_type,
+      external_line_number: patch.external_line_number,
+      registered_display_name: patch.registered_display_name,
+      device_label: patch.device_label,
+      id: current.id,
+      token_hash: current.token_hash,
+      status: current.status,
+      access_mode: current.access_mode,
+      forklift_lock_enabled: current.forklift_lock_enabled,
+      updated_at: nowIso(),
+    };
+    store().devices.set(id, next);
+    return { ...next };
+  },
+
+  /**
+   * 登録解除済み端末だけを消す。
+   * 本番の外部キーと同じ範囲だけ追随する（この端末の解除セッション削除、
+   * 登録コードと監査ログの device_id は NULL 化。他端末・マスタは触らない）。
+   */
+  async deleteRevokedDevice(
+    id: string
+  ): Promise<"deleted" | "not_found" | "still_active"> {
+    const current = store().devices.get(id);
+    if (!current) return "not_found";
+    if (current.status !== "revoked") return "still_active";
+    store().devices.delete(id);
+    for (const [sessionId, session] of store().sessions) {
+      if (session.device_id === id) store().sessions.delete(sessionId);
+    }
+    for (const [codeId, code] of store().codes) {
+      if (code.used_device_id === id) {
+        store().codes.set(codeId, { ...code, used_device_id: null });
+      }
+    }
+    for (const audit of store().audits) {
+      if (audit.device_id === id) audit.device_id = null;
+    }
+    return "deleted";
+  },
+
   async listDevices(): Promise<RegisteredDevice[]> {
     return [...store().devices.values()]
       .map((d) => ({ ...d }))

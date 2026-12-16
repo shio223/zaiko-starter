@@ -94,6 +94,54 @@ export const supabaseDeviceStore = {
     return (data as RegisteredDevice | null) ?? null;
   },
 
+  /** 有効端末だけ、区分・所有者の列だけ更新する。トークンと既存設定は維持。 */
+  async updateActiveDeviceOwnership(
+    id: string,
+    patch: Pick<
+      RegisteredDevice,
+      | "ownership_type"
+      | "external_line_number"
+      | "registered_display_name"
+      | "device_label"
+    >
+  ): Promise<RegisteredDevice | null> {
+    const { data, error } = await admin()
+      .from("registered_devices")
+      .update({
+        ownership_type: patch.ownership_type,
+        external_line_number: patch.external_line_number,
+        registered_display_name: patch.registered_display_name,
+        device_label: patch.device_label,
+      })
+      .eq("id", id)
+      .eq("status", "active")
+      .select("*")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as RegisteredDevice | null) ?? null;
+  },
+
+  /**
+   * 登録解除済みの1台だけを削除する。
+   * status=revoked を条件にするため、有効端末は0件削除になる。
+   * 外部キーは DB 側（セッションは当該端末のみ CASCADE、監査・お知らせ・登録コードは SET NULL）。
+   */
+  async deleteRevokedDevice(
+    id: string
+  ): Promise<"deleted" | "not_found" | "still_active"> {
+    const { data, error } = await admin()
+      .from("registered_devices")
+      .delete()
+      .eq("id", id)
+      .eq("status", "revoked")
+      .select("id");
+    if (error) throw new Error(error.message);
+    if (data && data.length > 0) return "deleted";
+    const existing = await this.getDevice(id);
+    if (!existing) return "not_found";
+    return "still_active";
+  },
+
   async insertCode(
     input: Omit<
       RegistrationCode,

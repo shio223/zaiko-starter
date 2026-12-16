@@ -28,6 +28,12 @@ type DeviceRow = {
   revokedReason?: string;
 };
 
+type ExtensionOption = {
+  extension: string;
+  displayName: string | null;
+  kind: "fixed" | "free_name";
+};
+
 type Summary = {
   activeCount: number;
   personalCount: number;
@@ -170,6 +176,7 @@ export function DeviceAdminPanel() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [extensions, setExtensions] = useState<ExtensionOption[]>([]);
 
   const groups = useMemo(() => buildGroups(devices), [devices]);
 
@@ -196,6 +203,11 @@ export function DeviceAdminPanel() {
       const data = (await res.json()) as { summary: Summary; devices: DeviceRow[] };
       setSummary(data.summary);
       setDevices(data.devices);
+      const extRes = await fetch("/api/auth/device/extensions", { cache: "no-store" });
+      if (extRes.ok) {
+        const extBody = (await extRes.json()) as { extensions?: ExtensionOption[] };
+        setExtensions(extBody.extensions ?? []);
+      }
       setError(null);
       setReady(true);
     } catch {
@@ -252,6 +264,93 @@ export function DeviceAdminPanel() {
       setError("登録解除に失敗しました。");
       return;
     }
+    await load();
+  };
+
+  const purge = async (id: string) => {
+    const target = devices.find((row) => row.id === id);
+    const label = target?.deviceLabel.trim() || "この端末";
+    if (
+      !window.confirm(
+        `「${label}」を完全に削除しますか？\n登録解除済みの端末だけが対象です。この操作は取り消せません。\n内線マスタ、社員マスタ、他の端末、お知らせの配信履歴は削除しません。`
+      )
+    ) {
+      return;
+    }
+    setBusyId(id);
+    setError(null);
+    const res = await fetch(`/api/admin/devices/${id}/purge`, {
+      method: "POST",
+      credentials: "include",
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      setBusyId(null);
+      setError(body?.error || "完全削除に失敗しました。");
+      return;
+    }
+    setDevices((list) => list.filter((row) => row.id !== id));
+    setBusyId(null);
+    await load();
+  };
+
+  const reassign = async (
+    id: string,
+    payload: {
+      ownershipType: "personal" | "shared";
+      externalLineNumber?: string;
+      personalDisplayName?: string;
+      deviceLabel?: string;
+    }
+  ) => {
+    if (
+      !window.confirm(
+        "端末IDとログインはそのまま、区分・所有者だけ変更します。\n変更前の所有者宛てのお知らせは、変更後の所有者には届きません。\n端末宛てのお知らせはこの端末のままです。"
+      )
+    ) {
+      return;
+    }
+    setBusyId(id);
+    setError(null);
+    const send = (confirmWarnings: boolean) =>
+      fetch(`/api/admin/devices/${id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reassign: { ...payload, confirmWarnings } }),
+      });
+    let res = await send(false);
+    if (res.status === 409) {
+      const body = (await res.json().catch(() => null)) as {
+        code?: string;
+        error?: string;
+        warnings?: string[];
+      } | null;
+      if (body?.code === "warnings") {
+        const text = (body.warnings ?? [body.error]).filter(Boolean).join("\n");
+        if (!window.confirm(`${text}\n\nこの内容で保存しますか？`)) {
+          setBusyId(null);
+          return;
+        }
+        res = await send(true);
+      } else {
+        setBusyId(null);
+        setError(body?.error || "区分・所有者を変更できませんでした。");
+        return;
+      }
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      setBusyId(null);
+      setError(body?.error || "区分・所有者を変更できませんでした。");
+      return;
+    }
+    const body = (await res.json()) as { device?: DeviceRow };
+    if (body.device?.id) {
+      const next = body.device;
+      setDevices((list) => list.map((row) => (row.id === next.id ? { ...row, ...next } : row)));
+    }
+    setBusyId(null);
     await load();
   };
 
@@ -365,8 +464,9 @@ export function DeviceAdminPanel() {
     );
   }
 
-  const personalGroupCount = groups.filter((g) => g.kind === "personal").length;
-  const sharedGroupCount = groups.filter((g) => g.kind === "shared").length;
+  const visibleGroups = groups.filter((g) => g.devices.length > 0);
+  const personalGroupCount = visibleGroups.filter((g) => g.kind === "personal").length;
+  const sharedGroupCount = visibleGroups.filter((g) => g.kind === "shared").length;
 
   return (
     <main
@@ -422,12 +522,12 @@ export function DeviceAdminPanel() {
           個人（{personalGroupCount}）
         </h2>
         <div className="flex flex-col gap-2">
-          {groups.filter((g) => g.kind === "personal").length === 0 ? (
+          {visibleGroups.filter((g) => g.kind === "personal").length === 0 ? (
             <p className="rounded-xl border border-dashed border-[#cbd5e1] p-6 text-center text-[#64748b]">
               個人端末はありません。
             </p>
           ) : (
-            groups
+            visibleGroups
               .filter((g) => g.kind === "personal")
               .map((g) => (
                 <PersonGroupCard
@@ -438,6 +538,9 @@ export function DeviceAdminPanel() {
                   busyId={busyId}
                   onRename={rename}
                   onRevoke={revoke}
+                  onPurge={purge}
+                  onReassign={reassign}
+                  extensions={extensions}
                   onResetPassword={resetPasswordGate}
                   onScheduleDisplay={setScheduleDisplay}
                   onForkliftLock={setForkliftLock}
@@ -452,12 +555,12 @@ export function DeviceAdminPanel() {
           共用端末（{sharedGroupCount}）
         </h2>
         <div className="flex flex-col gap-2">
-          {groups.filter((g) => g.kind === "shared").length === 0 ? (
+          {visibleGroups.filter((g) => g.kind === "shared").length === 0 ? (
             <p className="rounded-xl border border-dashed border-[#cbd5e1] p-6 text-center text-[#64748b]">
               共用端末はありません。
             </p>
           ) : (
-            groups
+            visibleGroups
               .filter((g) => g.kind === "shared")
               .map((g) => (
                 <PersonGroupCard
@@ -468,6 +571,9 @@ export function DeviceAdminPanel() {
                   busyId={busyId}
                   onRename={rename}
                   onRevoke={revoke}
+                  onPurge={purge}
+                  onReassign={reassign}
+                  extensions={extensions}
                   onResetPassword={resetPasswordGate}
                   onScheduleDisplay={setScheduleDisplay}
                   onForkliftLock={setForkliftLock}
@@ -487,6 +593,9 @@ function PersonGroupCard({
   busyId,
   onRename,
   onRevoke,
+  onPurge,
+  onReassign,
+  extensions,
   onResetPassword,
   onScheduleDisplay,
   onForkliftLock,
@@ -497,6 +606,17 @@ function PersonGroupCard({
   busyId: string | null;
   onRename: (id: string, current: string) => void;
   onRevoke: (id: string) => void;
+  onPurge: (id: string) => void;
+  onReassign: (
+    id: string,
+    payload: {
+      ownershipType: "personal" | "shared";
+      externalLineNumber?: string;
+      personalDisplayName?: string;
+      deviceLabel?: string;
+    }
+  ) => void;
+  extensions: ExtensionOption[];
   onResetPassword: (id: string) => void;
   onScheduleDisplay: (id: string, enabled: boolean) => void;
   onForkliftLock: (id: string, enabled: boolean) => void;
@@ -533,6 +653,9 @@ function PersonGroupCard({
               busyId={busyId}
               onRename={onRename}
               onRevoke={onRevoke}
+              onPurge={onPurge}
+              onReassign={onReassign}
+              extensions={extensions}
               onResetPassword={onResetPassword}
               onScheduleDisplay={onScheduleDisplay}
               onForkliftLock={onForkliftLock}
@@ -549,6 +672,9 @@ function DeviceDetail({
   busyId,
   onRename,
   onRevoke,
+  onPurge,
+  onReassign,
+  extensions,
   onResetPassword,
   onScheduleDisplay,
   onForkliftLock,
@@ -557,6 +683,17 @@ function DeviceDetail({
   busyId: string | null;
   onRename: (id: string, current: string) => void;
   onRevoke: (id: string) => void;
+  onPurge: (id: string) => void;
+  onReassign: (
+    id: string,
+    payload: {
+      ownershipType: "personal" | "shared";
+      externalLineNumber?: string;
+      personalDisplayName?: string;
+      deviceLabel?: string;
+    }
+  ) => void;
+  extensions: ExtensionOption[];
   onResetPassword: (id: string) => void;
   onScheduleDisplay: (id: string, enabled: boolean) => void;
   onForkliftLock: (id: string, enabled: boolean) => void;
@@ -564,6 +701,7 @@ function DeviceDetail({
   const managedName = d.deviceLabel.trim() || "（名称なし）";
   const forkliftOn = d.forkliftLockEnabled !== false;
   const isActive = d.status === "active";
+  const [editingOwner, setEditingOwner] = useState(false);
 
   return (
     <div
@@ -615,6 +753,14 @@ function DeviceDetail({
           </button>
           <button
             type="button"
+            disabled={busyId === d.id}
+            className="min-h-10 rounded-lg border border-[#1e3a5f] bg-white px-3 text-sm font-bold text-[#1e3a5f]"
+            onClick={() => setEditingOwner((open) => !open)}
+          >
+            {editingOwner ? "区分・所有者を閉じる" : "区分・所有者を変更"}
+          </button>
+          <button
+            type="button"
             disabled={busyId === d.id || d.scheduleDisplay}
             title={
               d.scheduleDisplay
@@ -654,7 +800,202 @@ function DeviceDetail({
           </button>
         </div>
       )}
+      {isActive && editingOwner && (
+        <OwnershipEditor
+          device={d}
+          extensions={extensions}
+          busy={busyId === d.id}
+          onSave={(payload) => void onReassign(d.id, payload)}
+        />
+      )}
+      {!isActive && (
+        <div className="mt-3 flex justify-end">
+          <button
+            type="button"
+            disabled={busyId === d.id}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#dc2626] bg-white px-3 text-sm font-bold text-[#dc2626] disabled:opacity-50"
+            onClick={() => void onPurge(d.id)}
+          >
+            <TrashIcon />
+            完全削除
+          </button>
+        </div>
+      )}
     </div>
+  );
+}
+
+function OwnershipEditor({
+  device,
+  extensions,
+  busy,
+  onSave,
+}: {
+  device: DeviceRow;
+  extensions: ExtensionOption[];
+  busy: boolean;
+  onSave: (payload: {
+    ownershipType: "personal" | "shared";
+    externalLineNumber?: string;
+    personalDisplayName?: string;
+    deviceLabel?: string;
+  }) => void;
+}) {
+  const [ownership, setOwnership] = useState<"personal" | "shared">(device.ownershipType);
+  const [line, setLine] = useState(device.externalLineNumber ?? "");
+  const [freeName, setFreeName] = useState(device.registeredDisplayName);
+  const [label, setLabel] = useState(device.deviceLabel);
+
+  useEffect(() => {
+    setOwnership(device.ownershipType);
+    setLine(device.externalLineNumber ?? "");
+    setFreeName(device.registeredDisplayName);
+    setLabel(device.deviceLabel);
+  }, [
+    device.id,
+    device.ownershipType,
+    device.externalLineNumber,
+    device.registeredDisplayName,
+    device.deviceLabel,
+  ]);
+
+  const selected = extensions.find((item) => item.extension === line) ?? null;
+  const warnings: string[] = [];
+  if (ownership !== device.ownershipType) {
+    if (device.scheduleDisplay && ownership === "personal") {
+      warnings.push("閲覧専用のまま個人端末になります。事務所の常時表示向けの設定は残ります。");
+    }
+    if (device.forkliftLockEnabled === false && ownership === "personal" && !device.scheduleDisplay) {
+      warnings.push("フォークリフトロックOFFのまま個人端末になります。");
+    }
+    if (device.scheduleDisplay && ownership === "shared") {
+      warnings.push("閲覧専用の設定は共用端末でもそのまま残ります。");
+    }
+  }
+
+  return (
+    <form
+      className="mt-3 rounded-lg border border-[#cbd5e1] bg-white p-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ownership === "personal") {
+          onSave({
+            ownershipType: "personal",
+            externalLineNumber: line,
+            personalDisplayName: selected?.kind === "free_name" ? freeName : undefined,
+          });
+          return;
+        }
+        onSave({ ownershipType: "shared", deviceLabel: label });
+      }}
+    >
+      <p className="mb-2 text-sm font-bold text-[#1e3a5f]">区分・所有者</p>
+      <div className="mb-2 flex flex-wrap gap-3 text-sm font-bold">
+        <label className="inline-flex items-center gap-1">
+          <input
+            type="radio"
+            name={`ownership-${device.id}`}
+            checked={ownership === "personal"}
+            onChange={() => setOwnership("personal")}
+            disabled={busy}
+          />
+          個人端末
+        </label>
+        <label className="inline-flex items-center gap-1">
+          <input
+            type="radio"
+            name={`ownership-${device.id}`}
+            checked={ownership === "shared"}
+            onChange={() => setOwnership("shared")}
+            disabled={busy}
+          />
+          共用端末
+        </label>
+      </div>
+      {ownership === "personal" ? (
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-bold text-[#334155]">
+            所有者（内線）
+            <select
+              value={line}
+              onChange={(event) => setLine(event.target.value)}
+              disabled={busy}
+              className="mt-1 block min-h-10 w-full rounded-lg border border-[#94a3b8] bg-white px-2 text-sm"
+              required
+            >
+              <option value="">選択してください</option>
+              {extensions.map((item) => (
+                <option key={item.extension} value={item.extension}>
+                  {item.extension}
+                  {item.kind === "free_name" ? " 手入力" : item.displayName ? ` ${item.displayName}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selected?.kind === "free_name" && (
+            <label className="text-sm font-bold text-[#334155]">
+              氏名（内線55）
+              <input
+                value={freeName}
+                onChange={(event) => setFreeName(event.target.value)}
+                disabled={busy}
+                className="mt-1 block min-h-10 w-full rounded-lg border border-[#94a3b8] px-2 text-sm font-normal"
+                required
+              />
+            </label>
+          )}
+        </div>
+      ) : (
+        <label className="text-sm font-bold text-[#334155]">
+          共用端末の名称
+          <input
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+            disabled={busy}
+            className="mt-1 block min-h-10 w-full rounded-lg border border-[#94a3b8] px-2 text-sm font-normal"
+            required
+          />
+        </label>
+      )}
+      <p className="mt-2 text-xs text-[#64748b]">
+        端末ID・ログイン・閲覧専用・フォークリフトロックは維持します。変更前の所有者宛てのお知らせは新しい所有者には届きません。
+      </p>
+      {warnings.length > 0 && (
+        <p className="mt-2 rounded-lg bg-[#fff7ed] px-2 py-2 text-sm font-bold text-[#9a3412]">
+          {warnings.join(" ")}
+        </p>
+      )}
+      <div className="mt-3 flex justify-end">
+        <button
+          type="submit"
+          disabled={busy}
+          className="min-h-10 rounded-lg bg-[#1e3a5f] px-3 text-sm font-bold text-white disabled:opacity-50"
+        >
+          保存してグループを移動
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 7h16" />
+      <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+      <path d="M8 7l1 13h6l1-13" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
+    </svg>
   );
 }
 

@@ -1,3 +1,4 @@
+import { matchAnnouncementTarget } from "@/lib/device-auth/device-reassign";
 import {
   personKeyFromDeviceSync,
   personLabelFromDeviceSync,
@@ -419,28 +420,10 @@ export async function getAnnouncementDetailForAdmin(id: string): Promise<{
 function deviceIsTargeted(
   device: RegisteredDevice,
   personKey: string | null,
-  targets: AnnouncementTargetRow[]
+  targets: AnnouncementTargetRow[],
+  currentPersonLabel: string | null
 ): { scope: "person" | "device"; scopeKey: string } | null {
-  const personTargets = new Set(
-    targets
-      .filter((t) => t.target_type === "person" && t.person_key)
-      .map((t) => t.person_key!)
-  );
-  const deviceTargets = new Set(
-    targets
-      .filter((t) => t.target_type === "device")
-      .flatMap((t) => [t.device_id_snapshot, t.device_id].filter(Boolean) as string[])
-  );
-
-  if (personKey && personTargets.has(personKey)) {
-    return { scope: "person", scopeKey: personKey };
-  }
-
-  if (deviceTargets.has(device.id)) {
-    return { scope: "device", scopeKey: device.id };
-  }
-
-  return null;
+  return matchAnnouncementTarget(device.id, personKey, targets, currentPersonLabel);
 }
 
 export async function listPendingAnnouncementsForDevice(
@@ -487,7 +470,7 @@ export async function listPendingAnnouncementsForDevice(
   const pending = [];
   for (const announcement of rows) {
     const tList = targetsBy.get(announcement.id) ?? [];
-    const scope = deviceIsTargeted(device, personKey, tList);
+    const scope = deviceIsTargeted(device, personKey, tList, identity?.label ?? null);
     if (!scope) continue;
     const aList = acksBy.get(announcement.id) ?? [];
     const acked =
@@ -541,8 +524,21 @@ export async function acknowledgeAnnouncement(input: {
     };
   }
 
+  const identity = await resolvePersonIdentity(device);
+  const targets = await loadTargets([announcement.id]);
+  const scope = deviceIsTargeted(
+    device,
+    identity?.personKey ?? null,
+    targets,
+    identity?.label ?? null
+  );
+  // 内線55の旧所有者宛ては RPC が端末IDだけで一致させるため、ここで先に拒否する。
+  // 過去の確認者名・確認日時は更新しない。
+  if (!scope) {
+    return { ok: false, code: "not_targeted", message: "このお知らせの対象外です。" };
+  }
+
   // person_key / display_name は RPC が端末行から導出。クライアント入力は使わない。
-  // 対象一致検証も RPC 内で実施する。
   const { data: result, error: ackErr } = await sb.rpc("ack_app_announcement", {
     p_announcement_id: announcement.id,
     p_acked_by_device_id: device.id,
