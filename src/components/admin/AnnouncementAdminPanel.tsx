@@ -55,6 +55,30 @@ type Detail = {
   }>;
 };
 
+function personChoiceLabel(person: PersonOpt, sameNameCount: number): string {
+  if (sameNameCount < 2) return person.label;
+  if (person.freeName) {
+    const raw = person.personKey.startsWith("device:")
+      ? person.personKey.slice("device:".length)
+      : person.personKey;
+    return `${person.label}（${raw.slice(0, 8)}）`;
+  }
+  return `${person.label}（内線${person.line}）`;
+}
+
+function sharedChoiceLabel(device: DeviceOpt, sameNameCount: number): string {
+  if (sameNameCount < 2) return device.label;
+  return `${device.label}（${device.id.slice(0, 8)}）`;
+}
+
+function countByLabel(labels: string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const label of labels) {
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return counts;
+}
+
 function formatDt(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -107,9 +131,19 @@ export function AnnouncementAdminPanel() {
         persons: PersonOpt[];
         devices: DeviceOpt[];
       };
+      const nextPersons = targetsData.persons ?? [];
+      const nextDevices = (targetsData.devices ?? []).filter(
+        (device) => device.ownershipType === "shared"
+      );
       setList(listData.announcements ?? []);
-      setPersons(targetsData.persons ?? []);
-      setDevices(targetsData.devices ?? []);
+      setPersons(nextPersons);
+      setDevices(nextDevices);
+      setSelectedPersons((prev) =>
+        prev.filter((key) => nextPersons.some((person) => person.personKey === key))
+      );
+      setSelectedDevices((prev) =>
+        prev.filter((id) => nextDevices.some((device) => device.id === id))
+      );
       setError(null);
       setReady(true);
     } catch {
@@ -122,17 +156,35 @@ export function AnnouncementAdminPanel() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    const onFocus = () => {
+      void load();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [load]);
+
+  const personNameCounts = useMemo(
+    () => countByLabel(persons.map((person) => person.label)),
+    [persons]
+  );
+  const sharedNameCounts = useMemo(
+    () => countByLabel(devices.map((device) => device.label)),
+    [devices]
+  );
   const selectedPersonLabels = useMemo(
     () =>
       persons
-        .filter((p) => selectedPersons.indexOf(p.personKey) >= 0)
-        .map((p) => p.label),
-    [persons, selectedPersons]
+        .filter((person) => selectedPersons.indexOf(person.personKey) >= 0)
+        .map((person) => personChoiceLabel(person, personNameCounts.get(person.label) ?? 1)),
+    [persons, selectedPersons, personNameCounts]
   );
   const selectedDeviceLabels = useMemo(
     () =>
-      devices.filter((d) => selectedDevices.indexOf(d.id) >= 0).map((d) => d.label),
-    [devices, selectedDevices]
+      devices
+        .filter((device) => selectedDevices.indexOf(device.id) >= 0)
+        .map((device) => sharedChoiceLabel(device, sharedNameCounts.get(device.label) ?? 1)),
+    [devices, selectedDevices, sharedNameCounts]
   );
 
   const logout = async () => {
@@ -343,51 +395,50 @@ export function AnnouncementAdminPanel() {
                 }
               }}
             />
-            全員（配信時点の有効社員・共用端末を固定。後から登録した人には届きません）
+            全員（配信時点の有効な個人・共用端末を固定。後から登録した人には届きません）
           </label>
           {!targetAll && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-lg border border-[#e2e8f0] p-2">
-                <p className="mb-2 text-xs font-bold text-[#64748b]">社員</p>
+                <p className="mb-2 text-xs font-bold text-[#64748b]">個人</p>
                 <div className="max-h-48 overflow-y-auto">
-                  {persons.map((p) => (
-                    <label key={p.personKey} className="mb-1 flex items-start gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={selectedPersons.indexOf(p.personKey) >= 0}
-                        onChange={() => togglePerson(p.personKey)}
-                      />
-                      <span>
-                        {p.label}
-                        <span className="text-[#64748b]">
-                          {" "}
-                          （内線{p.line}
-                          {p.freeName ? "・端末単位" : ""} / {p.deviceCount}台）
+                  {persons.length === 0 ? (
+                    <p className="text-sm text-[#64748b]">個人はいません。</p>
+                  ) : (
+                    persons.map((person) => (
+                      <label key={person.personKey} className="mb-1 flex items-start gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={selectedPersons.indexOf(person.personKey) >= 0}
+                          onChange={() => togglePerson(person.personKey)}
+                        />
+                        <span>
+                          {personChoiceLabel(person, personNameCounts.get(person.label) ?? 1)}
                         </span>
-                      </span>
-                    </label>
-                  ))}
+                      </label>
+                    ))
+                  )}
                 </div>
               </div>
               <div className="rounded-lg border border-[#e2e8f0] p-2">
-                <p className="mb-2 text-xs font-bold text-[#64748b]">端末</p>
+                <p className="mb-2 text-xs font-bold text-[#64748b]">共用端末</p>
                 <div className="max-h-48 overflow-y-auto">
-                  {devices.map((d) => (
-                    <label key={d.id} className="mb-1 flex items-start gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={selectedDevices.indexOf(d.id) >= 0}
-                        onChange={() => toggleDevice(d.id)}
-                      />
-                      <span>
-                        {d.label}
-                        <span className="text-[#64748b]">
-                          {" "}
-                          （{d.ownershipType === "shared" ? "共用" : "個人"}）
+                  {devices.length === 0 ? (
+                    <p className="text-sm text-[#64748b]">共用端末はありません。</p>
+                  ) : (
+                    devices.map((device) => (
+                      <label key={device.id} className="mb-1 flex items-start gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={selectedDevices.indexOf(device.id) >= 0}
+                          onChange={() => toggleDevice(device.id)}
+                        />
+                        <span>
+                          {sharedChoiceLabel(device, sharedNameCounts.get(device.label) ?? 1)}
                         </span>
-                      </span>
-                    </label>
-                  ))}
+                      </label>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -495,10 +546,10 @@ export function AnnouncementAdminPanel() {
                 ? "全員"
                 : [
                     selectedPersonLabels.length
-                      ? `社員 ${selectedPersonLabels.join("、")}`
+                      ? `個人 ${selectedPersonLabels.join("、")}`
                       : "",
                     selectedDeviceLabels.length
-                      ? `端末 ${selectedDeviceLabels.join("、")}`
+                      ? `共用端末 ${selectedDeviceLabels.join("、")}`
                       : "",
                   ]
                     .filter(Boolean)
