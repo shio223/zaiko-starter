@@ -50,6 +50,7 @@ import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import { setScheduleFactoryWork, setScheduleReturned } from "@/lib/supabase/schedules";
 import {
   SCHEDULE_ENTRY_TYPE_LABELS,
+  scheduleRequesterNote,
   scheduleTitle,
   type Schedule,
   type ScheduleEmergency,
@@ -76,7 +77,6 @@ import {
 import {
   addDays,
   formatMonthDayWithWeekday,
-  formatTimeRange,
   isValidDateKey,
   todayDateKey,
   weekdayOf,
@@ -1094,30 +1094,20 @@ type PlaceRowProps = {
   compactView?: boolean;
 };
 
-function uniqueTrimmed(values: string[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const value of values) {
-    const text = value.trim();
-    if (!text || seen.has(text)) continue;
-    seen.add(text);
-    result.push(text);
-  }
-  return result;
-}
-
-/** 行には点検・作業を短く出す。機器名や依頼者は詳細画面に残す */
-function conciseWorkLine(
-  schedule: Schedule,
-  units: { inspection_type: string }[],
-  timeRange: string,
-): string {
-  const inspections = uniqueTrimmed(
-    units.length > 0
-      ? units.map((unit) => unit.inspection_type)
-      : [schedule.inspection_type],
-  );
-  return [inspections.slice(0, 2).join("・"), timeRange].filter(Boolean).join("　");
+/** 一覧の赤文字。機器名は出さず、各台の作業内容だけを順番に出す */
+function visitWorkLines(
+  units: { unit_index: number; inspection_type: string }[],
+): { key: string; text: string }[] {
+  const filled = units.flatMap((unit) => {
+    const text = unit.inspection_type.trim();
+    return text ? [{ index: unit.unit_index, text }] : [];
+  });
+  if (filled.length === 0) return [];
+  const numbered = units.length >= 2;
+  return filled.map((unit) => ({
+    key: `work-${unit.index}`,
+    text: numbered ? `${unit.index}台目 ${unit.text}` : unit.text,
+  }));
 }
 
 function visitTitleClass(compactView: boolean): string {
@@ -1180,17 +1170,14 @@ const PlaceRow = memo(function PlaceRow({
   const returned = isVisit && (hasEmergency ? emergencyReturned : returnedAt !== null);
   const emergencyStatusLabel = hasEmergency ? emergencyResponseStatusLabel(emergency) : null;
   const receivedLabel = hasEmergency ? emergencyReceivedLabel(emergency) : null;
-  const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
   const equipmentUnitsForRow =
     isVisit && !hasEmergency ? getEquipmentUnits(schedule) : [];
   const dual = equipmentUnitsForRow.length >= 2;
   const multiLabel = multiEquipmentLabel(equipmentUnitsForRow.length);
-  const workLine = !isVisit || hasEmergency
-    ? ""
-    : conciseWorkLine(schedule, equipmentUnitsForRow, timeRange);
+  const requester = isVisit && !hasEmergency ? scheduleRequesterNote(schedule) : "";
+  const workLines = isVisit && !hasEmergency ? visitWorkLines(equipmentUnitsForRow) : [];
   const emergencyCustomer = hasEmergency ? schedule.customer_name.trim() : "";
   const emergencySite = hasEmergency ? schedule.site_name.trim() : "";
-  const emergencyEquipment = hasEmergency ? schedule.equipment_name.trim() : "";
   const emergencyWork = hasEmergency ? schedule.inspection_type.trim() : "";
 
   const rowGrid = readOnly ? ROW_GRID_READONLY_CLASS : ROW_GRID_CLASS;
@@ -1277,13 +1264,8 @@ const PlaceRow = memo(function PlaceRow({
                       {receivedLabel}
                     </span>
                   )}
-                  {emergencyEquipment && (
-                    <span className={`${boardSubClass(compactView)} line-clamp-1 text-slate-700`}>
-                      {emergencyEquipment}
-                    </span>
-                  )}
                   {emergencyWork && (
-                    <span className={`${boardSubClass(compactView)} line-clamp-2 font-bold text-red-700`}>
+                    <span className={`${boardSubClass(compactView)} font-bold text-red-700`}>
                       {emergencyWork}
                     </span>
                   )}
@@ -1294,6 +1276,11 @@ const PlaceRow = memo(function PlaceRow({
                     {schedule.is_tentative && <TentativeBadge />}
                     {scheduleTitle(schedule)}
                   </span>
+                  {requester && (
+                    <span className={`${boardSubClass(compactView)} text-slate-800`}>
+                      {requester}
+                    </span>
+                  )}
                   {seriesLabel(schedule) && (
                     <span
                       className="inline-flex items-center text-[10px] font-bold text-slate-700 sm:text-xs md:text-sm lg:text-base"
@@ -1305,11 +1292,11 @@ const PlaceRow = memo(function PlaceRow({
                       {seriesLabel(schedule)}
                     </span>
                   )}
-                  {workLine && (
-                    <span className={`${boardSubClass(compactView)} line-clamp-1 text-slate-600`}>
-                      {workLine}
+                  {workLines.map((line) => (
+                    <span key={line.key} className={`${boardSubClass(compactView)} font-bold text-red-700`}>
+                      {line.text}
                     </span>
-                  )}
+                  ))}
                 </>
               )
             ) : (
