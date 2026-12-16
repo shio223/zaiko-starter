@@ -117,3 +117,12 @@ export function magnetColorClass(memberId: string): string {
   }
   return MAGNET_COLOR_CLASSES[hash % MAGNET_COLOR_CLASSES.length];
 }
+
+/** 今日の配置の現場作業員。社長マグネットと同じ黄緑 */
+export const FIELD_WORKER_MAGNET_CLASS = "bg-lime-100 border-lime-500 text-lime-950";
+
+/** 現場作業員は黄緑で統一。事務所勤務の4名だけ従来の個人色 */
+export function boardMagnetClass(member: { id: string; name: string }): string {
+  if (isOfficeStaffMemberName(member.name)) return magnetColorClass(member.id);
+  return FIELD_WORKER_MAGNET_CLASS;
+}

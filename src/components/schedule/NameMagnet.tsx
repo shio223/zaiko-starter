@@ -4,6 +4,8 @@ import { magnetColorClass } from "@/lib/utils/schedule";
 type NameMagnetProps = {
   member: Pick<ScheduleMember, "id" | "name">;
   size?: "lg" | "md" | "sm" | "xs" | "phone";
+  /** 指定時は ID 由来の色より優先（休み希望のオレンジはこちらより優先） */
+  colorClass?: string;
   /** 名前の横の小さな印（休み希望の「希望」、休み希望なのに予定に入っている「⚠休み希望」） */
   badge?: { label: string; tone: "request" | "warn" };
   /** 休み希望の担当者は、淡いオレンジの背景と濃いオレンジの文字で目立たせる */
@@ -16,11 +18,11 @@ const SIZE_CLASSES = {
   lg: "min-h-12 px-4 py-2 text-2xl md:min-h-14 md:px-5 md:text-3xl",
   md: "min-h-11 px-4 py-1.5 text-xl",
   sm: "min-h-8 px-3 py-1 text-lg md:min-h-9 md:px-3.5 md:text-xl",
-  /** スマホはコンパクト、iPad/PC では従来の大マグネットに近づける */
-  xs: "min-h-6 px-1.5 py-0.5 text-[11px] leading-tight sm:min-h-11 sm:px-4 sm:py-1.5 sm:text-xl md:min-h-14 md:px-5 md:text-3xl",
-  /** 閲覧専用スマホ向け。iPad以上は xs と同じ見やすさ */
+  /** スマホと iPad 縦は詰め、横向きと PC で大きくする */
+  xs: "min-h-6 px-1.5 py-0.5 text-[11px] leading-tight sm:min-h-8 sm:px-2 sm:py-0.5 sm:text-sm md:min-h-9 md:px-2.5 md:text-base lg:min-h-14 lg:px-5 lg:py-1.5 lg:text-3xl",
+  /** 常時表示のスマホ向け。iPad 縦は詰め、横向きと PC で大きくする */
   phone:
-    "min-h-5 px-1 py-px text-[10px] leading-tight sm:min-h-11 sm:px-4 sm:py-1.5 sm:text-xl md:min-h-14 md:px-5 md:text-3xl",
+    "min-h-5 px-1 py-px text-[10px] leading-tight sm:min-h-8 sm:px-2 sm:py-0.5 sm:text-sm md:min-h-9 md:px-2.5 md:text-base lg:min-h-14 lg:px-5 lg:py-1.5 lg:text-3xl",
 } as const;
 
 const BADGE_CLASSES = {
@@ -35,15 +37,16 @@ export function NameMagnet({
   badge,
   holidayRequest = false,
   periodLabel,
+  colorClass,
 }: NameMagnetProps) {
   return (
     <span
       className={`inline-flex max-w-full items-center break-words rounded-full border-2 font-bold leading-tight shadow-sm ${
         holidayRequest
           ? size === "xs" || size === "phone"
-            ? "min-h-5 border-orange-400 bg-orange-100 px-1 py-px text-[10px] font-bold text-orange-800 sm:min-h-10 sm:px-3 sm:text-base md:min-h-14 md:px-5 md:text-[1.7rem]"
+            ? "min-h-6 border-orange-400 bg-orange-100 px-1.5 py-0.5 text-[11px] font-bold text-orange-800 sm:min-h-8 sm:px-2 sm:text-sm md:min-h-9 md:px-2.5 md:text-base lg:min-h-14 lg:px-5 lg:text-3xl"
             : "min-h-14 border-orange-400 bg-orange-100 px-4 py-2 text-[1.7rem] font-bold text-orange-800 md:min-h-16 md:px-5 md:text-[2rem]"
-          : `${SIZE_CLASSES[size]} ${magnetColorClass(member.id)}`
+          : `${SIZE_CLASSES[size]} ${colorClass ?? magnetColorClass(member.id)}`
       }`}
     >
       {holidayRequest && (periodLabel === "AM" || periodLabel === "PM")

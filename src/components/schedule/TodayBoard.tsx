@@ -50,7 +50,6 @@ import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import { setScheduleFactoryWork, setScheduleReturned } from "@/lib/supabase/schedules";
 import {
   SCHEDULE_ENTRY_TYPE_LABELS,
-  scheduleRequesterNote,
   scheduleTitle,
   type Schedule,
   type ScheduleEmergency,
@@ -71,6 +70,7 @@ import { isOfficeStaffMemberName } from "@/lib/schedule/office-staff";
 import {
   compareMembers,
   compareSchedulesForDisplay,
+  boardMagnetClass,
   membersOfSchedule,
 } from "@/lib/utils/schedule";
 import {
@@ -84,25 +84,23 @@ import {
 
 /**
  * 1行 = 行き先＋担当者 | 帰社欄。
- * スマホは帰社列を狭くし、minmax(0,…) で文字拡大時も列が押し広がらないようにする。
- * 閲覧専用は帰社状況を右端に表示のみ（操作ボタンは出さない）。目安 44% / 38% / 18%。
+ * iPad 縦（md）は会社名を広く、担当者列を狭くする。横向きと PC（lg）は少し余裕を戻す。
+ * 帰社列は押しやすい幅を残し、minmax(0,…) で横スクロールを出さない。
  */
 const ROW_GRID_CLASS =
-  "grid w-full grid-cols-[minmax(0,1fr)_4.25rem] sm:grid-cols-[minmax(0,1fr)_6.5rem] md:grid-cols-[minmax(0,1fr)_8.5rem]";
-/** 全体の約18%を帰社状況。内側の会社・担当は 44:38 ≈ 53.7:46.3 */
+  "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_4.25rem] md:grid-cols-[minmax(0,1fr)_5.5rem] lg:grid-cols-[minmax(0,1fr)_7.5rem]";
 const ROW_GRID_READONLY_CLASS =
-  "grid w-full grid-cols-[minmax(0,1fr)_18%] sm:grid-cols-[minmax(0,1fr)_minmax(5.5rem,14%)] md:grid-cols-[minmax(0,1fr)_minmax(6.5rem,12%)]";
+  "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_4.25rem] md:grid-cols-[minmax(0,1fr)_5.5rem] lg:grid-cols-[minmax(0,1fr)_7rem]";
 const PLACE_GRID_CLASS =
-  "grid w-full min-w-0 grid-cols-[minmax(0,38%)_minmax(0,1fr)] sm:grid-cols-[clamp(6.5rem,calc((100%_+_6.5rem)*0.28),26rem)_minmax(0,1fr)] md:grid-cols-[clamp(6.5rem,calc((100%_+_8.5rem)*0.28),26rem)_minmax(0,1fr)]";
-const PLACE_GRID_READONLY_CLASS =
-  "grid w-full min-w-0 grid-cols-[minmax(0,53.7%)_minmax(0,46.3%)] sm:grid-cols-[minmax(0,48%)_minmax(0,1fr)] md:grid-cols-[clamp(8rem,36%,26rem)_minmax(0,1fr)]";
+  "grid w-full min-w-0 grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] md:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]";
+const PLACE_GRID_READONLY_CLASS = PLACE_GRID_CLASS;
 const RETURN_CELL_CLASS =
-  "flex min-w-0 items-center justify-center border-l border-slate-300 p-0.5 sm:border-l-2 sm:p-2";
+  "flex min-w-0 items-center justify-center border-l border-slate-300 p-0.5 md:p-1 lg:p-2";
 const RETURN_ERROR_MESSAGE = "帰社状態を更新できませんでした。もう一度お試しください。";
 const NAV_BUTTON_CLASS_TODAY =
   "min-h-8 shrink-0 whitespace-nowrap rounded-md border-2 border-slate-300 bg-white px-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-50 active:bg-slate-100 sm:min-h-12 sm:rounded-xl sm:px-3 sm:text-lg md:min-h-14 md:px-4 md:text-xl";
 const ADD_BTN_CLASS =
-  "min-h-8 min-w-0 flex-1 whitespace-nowrap rounded-md border-2 px-1 text-[10px] font-bold leading-tight sm:min-h-12 sm:rounded-xl sm:px-3 sm:text-lg md:min-h-16 md:px-4 md:text-xl";
+  "min-h-8 min-w-0 flex-1 whitespace-nowrap rounded-md border-2 px-1 text-[10px] font-bold leading-tight sm:min-h-[44px] sm:rounded-xl sm:px-3 sm:text-base lg:min-h-14 lg:px-4 lg:text-xl";
 
 const returnedTimeFormatter = new Intl.DateTimeFormat("ja-JP", {
   timeZone: "Asia/Tokyo",
@@ -110,9 +108,9 @@ const returnedTimeFormatter = new Intl.DateTimeFormat("ja-JP", {
   minute: "2-digit",
 });
 const LABEL_CELL_CLASS =
-  "flex min-w-0 flex-col justify-center overflow-hidden border-r-2 border-slate-500 px-1.5 py-1.5 sm:border-r-4 sm:px-3 sm:py-4 md:px-5";
+  "flex min-w-0 flex-col justify-center overflow-hidden border-r-2 border-slate-500 px-1.5 py-1 sm:px-2 sm:py-1.5 lg:border-r-4 lg:px-4 lg:py-4";
 const MAGNET_CELL_CLASS =
-  "flex min-h-12 min-w-0 flex-wrap content-center items-center gap-1 overflow-hidden px-1 py-1 sm:min-h-28 sm:gap-2 sm:px-3 sm:py-3 md:gap-2.5 md:px-5";
+  "flex min-h-0 min-w-0 flex-wrap content-center items-center gap-1 overflow-hidden px-1 py-1 sm:gap-1.5 sm:px-2 sm:py-1.5 lg:min-h-24 lg:gap-2 lg:px-4 lg:py-3";
 /** 未配置者行用（ラベルなし・コンパクト） */
 const UNPLACED_LABEL_CELL_CLASS =
   "min-w-0 border-r-2 border-slate-400 bg-slate-100 px-1.5 py-1 sm:border-r-4 sm:px-3 sm:py-1.5 md:px-5";
@@ -630,7 +628,7 @@ export function TodayBoard() {
   );
 
   return (
-    <div>
+    <div className="overflow-x-hidden">
       <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
         {showDateNav && (
         <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
@@ -643,12 +641,12 @@ export function TodayBoard() {
           </button>
           <label className="relative flex min-w-0 flex-1 cursor-pointer items-baseline justify-center gap-1 sm:gap-3">
             <h1
-              className={`truncate text-base font-bold leading-tight sm:text-3xl md:text-4xl ${weekdayTextClass(date)}`}
+              className={`truncate text-base font-bold leading-tight sm:text-2xl lg:text-4xl ${weekdayTextClass(date)}`}
             >
               {formatMonthDayWithWeekday(date)}
             </h1>
             {isToday && (
-              <span className="shrink-0 rounded bg-yellow-300 px-1.5 py-0.5 text-[10px] font-bold text-yellow-950 sm:rounded-lg sm:px-3 sm:py-1 sm:text-xl">
+              <span className="shrink-0 rounded bg-yellow-300 px-1.5 py-0.5 text-[10px] font-bold text-yellow-950 sm:rounded-lg sm:px-2 sm:py-0.5 sm:text-sm lg:px-3 lg:py-1 lg:text-xl">
                 今日
               </span>
             )}
@@ -915,7 +913,12 @@ export function TodayBoard() {
                     <div className={UNPLACED_LABEL_CELL_CLASS} aria-hidden="true" />
                     <div className={UNPLACED_MAGNET_CELL_CLASS}>
                       {unplacedMembers.map((member) => (
-                        <NameMagnet key={member.id} member={member} size="xs" />
+                        <NameMagnet
+                          key={member.id}
+                          member={member}
+                          size="xs"
+                          colorClass={boardMagnetClass(member)}
+                        />
                       ))}
                     </div>
                   </div>
@@ -1085,6 +1088,60 @@ type PlaceRowProps = {
   compactView?: boolean;
 };
 
+function uniqueTrimmed(values: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    const text = value.trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    result.push(text);
+  }
+  return result;
+}
+
+/** 行には点検・作業を短く出す。機器名や依頼者は詳細画面に残す */
+function conciseWorkLine(
+  schedule: Schedule,
+  units: { inspection_type: string }[],
+  timeRange: string,
+): string {
+  const inspections = uniqueTrimmed(
+    units.length > 0
+      ? units.map((unit) => unit.inspection_type)
+      : [schedule.inspection_type],
+  );
+  return [inspections.slice(0, 2).join("・"), timeRange].filter(Boolean).join("　");
+}
+
+function visitTitleClass(compactView: boolean): string {
+  return compactView
+    ? "break-words font-bold leading-tight text-slate-900 text-[12px] sm:text-sm md:text-base lg:text-2xl"
+    : "break-words font-bold leading-tight text-slate-900 text-[13px] sm:text-base md:text-lg lg:text-3xl";
+}
+
+function boardSubClass(compactView: boolean): string {
+  return compactView
+    ? "break-words leading-snug text-[11px] sm:text-xs md:text-sm lg:text-lg"
+    : "break-words leading-snug text-[11px] sm:text-sm md:text-base lg:text-xl";
+}
+
+function TentativeBadge() {
+  return (
+    <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 py-px align-middle text-[9px] font-bold text-orange-800 sm:mr-1 sm:px-1 sm:text-xs lg:text-sm">
+      仮
+    </span>
+  );
+}
+
+function CarryOverBadge() {
+  return (
+    <span className="mr-0.5 inline-block rounded border border-orange-500 bg-orange-200 px-0.5 py-px align-middle text-[9px] font-bold text-orange-900 sm:mr-1 sm:px-1 sm:text-xs lg:text-sm">
+      繰り越し
+    </span>
+  );
+}
+
 /** ホワイトボードの1行：左に行き先、中央に名前マグネット、右端に帰社欄 */
 const PlaceRow = memo(function PlaceRow({
   schedule,
@@ -1117,20 +1174,18 @@ const PlaceRow = memo(function PlaceRow({
   const returned = isVisit && (hasEmergency ? emergencyReturned : returnedAt !== null);
   const emergencyStatusLabel = hasEmergency ? emergencyResponseStatusLabel(emergency) : null;
   const receivedLabel = hasEmergency ? emergencyReceivedLabel(emergency) : null;
-  const requester = scheduleRequesterNote(schedule);
   const timeRange = formatTimeRange(schedule.start_time, schedule.end_time);
   const equipmentUnitsForRow =
     isVisit && !hasEmergency ? getEquipmentUnits(schedule) : [];
   const dual = equipmentUnitsForRow.length >= 2;
   const multiLabel = multiEquipmentLabel(equipmentUnitsForRow.length);
-  /** 突発は機器・作業を別行表示するため、通常の details 行には載せない */
-  const details = dual || hasEmergency
-    ? []
-    : [timeRange, schedule.equipment_name, schedule.inspection_type].filter(Boolean);
-  const emergencyNameLine = hasEmergency
-    ? [schedule.customer_name.trim(), schedule.site_name.trim()].filter(Boolean).join("　") ||
-      "突発対応先未入力"
-    : "";
+  const workLine = !isVisit || hasEmergency
+    ? ""
+    : conciseWorkLine(schedule, equipmentUnitsForRow, timeRange);
+  const emergencyCustomer = hasEmergency ? schedule.customer_name.trim() : "";
+  const emergencySite = hasEmergency ? schedule.site_name.trim() : "";
+  const emergencyEquipment = hasEmergency ? schedule.equipment_name.trim() : "";
+  const emergencyWork = hasEmergency ? schedule.inspection_type.trim() : "";
 
   const rowGrid = readOnly ? ROW_GRID_READONLY_CLASS : ROW_GRID_CLASS;
   const placeGrid = readOnly ? PLACE_GRID_READONLY_CLASS : PLACE_GRID_CLASS;
@@ -1163,9 +1218,7 @@ const PlaceRow = memo(function PlaceRow({
           <button
             type="button"
             onClick={onOpen}
-            className={`relative ${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${
-              compactView ? "px-1 py-1 sm:px-3 sm:py-4 md:px-5" : ""
-            } ${labelClass}`}
+            className={`relative ${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${labelClass}`}
           >
             {dual && (
               <span
@@ -1173,125 +1226,99 @@ const PlaceRow = memo(function PlaceRow({
                 className="pointer-events-none absolute inset-y-1 left-1 right-0 translate-x-1.5 overflow-hidden rounded-md border border-sky-400 bg-sky-200 sm:translate-x-2"
                 style={{ zIndex: 0 }}
               >
-                <span className="flex h-[18px] items-center justify-center px-1 text-center text-xs font-bold leading-none text-sky-950 sm:h-5 sm:text-sm md:h-[22px] md:text-base">
+                <span className="flex h-4 items-center justify-center px-1 text-center text-[10px] font-bold leading-none text-sky-950 sm:h-5 sm:text-xs lg:h-6 lg:text-sm">
                   {multiLabel}
                 </span>
               </span>
             )}
             {schedule.case_owner && (
               <span
-                className={`absolute right-0.5 z-10 sm:right-1 ${dual ? "top-5 sm:top-7 md:top-8" : "top-0.5 sm:top-1"}`}
+                className={`absolute right-0.5 z-10 sm:right-1 ${dual ? "top-4 sm:top-5 lg:top-6" : "top-0.5"}`}
               >
                 <span className="sm:hidden">
                   <CaseOwnerStamp name={schedule.case_owner} size="xs" boxPx={stampPhone} />
                 </span>
-                <span className="hidden sm:inline md:hidden">
-                  <CaseOwnerStamp name={schedule.case_owner} size="md" />
+                <span className="hidden sm:inline lg:hidden">
+                  <CaseOwnerStamp name={schedule.case_owner} size="sm" />
                 </span>
-                <span className="hidden md:inline">
+                <span className="hidden lg:inline">
                   <CaseOwnerStamp name={schedule.case_owner} size="lg" />
                 </span>
               </span>
             )}
             <span
-              className={`relative z-[1] flex min-w-0 flex-col ${
-                dual ? "pt-4 sm:pt-5 md:pt-[22px]" : ""
-              }`}
+              className={`relative z-[1] flex min-w-0 flex-col gap-0.5 ${
+                dual ? "pt-4 sm:pt-5 lg:pt-6" : ""
+              } ${schedule.case_owner ? "pr-7 sm:pr-10 lg:pr-16" : ""}`}
             >
             {isVisit ? (
-              <>
-                <span
-                  className={`break-words font-bold leading-snug text-slate-900 ${
-                    compactView
-                      ? `text-[11px] sm:text-lg md:text-xl ${schedule.case_owner ? "pr-6 sm:pr-10" : ""}`
-                      : `text-[12px] sm:text-2xl md:text-3xl ${schedule.case_owner ? "pr-7 sm:pr-16" : ""}`
-                  }`}
-                >
-                  {schedule.is_tentative && (
-                    <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 py-px align-middle text-[9px] font-bold text-orange-800 sm:mr-1 sm:px-1.5 sm:py-0.5 sm:text-base">
-                      仮
+              hasEmergency ? (
+                <>
+                  <span className={visitTitleClass(compactView)}>
+                    {schedule.is_tentative && <TentativeBadge />}
+                    {carryOver && <CarryOverBadge />}
+                    {emergencyCustomer || emergencySite
+                      ? emergencyCustomer || emergencySite
+                      : "突発対応先未入力"}
+                  </span>
+                  {emergencyCustomer && emergencySite && (
+                    <span className={`${boardSubClass(compactView)} text-slate-800`}>
+                      {emergencySite}
                     </span>
                   )}
-                  {carryOver && (
-                    <span className="mr-0.5 inline-block rounded border border-orange-500 bg-orange-200 px-0.5 py-px align-middle text-[9px] font-bold text-orange-900 sm:mr-1 sm:px-1.5 sm:py-0.5 sm:text-sm">
-                      繰り越し
-                    </span>
-                  )}
-                  {hasEmergency ? emergencyNameLine : scheduleTitle(schedule)}
                   {receivedLabel && (
-                    <span className="ml-1 whitespace-nowrap text-[10px] font-bold text-orange-800 sm:ml-2 sm:text-base md:text-lg">
+                    <span className={`${boardSubClass(compactView)} font-bold text-orange-800`}>
                       {receivedLabel}
                     </span>
                   )}
-                </span>
-                {hasEmergency && (
-                  <>
-                    {schedule.equipment_name.trim() && (
-                      <span
-                        className={`mt-0.5 break-words leading-snug text-slate-700 sm:mt-1 ${
-                          compactView ? "text-[10px] sm:text-base" : "text-[10px] sm:text-base md:text-lg"
-                        }`}
-                      >
-                        {schedule.equipment_name.trim()}
-                      </span>
-                    )}
-                    {schedule.inspection_type.trim() && (
-                      <span
-                        className={`mt-0.5 break-words font-bold leading-snug text-red-700 sm:mt-1 ${
-                          compactView ? "text-[10px] sm:text-base" : "text-[10px] sm:text-base md:text-lg"
-                        }`}
-                      >
-                        {schedule.inspection_type.trim()}
-                      </span>
-                    )}
-                  </>
-                )}
-                {!hasEmergency && seriesLabel(schedule) && (
-                  <span
-                    className="mt-0.5 inline-flex items-center text-[10px] font-bold text-slate-700 sm:mt-1 sm:text-base"
-                    style={{
-                      borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
-                      paddingLeft: 4,
-                    }}
-                  >
-                    {seriesLabel(schedule)}
-                  </span>
-                )}
-                {!hasEmergency && requester && (
-                  <span className="mt-0.5 break-words text-[10px] leading-snug text-slate-600 sm:mt-1 sm:text-base">
-                    依頼者：{requester}
-                  </span>
-                )}
-                {!hasEmergency && dual && (
-                  <span className="mt-0.5 space-y-0.5 break-words text-[10px] leading-snug text-slate-700 sm:mt-1.5 sm:text-base">
-                    {equipmentUnitsForRow.map((unit) => (
-                      <span key={`eq-${unit.unit_index}`} className="block">
-                        {unit.unit_index}台目：
-                        {[unit.equipment_name, unit.inspection_type].filter(Boolean).join("　") ||
-                          "—"}
-                      </span>
-                    ))}
-                    {timeRange && <span className="block">{timeRange}</span>}
-                  </span>
-                )}
-              </>
-            ) : (
-              <span
-                className={`self-start rounded px-1.5 py-0.5 text-[12px] font-bold text-white sm:rounded-lg sm:px-3 sm:py-1.5 sm:text-2xl md:text-3xl ${
-                  PLACE_CHIP_COLORS[schedule.entry_type]
-                } ${schedule.case_owner ? "mr-7 sm:mr-16" : ""}`}
-              >
-                  {schedule.is_tentative && (
-                    <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 py-px align-middle text-[9px] font-bold text-orange-800 sm:mr-1 sm:px-1.5 sm:py-0.5 sm:text-sm">
-                      仮
+                  {emergencyEquipment && (
+                    <span className={`${boardSubClass(compactView)} line-clamp-1 text-slate-700`}>
+                      {emergencyEquipment}
                     </span>
                   )}
+                  {emergencyWork && (
+                    <span className={`${boardSubClass(compactView)} line-clamp-2 font-bold text-red-700`}>
+                      {emergencyWork}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className={`${visitTitleClass(compactView)} line-clamp-2`}>
+                    {schedule.is_tentative && <TentativeBadge />}
+                    {scheduleTitle(schedule)}
+                  </span>
+                  {seriesLabel(schedule) && (
+                    <span
+                      className="inline-flex items-center text-[10px] font-bold text-slate-700 sm:text-xs md:text-sm lg:text-base"
+                      style={{
+                        borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
+                        paddingLeft: 4,
+                      }}
+                    >
+                      {seriesLabel(schedule)}
+                    </span>
+                  )}
+                  {workLine && (
+                    <span className={`${boardSubClass(compactView)} line-clamp-1 text-slate-600`}>
+                      {workLine}
+                    </span>
+                  )}
+                </>
+              )
+            ) : (
+              <span
+                className={`self-start rounded px-1.5 py-0.5 text-[12px] font-bold text-white sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-base lg:px-3 lg:text-2xl ${
+                  PLACE_CHIP_COLORS[schedule.entry_type]
+                }`}
+              >
+                {schedule.is_tentative && <TentativeBadge />}
                 {scheduleTitle(schedule)}
               </span>
             )}
             {!isVisit && seriesLabel(schedule) && (
               <span
-                className="mt-0.5 inline-flex items-center text-[10px] font-bold text-slate-700 sm:mt-1 sm:text-base"
+                className="inline-flex items-center text-[10px] font-bold text-slate-700 sm:text-xs md:text-sm lg:text-base"
                 style={{
                   borderLeft: `4px solid ${seriesAccent(schedule.series_id) ?? "#94a3b8"}`,
                   paddingLeft: 4,
@@ -1300,17 +1327,12 @@ const PlaceRow = memo(function PlaceRow({
                 {seriesLabel(schedule)}
               </span>
             )}
-            {details.length > 0 && (
-              <span className="mt-0.5 break-words text-[10px] leading-snug text-slate-600 sm:mt-1.5 sm:text-base">
-                {details.join("　")}
-              </span>
-            )}
             </span>
           </button>
           <button
             type="button"
             onClick={readOnly ? onOpen : onAssign}
-            className={`${MAGNET_CELL_CLASS} ${compactView ? "min-h-8 py-0.5 sm:min-h-16" : ""} text-left hover:bg-yellow-50 active:bg-yellow-100`}
+            className={`${MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
           >
             {members.length > 0 ? (
               members.map((member) => (
@@ -1318,6 +1340,7 @@ const PlaceRow = memo(function PlaceRow({
                   key={member.id}
                   member={member}
                   size={compactView ? "phone" : "xs"}
+                  colorClass={boardMagnetClass(member)}
                   holidayRequest={requestedIds.has(member.id)}
                   periodLabel={
                     requestedIds.has(member.id) ? dayOffPeriodBadge(dayOffPeriods[member.id]) : null
@@ -1334,7 +1357,7 @@ const PlaceRow = memo(function PlaceRow({
             ) : null}
             {!readOnly && (
             <span
-              className={`rounded-full border border-dashed px-1.5 py-0.5 text-[9px] font-bold sm:border-2 sm:px-3 sm:py-1 sm:text-base ${
+              className={`rounded-full border border-dashed px-1.5 py-0.5 text-[9px] font-bold sm:border-2 sm:px-2 sm:py-0.5 sm:text-sm lg:px-3 lg:text-base ${
                 members.length > 0
                   ? "border-slate-300 text-slate-500"
                   : "border-emerald-600 bg-white text-emerald-800"
@@ -1343,16 +1366,13 @@ const PlaceRow = memo(function PlaceRow({
               {members.length > 0 ? "変更" : "＋担当"}
             </span>
             )}
-            {schedule.notes && (
-              <span className="w-full break-words text-[10px] text-slate-600 sm:text-base">メモ：{schedule.notes}</span>
-            )}
           </button>
         </div>
         <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-0.5 py-0.5 sm:gap-1 sm:py-1.5" : ""}`}>
           {readOnly ? (
             isVisit ? (
               <div
-                className={`flex min-h-8 w-full flex-col items-center justify-center rounded-md px-0.5 py-1 text-center leading-tight sm:min-h-[3.5rem] sm:rounded-xl sm:px-1 sm:py-2 ${
+                className={`flex min-h-[44px] w-full flex-col items-center justify-center rounded-md px-0.5 py-1 text-center leading-tight sm:rounded-xl sm:px-1 lg:min-h-16 lg:py-2 ${
                   returned
                     ? "bg-emerald-600 text-white"
                     : hasEmergency
@@ -1398,9 +1418,9 @@ const PlaceRow = memo(function PlaceRow({
               type="button"
               onClick={() => onBeginEmergency(emergency)}
               disabled={anyBusy || returnDisabled}
-              className={`flex min-h-10 w-full flex-col items-center justify-center rounded-md border border-orange-600 bg-orange-500 px-0.5 py-1 font-bold leading-tight text-white shadow-inner hover:bg-orange-600 disabled:cursor-wait disabled:opacity-60 sm:min-h-[4.5rem] sm:rounded-xl sm:border-2 sm:px-1 sm:py-2`}
+              className={`flex min-h-[44px] w-full flex-col items-center justify-center rounded-md border border-orange-600 bg-orange-500 px-0.5 py-1 font-bold leading-tight text-white shadow-inner hover:bg-orange-600 disabled:cursor-wait disabled:opacity-60 sm:rounded-xl sm:border-2 sm:px-1 lg:min-h-16 lg:py-2`}
             >
-              <span className="text-[11px] sm:text-2xl">{emergencyBusy ? "…" : "突発"}</span>
+              <span className="text-[11px] sm:text-base lg:text-xl">{emergencyBusy ? "…" : "突発"}</span>
               <span className="mt-0.5 text-[8px] font-bold sm:text-sm">未対応</span>
             </button>
           ) : hasEmergency && emergencyStatus === "in_progress" ? (
@@ -1408,15 +1428,15 @@ const PlaceRow = memo(function PlaceRow({
               <button
                 type="button"
                 onClick={() => onOpenEmergency(emergency)}
-                className="flex min-h-8 w-full flex-col items-center justify-center rounded-md border border-orange-600 bg-orange-500 px-0.5 py-1 font-bold leading-tight text-white hover:bg-orange-600 sm:min-h-12 sm:rounded-xl sm:border-2 sm:px-1 sm:py-2"
+                className="flex min-h-[44px] w-full flex-col items-center justify-center rounded-md border border-orange-600 bg-orange-500 px-0.5 py-1 font-bold leading-tight text-white hover:bg-orange-600 sm:rounded-xl sm:border-2 sm:px-1 lg:min-h-14 lg:py-2"
               >
-                <span className="text-[11px] sm:text-xl">対応中</span>
+                <span className="text-[11px] sm:text-base lg:text-xl">対応中</span>
               </button>
               <button
                 type="button"
                 onClick={() => onToggleEmergencyReturned(emergency)}
                 disabled={anyBusy || returnDisabled}
-                className={`flex h-5 w-full items-center justify-center rounded border border-emerald-600 bg-white text-[9px] font-bold leading-none text-emerald-800 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60 sm:h-7 sm:rounded-md sm:border-2 sm:text-sm ${
+                className={`flex min-h-[44px] w-full items-center justify-center rounded border border-emerald-600 bg-white text-[11px] font-bold leading-none text-emerald-800 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60 sm:rounded-md sm:border-2 sm:text-sm ${
                   emergencyBusy ? "opacity-60" : ""
                 }`}
               >
@@ -1428,9 +1448,9 @@ const PlaceRow = memo(function PlaceRow({
               type="button"
               onClick={() => onToggleEmergencyReturned(emergency)}
               disabled={anyBusy || returnDisabled}
-              className="flex min-h-10 w-full flex-col items-center justify-center rounded-md border border-emerald-800 bg-emerald-600 px-0.5 py-1 font-bold leading-tight text-white hover:bg-emerald-700 disabled:cursor-wait sm:min-h-[4.5rem] sm:rounded-xl sm:border-2 sm:px-1 sm:py-2"
+              className="flex min-h-[44px] w-full flex-col items-center justify-center rounded-md border border-emerald-800 bg-emerald-600 px-0.5 py-1 font-bold leading-tight text-white hover:bg-emerald-700 disabled:cursor-wait sm:rounded-xl sm:border-2 sm:px-1 lg:min-h-16 lg:py-2"
             >
-              <span className="text-[10px] sm:text-xl">帰社済</span>
+              <span className="text-[10px] sm:text-base lg:text-xl">帰社済</span>
               {returnedAt && (
                 <span className="mt-0.5 text-[8px] font-bold tracking-wide sm:mt-1 sm:text-base">
                   {returnedTimeFormatter.format(new Date(returnedAt))}
@@ -1446,17 +1466,17 @@ const PlaceRow = memo(function PlaceRow({
                   disabled={returnDisabled}
                   aria-pressed
                   title="もう一度押すと工場作業を外します"
-                  className={`flex min-h-10 w-full flex-col items-center justify-center rounded-md border border-blue-800 bg-blue-600 px-0.5 py-1 font-bold leading-tight text-white hover:bg-blue-700 disabled:cursor-wait sm:min-h-[4.5rem] sm:rounded-xl sm:border-2 sm:px-1 sm:py-2 ${
+                  className={`flex min-h-[44px] w-full flex-col items-center justify-center rounded-md border border-blue-800 bg-blue-600 px-0.5 py-1 font-bold leading-tight text-white hover:bg-blue-700 disabled:cursor-wait sm:rounded-xl sm:border-2 sm:px-1 lg:min-h-16 lg:py-2 ${
                     returnDisabled && !returning ? "opacity-60" : ""
                   }`}
                 >
-                  <span className="text-[11px] sm:text-xl">{returning ? "…" : "工場作業"}</span>
+                  <span className="text-[11px] sm:text-sm lg:text-xl">{returning ? "…" : "工場作業"}</span>
                 </button>
                 <button
                   type="button"
                   onClick={onToggleReturned}
                   disabled={returnDisabled}
-                  className="flex h-5 w-full items-center justify-center rounded border border-emerald-600 bg-white text-[9px] font-bold leading-none text-emerald-800 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60 sm:h-6 sm:rounded-md sm:border-2 sm:text-sm"
+                  className="flex min-h-[44px] w-full items-center justify-center rounded border border-emerald-600 bg-white text-[11px] font-bold leading-none text-emerald-800 hover:bg-emerald-50 disabled:cursor-wait disabled:opacity-60 sm:rounded-md sm:border-2 sm:text-sm"
                 >
                   帰社
                 </button>
@@ -1469,7 +1489,7 @@ const PlaceRow = memo(function PlaceRow({
                   onClick={onToggleReturned}
                   disabled={returnDisabled}
                   aria-pressed={returned}
-                  className={`flex min-h-10 w-full flex-col items-center justify-center rounded-md border px-0.5 py-1 font-bold leading-tight disabled:cursor-wait sm:min-h-[4.5rem] sm:rounded-xl sm:border-2 sm:px-1 sm:py-2 ${
+                  className={`flex min-h-[44px] w-full flex-col items-center justify-center rounded-md border px-0.5 py-1 font-bold leading-tight disabled:cursor-wait sm:rounded-xl sm:border-2 sm:px-1 lg:min-h-16 lg:py-2 ${
                     returned
                       ? "border-emerald-800 bg-emerald-600 text-white hover:bg-emerald-700"
                       : "border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-50"
@@ -1479,7 +1499,7 @@ const PlaceRow = memo(function PlaceRow({
                     <span className="text-[10px] sm:text-lg">…</span>
                   ) : returned ? (
                     <>
-                      <span className="text-[10px] sm:text-xl">✓帰社</span>
+                      <span className="text-[10px] sm:text-base lg:text-xl">✓帰社</span>
                       {schedule.returned_at && (
                         <span className="mt-0.5 text-[8px] font-bold tracking-wide sm:mt-1 sm:text-base">
                           {returnedTimeFormatter.format(new Date(schedule.returned_at))}
@@ -1487,7 +1507,7 @@ const PlaceRow = memo(function PlaceRow({
                       )}
                     </>
                   ) : (
-                    <span className="text-[11px] sm:text-xl">帰社</span>
+                    <span className="text-[11px] sm:text-base lg:text-xl">帰社</span>
                   )}
                 </button>
                 {!returned && (
@@ -1495,7 +1515,7 @@ const PlaceRow = memo(function PlaceRow({
                     type="button"
                     onClick={onToggleFactory}
                     disabled={returnDisabled}
-                    className="flex h-5 w-full items-center justify-center rounded border border-blue-600 bg-white text-[9px] font-bold leading-none text-blue-700 hover:bg-blue-50 active:bg-blue-100 disabled:cursor-wait disabled:opacity-60 sm:h-6 sm:rounded-md sm:border-2 sm:text-sm"
+                    className="flex min-h-[44px] w-full items-center justify-center rounded border border-blue-600 bg-white text-[11px] font-bold leading-none text-blue-700 hover:bg-blue-50 active:bg-blue-100 disabled:cursor-wait disabled:opacity-60 sm:rounded-md sm:border-2 sm:text-sm"
                   >
                     {returning ? "…" : "工場作業"}
                   </button>
@@ -1508,7 +1528,7 @@ const PlaceRow = memo(function PlaceRow({
             <button
               type="button"
               onClick={onEditDayOff}
-              className="flex min-h-8 w-full flex-col items-center justify-center rounded-md border border-red-300 bg-white px-0.5 text-[9px] font-bold leading-tight text-red-700 hover:bg-red-50 active:bg-red-100 sm:min-h-12 sm:rounded-xl sm:border-2 sm:px-1 sm:text-sm"
+              className="flex min-h-[44px] w-full flex-col items-center justify-center rounded-md border border-red-300 bg-white px-0.5 text-[11px] font-bold leading-tight text-red-700 hover:bg-red-50 active:bg-red-100 sm:rounded-xl sm:border-2 sm:px-1 sm:text-sm lg:min-h-14"
             >
               <span>休み希望</span>
               <span>✎</span>
