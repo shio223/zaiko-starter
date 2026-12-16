@@ -1,13 +1,22 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AssigneePickButton } from "@/components/schedule/AssigneePickButton";
+import { useAssigneeRequestPeriods } from "@/components/schedule/useAssigneeRequestPeriods";
+import {
+  buildAssigneeDayFacts,
+  confirmOffAssignment,
+} from "@/lib/schedule/assignee-day-status";
 import { beginScheduleEmergency } from "@/lib/supabase/schedule-emergencies";
-import type { ScheduleEmergency, ScheduleMember } from "@/lib/types/schedule";
+import type { Schedule, ScheduleEmergency, ScheduleMember } from "@/lib/types/schedule";
 import { getSelectableFieldMembers } from "@/lib/utils/schedule";
 
 type EmergencyBeginDialogProps = {
   emergency: ScheduleEmergency;
   members: ScheduleMember[];
+  /** 今日の配置で開いている日 */
+  assigneeDate: string;
+  daySchedules: Schedule[];
   onClose: () => void;
   onBegan: () => void;
 };
@@ -19,6 +28,8 @@ const BUTTON_CLASS =
 export function EmergencyBeginDialog({
   emergency,
   members,
+  assigneeDate,
+  daySchedules,
   onClose,
   onBegan,
 }: EmergencyBeginDialogProps) {
@@ -31,6 +42,22 @@ export function EmergencyBeginDialog({
     () => getSelectableFieldMembers(members, emergency.member_ids),
     [members, emergency.member_ids]
   );
+  const requestPeriods = useAssigneeRequestPeriods(assigneeDate);
+  const dayFacts = useMemo(() => {
+    const sameDay = daySchedules.filter((schedule) => schedule.schedule_date === assigneeDate);
+    const map = new Map<string, ReturnType<typeof buildAssigneeDayFacts>>();
+    for (const member of choices) {
+      map.set(
+        member.id,
+        buildAssigneeDayFacts({
+          memberId: member.id,
+          schedules: sameDay,
+          requestPeriod: requestPeriods[member.id],
+        })
+      );
+    }
+    return map;
+  }, [assigneeDate, choices, daySchedules, requestPeriods]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -40,10 +67,24 @@ export function EmergencyBeginDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const toggle = (id: string) => {
+  const toggle = (member: ScheduleMember) => {
     setError(null);
+    if (selected.includes(member.id)) {
+      setSelected((current) => current.filter((id) => id !== member.id));
+      return;
+    }
+    const facts = dayFacts.get(member.id);
+    if (
+      facts &&
+      !confirmOffAssignment(member.name, facts.offNotes, {
+        start_time: null,
+        end_time: null,
+      })
+    ) {
+      return;
+    }
     setSelected((current) =>
-      current.includes(id) ? current.filter((v) => v !== id) : [...current, id]
+      current.includes(member.id) ? current : [...current, member.id]
     );
   };
 
@@ -99,22 +140,22 @@ export function EmergencyBeginDialog({
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {choices.map((member) => {
                 const on = selected.includes(member.id);
+                const facts = dayFacts.get(member.id);
+                const elsewhere = facts?.elsewhere ?? [];
                 return (
-                  <button
+                  <AssigneePickButton
                     key={member.id}
-                    type="button"
-                    onClick={() => toggle(member.id)}
-                    aria-pressed={on}
+                    name={member.name}
+                    selected={on}
+                    offNotes={facts?.offNotes ?? []}
+                    placement={elsewhere.length > 0 ? `${elsewhere.join("・")}にも配置` : null}
                     disabled={saving}
-                    className={`min-h-14 rounded-xl border-2 px-2 text-xl font-bold ${
-                      on
-                        ? "border-orange-700 bg-orange-500 text-white"
-                        : "border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
-                    }`}
-                  >
-                    {on ? "✓ " : ""}
-                    {member.name}
-                  </button>
+                    onClick={() => toggle(member)}
+                    selectedClassName="border-orange-700 bg-orange-500 text-white"
+                    idleClassName="border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
+                    placementSelectedClassName="text-orange-50"
+                    placementIdleClassName="text-slate-500"
+                  />
                 );
               })}
             </div>

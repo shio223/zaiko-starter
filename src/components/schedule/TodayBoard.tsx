@@ -981,6 +981,8 @@ export function TodayBoard() {
           emergency={editingEmergency}
           schedule={editingEmergencySchedule}
           members={members}
+          assigneeDate={date}
+          daySchedules={schedules}
           onClose={closeEmergency}
           onChanged={handleEmergencyChanged}
         />
@@ -992,6 +994,8 @@ export function TodayBoard() {
           mode="create"
           scheduleDate={date}
           members={members}
+          assigneeDate={date}
+          daySchedules={schedules}
           onClose={closeEmergencyDraft}
           onChanged={handleEmergencyChanged}
         />
@@ -1002,6 +1006,8 @@ export function TodayBoard() {
           key={`begin-${beginningEmergency.id}`}
           emergency={beginningEmergency}
           members={members}
+          assigneeDate={date}
+          daySchedules={schedules}
           onClose={closeEmergencyBegin}
           onBegan={() => {
             setEmergencyBeginId(null);

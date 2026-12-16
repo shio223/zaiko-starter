@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { AssigneePickButton } from "@/components/schedule/AssigneePickButton";
+import { useAssigneeRequestPeriods } from "@/components/schedule/useAssigneeRequestPeriods";
+import {
+  buildAssigneeDayFacts,
+  confirmOffAssignment,
+} from "@/lib/schedule/assignee-day-status";
 import { saveSchedule } from "@/lib/supabase/schedules";
 import {
   SCHEDULE_ENTRY_TYPE_LABELS,
@@ -53,20 +59,23 @@ export function MemberAssignDialog({
         : getSelectableScheduleMembers(members, schedule.member_ids),
     [isVisit, members, schedule.member_ids]
   );
-
-  /** ほかの行に配置済みの人 → 行き先の名前 */
-  const placedElsewhere = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const other of daySchedules) {
-      if (other.id === schedule.id) {
-        continue;
-      }
-      for (const id of other.member_ids) {
-        map.set(id, [...(map.get(id) ?? []), placeLabel(other)]);
-      }
+  const requestPeriods = useAssigneeRequestPeriods(schedule.schedule_date);
+  const dayFacts = useMemo(() => {
+    const sameDay = daySchedules.filter((other) => other.schedule_date === schedule.schedule_date);
+    const map = new Map<string, ReturnType<typeof buildAssigneeDayFacts>>();
+    for (const member of choices) {
+      map.set(
+        member.id,
+        buildAssigneeDayFacts({
+          memberId: member.id,
+          schedules: sameDay,
+          excludeScheduleId: schedule.id,
+          requestPeriod: requestPeriods[member.id],
+        })
+      );
     }
     return map;
-  }, [daySchedules, schedule.id]);
+  }, [choices, daySchedules, requestPeriods, schedule.id, schedule.schedule_date]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -78,10 +87,24 @@ export function MemberAssignDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, saving]);
 
-  const toggle = (id: string) => {
+  const toggle = (member: ScheduleMember) => {
     setError(null);
+    if (selected.includes(member.id)) {
+      setSelected((current) => current.filter((id) => id !== member.id));
+      return;
+    }
+    const facts = dayFacts.get(member.id);
+    if (
+      facts &&
+      !confirmOffAssignment(member.name, facts.offNotes, {
+        start_time: schedule.start_time,
+        end_time: schedule.end_time,
+      })
+    ) {
+      return;
+    }
     setSelected((current) =>
-      current.includes(id) ? current.filter((v) => v !== id) : [...current, id]
+      current.includes(member.id) ? current : [...current, member.id]
     );
   };
 
@@ -153,32 +176,22 @@ export function MemberAssignDialog({
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {choices.map((member) => {
                 const on = selected.includes(member.id);
-                const elsewhere = placedElsewhere.get(member.id);
+                const facts = dayFacts.get(member.id);
+                const elsewhere = facts?.elsewhere ?? [];
                 return (
-                  <button
+                  <AssigneePickButton
                     key={member.id}
-                    type="button"
-                    onClick={() => toggle(member.id)}
-                    aria-pressed={on}
+                    name={member.name}
+                    selected={on}
+                    offNotes={facts?.offNotes ?? []}
+                    placement={elsewhere.length > 0 ? `${elsewhere.join("・")}にも配置` : null}
                     disabled={saving}
-                    className={`flex min-h-16 flex-col items-center justify-center rounded-xl border-2 px-2 py-1.5 text-xl font-bold ${
-                      on
-                        ? "border-emerald-800 bg-emerald-700 text-white"
-                        : "border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
-                    }`}
-                  >
-                    <span>
-                      {on ? "✓ " : ""}
-                      {member.name}
-                    </span>
-                    {elsewhere && (
-                      <span
-                        className={`mt-0.5 line-clamp-1 text-sm font-normal ${on ? "text-emerald-50" : "text-slate-500"}`}
-                      >
-                        {elsewhere.join("・")}にも配置
-                      </span>
-                    )}
-                  </button>
+                    onClick={() => toggle(member)}
+                    selectedClassName="border-emerald-800 bg-emerald-700 text-white"
+                    idleClassName="border-slate-300 bg-white text-slate-900 hover:bg-slate-50"
+                    placementSelectedClassName="text-emerald-50"
+                    placementIdleClassName="text-slate-500"
+                  />
                 );
               })}
             </div>
