@@ -134,10 +134,13 @@ export async function requireAppApiUser(request: Request): Promise<AuthOk | Auth
     const { resolveScheduleDisplayDevice } = await import("@/lib/device-auth/api-guard");
     const displayDevice = await resolveScheduleDisplayDevice(request);
     if (displayDevice) {
-      const { isScheduleDisplayReadAllowed, requestPathname } = await import(
-        "@/lib/device-auth/schedule-display"
-      );
-      if (!isScheduleDisplayReadAllowed(request.method, requestPathname(request))) {
+      const { isScheduleDisplayReadAllowed, isScheduleDisplaySupportPost, requestPathname } =
+        await import("@/lib/device-auth/schedule-display");
+      const pathname = requestPathname(request);
+      if (
+        !isScheduleDisplayReadAllowed(request.method, pathname) &&
+        !isScheduleDisplaySupportPost(request.method, pathname)
+      ) {
         return { ok: false, response: jsonError(403, MSG.forbidden) };
       }
       return { ok: true, user: { userId: `device:${displayDevice.id}` } };

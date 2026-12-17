@@ -40,6 +40,10 @@ type ScheduleTicketProps = {
   fullSizeWidth?: number;
   /** このカードが突発の土台予定か。月間予定だけで使う */
   standaloneEmergency?: boolean;
+  /** コピー選択中の青枠 */
+  selected?: boolean;
+  /** PCでホバーしたときのコピー。未指定ならアイコンを出さない */
+  onCopy?: () => void;
 };
 
 const PLACE_TICKET_COLORS: Record<Exclude<ScheduleEntryType, "visit">, string> = {
@@ -102,6 +106,8 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   variant = "full",
   fullSizeWidth = DEFAULT_FULL_SIZE_WIDTH,
   standaloneEmergency = false,
+  selected = false,
+  onCopy,
 }: ScheduleTicketProps) {
   const monthView = variant === "month";
   const sharedNames = members.map((member) => member.name).join("・");
@@ -193,7 +199,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         }}
         className={`relative flex h-full min-h-[3rem] shrink-0 overflow-visible border text-left shadow-sm ${radiusClass} ${
           PLACE_TICKET_COLORS[schedule.entry_type]
-        }`}
+        } ${selected ? "outline outline-2 outline-blue-600" : ""}`}
       >
         {bridge}
         {schedule.case_owner && showHeader && (
@@ -373,7 +379,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
 
   return (
     <div
-      className="relative shrink-0"
+      className="group relative shrink-0"
       style={{
         width: width + dualPadRight,
         paddingTop: dualPadTop,
@@ -425,7 +431,9 @@ export const ScheduleTicket = memo(function ScheduleTicket({
           borderBottomColor:
             monthPaint && (span === "end" || span === "solo") ? monthPaint.border : undefined,
         }}
-        className={`relative z-[1] flex h-full min-h-[3rem] overflow-visible border text-left shadow-sm transition ${radiusClass} ${frontTone}`}
+        className={`relative z-[1] flex h-full min-h-[3rem] overflow-visible border text-left shadow-sm transition ${radiusClass} ${frontTone} ${
+          selected ? "outline outline-2 outline-blue-600" : ""
+        }`}
       >
         {bridge}
         {schedule.case_owner && showHeader && (
@@ -435,6 +443,19 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         )}
         {body}
       </button>
+      {onCopy && (
+        <button
+          type="button"
+          aria-label="この予定をコピー"
+          onClick={(event) => {
+            event.stopPropagation();
+            onCopy();
+          }}
+          className="pointer-events-none absolute bottom-0.5 left-0.5 z-20 flex h-6 items-center justify-center rounded border border-blue-700 bg-white px-1 text-[10px] font-bold leading-none text-blue-800 opacity-0 shadow [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100"
+        >
+          コピー
+        </button>
+      )}
     </div>
   );
 });

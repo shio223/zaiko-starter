@@ -1,0 +1,34 @@
+import { getEquipmentUnits } from "@/lib/schedule/equipment-units";
+import type { Schedule, ScheduleEquipmentUnit } from "@/lib/types/schedule";
+
+/** 貼り付け用の下書き。保存するまでは予定を作らない。 */
+export type TicketCopyDraft = {
+  schedule_date: string;
+  customer_name: string;
+  site_name: string;
+  equipment_name: string;
+  inspection_type: string;
+  member_ids: string[];
+  equipment_units: ScheduleEquipmentUnit[];
+  is_tentative: boolean;
+  copied: true;
+};
+
+export function ticketCopyDraft(schedule: Schedule, date: string): TicketCopyDraft | null {
+  if (schedule.entry_type !== "visit") return null;
+  const units = getEquipmentUnits(schedule).map((unit) => ({
+    ...unit,
+    member_ids: [],
+  }));
+  return {
+    schedule_date: date,
+    customer_name: schedule.customer_name ?? "",
+    site_name: schedule.site_name ?? "",
+    equipment_name: units[0]?.equipment_name ?? "",
+    inspection_type: units[0]?.inspection_type ?? "",
+    member_ids: [],
+    equipment_units: units,
+    is_tentative: Boolean(schedule.is_tentative),
+    copied: true,
+  };
+}

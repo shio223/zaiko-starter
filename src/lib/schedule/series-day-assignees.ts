@@ -35,21 +35,27 @@ export function equipmentUnitsForSeriesDay(input: {
   existingUnits: SeriesDayUnit[];
 }): SeriesDayUnit[] {
   const existingByIndex = new Map(
-    input.existingUnits.map((unit) => [unit.unit_index, unit.member_ids])
+    input.existingUnits.map((unit) => [unit.unit_index, unit])
   );
   return input.submitted.map((unit) => {
+    const existing = existingByIndex.get(unit.unit_index);
     let memberIds: string[];
     if (!input.sameDate) {
       memberIds = input.visit ? [] : [...unit.member_ids];
     } else if (input.anchor) {
       memberIds = [...unit.member_ids];
     } else {
-      memberIds = [...(existingByIndex.get(unit.unit_index) ?? [])];
+      memberIds = [...(existing?.member_ids ?? [])];
     }
+    // 新規の日は1日目の作業内容を引き継ぐ。既存の別日は作業内容を上書きしない。
+    const inspectionType =
+      input.sameDate && !input.anchor && existing
+        ? existing.inspection_type
+        : unit.inspection_type;
     return {
       unit_index: unit.unit_index,
       equipment_name: unit.equipment_name,
-      inspection_type: unit.inspection_type,
+      inspection_type: inspectionType,
       member_ids: memberIds,
     };
   });

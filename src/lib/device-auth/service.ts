@@ -1008,6 +1008,19 @@ export async function revokeDevice(input: {
     revoked_by: input.actorUserId,
     revoked_reason: input.reason,
   });
+  try {
+    const { createSupabaseAdmin, isSupabaseAdminConfigured } = await import(
+      "@/lib/supabase/server-admin"
+    );
+    if (isSupabaseAdminConfigured()) {
+      await createSupabaseAdmin()
+        .from("support_chat_operators")
+        .delete()
+        .eq("device_id", input.deviceId);
+    }
+  } catch {
+    // 043 未適用のあいだは権限行が無い
+  }
   await store.revokeUnlockSessionsForDevice(input.deviceId);
   await store.addAudit({
     event_type: "device_revoked",

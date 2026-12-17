@@ -91,6 +91,10 @@ export type ScheduleOcrFormDraft = {
   inspection_type_2?: string;
   equipment2_member_ids?: string[];
   equipment_units?: ScheduleEquipmentUnit[];
+  /** 仮予定。コピー貼り付け時だけ使う */
+  is_tentative?: boolean;
+  /** チケットコピー。紙スキャンの案内は出さない */
+  copied?: boolean;
 };
 export type ScheduleDialogTarget = {
   /** 編集する予定（新規のときは undefined） */
@@ -112,6 +116,11 @@ type ScheduleFormDialogProps = {
   onSaved: () => void;
   /** 閲覧専用（入力・保存・削除不可） */
   readOnly?: boolean;
+  /** 既存チケットをコピーする（保存しない） */
+  onCopyTicket?: (schedule: Schedule) => void;
+  /** コピー済みなら、詳細画面から日付を選んで貼り付けできる */
+  copyReady?: boolean;
+  onPasteTicket?: (date: string) => void;
 };
 
 const ENTRY_TYPE_BUTTON_CLASSES: Record<ScheduleEntryType, { on: string; off: string }> = {
@@ -154,6 +163,9 @@ export function ScheduleFormDialog({
   onClose,
   onSaved,
   readOnly = false,
+  onCopyTicket,
+  copyReady = false,
+  onPasteTicket,
 }: ScheduleFormDialogProps) {
   const editing = target.schedule;
   const ocr = !editing ? target.ocrDraft : undefined;
@@ -181,7 +193,10 @@ export function ScheduleFormDialog({
         ? ocr?.series_end ?? ocr?.schedule_date ?? target.date
         : editing?.schedule_date ?? (ocr?.schedule_date || target.date)
   );
-  const [tentative, setTentative] = useState(Boolean(editing?.is_tentative));
+  const [tentative, setTentative] = useState(
+    Boolean(editing?.is_tentative || (!editing && ocr?.is_tentative))
+  );
+  const [pasteDate, setPasteDate] = useState(target.date);
   const [caseOwner, setCaseOwner] = useState(
     normalizeCaseOwner(editing?.case_owner ?? ocr?.case_owner) ?? ""
   );
@@ -554,7 +569,46 @@ export function ScheduleFormDialog({
             </p>
           )}
 
-          {fromOcr && (
+          {!readOnly && editing?.entry_type === "visit" && onCopyTicket && (
+            <div className="rounded-xl border-2 border-blue-200 bg-blue-50 px-4 py-3">
+              <button
+                type="button"
+                onClick={() => onCopyTicket(editing)}
+                className="min-h-12 rounded-xl border-2 border-blue-700 bg-white px-4 text-lg font-bold text-blue-800"
+              >
+                この予定をコピー
+              </button>
+              {copyReady && onPasteTicket && (
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <label className="block text-base font-bold text-slate-800">
+                    コピー先の日付
+                    <input
+                      type="date"
+                      value={pasteDate}
+                      onChange={(event) => setPasteDate(event.target.value)}
+                      className="mt-1 block rounded-lg border-2 border-slate-300 px-3 py-2 text-lg"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!isValidDateKey(pasteDate)}
+                    onClick={() => onPasteTicket(pasteDate)}
+                    className="min-h-12 rounded-xl border-2 border-blue-700 bg-blue-700 px-4 text-lg font-bold text-white disabled:opacity-50"
+                  >
+                    この日に貼り付け
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {fromOcr && ocr?.copied && (
+            <p className="rounded-xl border-2 border-blue-300 bg-blue-50 px-4 py-3 text-lg font-bold text-blue-950">
+              コピーした内容です。担当者は空欄です。保存するまで登録されません。
+            </p>
+          )}
+
+          {fromOcr && !ocr?.copied && (
             <p className="rounded-xl border-2 border-emerald-200 bg-emerald-50 px-4 py-3 text-lg text-emerald-950">
               紙の読み取り結果を反映しています。内容を確認してから「保存する」を押してください。
               {ocr?.dateYearAssumed && (
@@ -627,6 +681,16 @@ export function ScheduleFormDialog({
                 >
                   複数日予定
                 </button>
+                {multiDay && !editing && (
+                  <p className="w-full text-base font-bold text-slate-700">
+                    1日目の作業内容を、期間のすべての日に引き継ぎます。登録後は日ごとに変更できます。
+                  </p>
+                )}
+                {editingMulti && (
+                  <p className="w-full text-base font-bold text-slate-700">
+                    作業内容はこの日だけ変わります。他の日の作業内容、担当者、色、つながりは変わりません。
+                  </p>
+                )}
                 <button
                   type="button"
                   aria-pressed={tentative}

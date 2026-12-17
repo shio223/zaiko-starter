@@ -6,6 +6,8 @@ const DISPLAY_READ_PATHS = new Set([
   "/api/bff/schedules/revision",
   "/api/bff/schedules/capabilities",
   "/api/bff/schedule-business-days",
+  "/api/bff/support-chat",
+  "/api/bff/support-chat/image",
 ]);
 
 /** 閲覧専用でもお知らせの取得・確認のみ許可 */
@@ -17,6 +19,13 @@ export function isScheduleDisplayDevice(device: {
   status?: string;
 } | null): boolean {
   return Boolean(device && device.access_mode === "schedule_display" && device.status !== "revoked");
+}
+
+/** 閲覧専用はチャットの既読更新だけPOSTできる。投稿はルート側でも拒否する。 */
+const DISPLAY_SUPPORT_POST = new Set(["/api/bff/support-chat"]);
+
+export function isScheduleDisplaySupportPost(method: string, pathname: string): boolean {
+  return method.toUpperCase() === "POST" && DISPLAY_SUPPORT_POST.has(pathname);
 }
 
 /** 閲覧専用端末が呼べるのは、今日の配置表示に必要な読み取りだけ */

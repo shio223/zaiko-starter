@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CompanyLogoMark } from "@/components/admin/AdminLogoTap";
+import { SupportOperatorButton } from "@/components/admin/SupportOperatorButton";
 import {
   personKeyFromDeviceSync,
   personLabelFromDeviceSync,
@@ -780,6 +781,7 @@ function DeviceDetail({
           >
             {d.scheduleDisplay ? "閲覧専用を解除" : "閲覧専用にする"}
           </button>
+          <SupportOperatorButton deviceId={d.id} disabled={busyId === d.id} />
           {d.requiresPassword && (
             <button
               type="button"

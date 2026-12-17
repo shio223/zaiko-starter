@@ -24,6 +24,7 @@ import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
 import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergencies";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
+import { ticketCopyDraft } from "@/lib/schedule/ticket-copy";
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
 import { formatDayOffName } from "@/lib/schedule/day-off-period";
@@ -194,6 +195,12 @@ function useTokyoToday(): string {
 }
 
 /** 月間予定（ホワイトボード2枚目）：日付ごとに予定チケットを並べる */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
 export function MonthBoard() {
   const searchParams = useSearchParams();
   const today = useTokyoToday();
@@ -289,6 +296,10 @@ export function MonthBoard() {
   }, []);
   const [dialog, setDialog] = useState<ScheduleDialogTarget | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [copiedSchedule, setCopiedSchedule] = useState<Schedule | null>(null);
+  const [pasteDate, setPasteDate] = useState<string | null>(null);
+  const [copyToast, setCopyToast] = useState(false);
 
   const goToMonth = (nextMonth: string) => {
     setHeldMonth(nextMonth);
@@ -376,6 +387,55 @@ export function MonthBoard() {
     setDialog(null);
     void reload({ silent: true });
   }, [reload]);
+
+  const rememberCopy = useCallback((schedule: Schedule) => {
+    if (schedule.entry_type !== "visit") return;
+    setSelectedId(schedule.id);
+    setCopiedSchedule(schedule);
+    setCopyToast(true);
+    window.setTimeout(() => setCopyToast(false), 1600);
+  }, []);
+
+  const openPasted = useCallback(
+    (date: string) => {
+      if (readOnly || !copiedSchedule) return;
+      setPasteDate(date);
+      setDialog({
+        date,
+        entryType: "visit",
+        ocrDraft: ticketCopyDraft(copiedSchedule, date) ?? undefined,
+      });
+    },
+    [copiedSchedule, readOnly]
+  );
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target)) return;
+      if (event.key === "Escape") {
+        setSelectedId(null);
+        setCopiedSchedule(null);
+        setPasteDate(null);
+        return;
+      }
+      const meta = event.ctrlKey || event.metaKey;
+      if (!meta || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "c") {
+        if (readOnly) return;
+        const schedule = schedules.find((item) => item.id === selectedId);
+        if (!schedule || schedule.entry_type !== "visit") return;
+        event.preventDefault();
+        rememberCopy(schedule);
+      } else if (key === "v") {
+        if (readOnly || !copiedSchedule || !pasteDate) return;
+        event.preventDefault();
+        openPasted(pasteDate);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [copiedSchedule, openPasted, pasteDate, readOnly, rememberCopy, schedules, selectedId]);
 
   // 共通ナビ「紙スキャン」から開く
   useEffect(() => subscribePaperScan(() => setScanOpen(true)), []);
@@ -517,8 +577,17 @@ export function MonthBoard() {
               densityLayout={densityLayout}
               readOnly={readOnly}
               lockedDisplay={display.lockedDisplay}
-              onOpen={(schedule) => setDialog({ schedule, date })}
+              onOpen={(schedule) => {
+                if (schedule.entry_type === "visit") setSelectedId(schedule.id);
+                setDialog({ schedule, date });
+              }}
               onAdd={() => setDialog({ date, entryType: "visit" })}
+              onCopy={readOnly ? undefined : rememberCopy}
+              selectedId={selectedId}
+              pasteSelected={pasteDate === date && Boolean(copiedSchedule)}
+              onSelectPaste={
+                copiedSchedule && !readOnly ? () => setPasteDate(date) : undefined
+              }
               onEditDayOff={() => setDayOffDate(date)}
               onEditNote={() => setNoteDate(date)}
               today={today}
@@ -530,12 +599,16 @@ export function MonthBoard() {
 
       {dialog && (
         <ScheduleFormDialog
+          key={`${dialog.schedule?.id ?? "new"}-${dialog.date}-${dialog.ocrDraft?.copied ? "copy" : "edit"}`}
           target={dialog}
           members={members}
           loadedSchedules={schedules}
           onClose={closeDialog}
           onSaved={handleSaved}
           readOnly={readOnly}
+          onCopyTicket={readOnly ? undefined : rememberCopy}
+          copyReady={Boolean(copiedSchedule)}
+          onPasteTicket={readOnly ? undefined : openPasted}
         />
       )}
 
@@ -571,6 +644,14 @@ export function MonthBoard() {
         />
       )}
       {scanDone !== null && <ScanCompletedToast count={scanDone} onDismiss={dismissScanDone} />}
+      {copyToast && (
+        <p
+          role="status"
+          className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-full bg-blue-700 px-4 py-2 text-sm font-bold text-white shadow"
+        >
+          コピーしました
+        </p>
+      )}
     </div>
   );
 }
@@ -592,6 +673,10 @@ type DayRowProps = {
   lockedDisplay?: boolean;
   onOpen: (schedule: Schedule) => void;
   onAdd: () => void;
+  onCopy?: (schedule: Schedule) => void;
+  selectedId?: string | null;
+  pasteSelected?: boolean;
+  onSelectPaste?: () => void;
   onEditDayOff: () => void;
   onEditNote: () => void;
   today: string;
@@ -613,6 +698,10 @@ const DayRow = memo(function DayRow({
   lockedDisplay = false,
   onOpen,
   onAdd,
+  onCopy,
+  selectedId = null,
+  pasteSelected = false,
+  onSelectPaste,
   onEditDayOff,
   onEditNote,
   today,
@@ -741,6 +830,12 @@ const DayRow = memo(function DayRow({
                   schedule={cell.schedule}
                   members={membersOfSchedule(cell.schedule, memberById)}
                   onOpen={() => onOpen(cell.schedule)}
+                  onCopy={
+                    onCopy && cell.schedule.entry_type === "visit"
+                      ? () => onCopy(cell.schedule)
+                      : undefined
+                  }
+                  selected={cell.schedule.id === selectedId}
                   width={layout.cardWidth}
                   span={cell.span}
                   showHeader={cell.showHeader}
@@ -753,9 +848,24 @@ const DayRow = memo(function DayRow({
               ) : (
                 <div
                   key={`empty-${date}-${lane}`}
-                  aria-hidden="true"
+                  role={onSelectPaste ? "button" : undefined}
+                  tabIndex={onSelectPaste ? 0 : undefined}
+                  aria-label={onSelectPaste ? `${dayOfMonth(date)}日を貼り付け先にする` : undefined}
+                  onClick={onSelectPaste}
+                  onKeyDown={
+                    onSelectPaste
+                      ? (event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            onSelectPaste();
+                          }
+                        }
+                      : undefined
+                  }
                   style={{ width: layout.cardWidth }}
-                  className="min-h-[2.5rem] shrink-0"
+                  className={`min-h-[2.5rem] shrink-0 ${
+                    pasteSelected ? "rounded-md outline outline-2 outline-blue-600" : ""
+                  }`}
                 />
               )
             )}
