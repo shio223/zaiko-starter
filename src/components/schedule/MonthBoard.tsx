@@ -28,7 +28,7 @@ import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
 import { formatDayOffName } from "@/lib/schedule/day-off-period";
 import { buildMonthLaneDays, type MonthLaneCell } from "@/lib/schedule/month-lanes";
-import { monthAutoScrollAction } from "@/lib/schedule/month-scroll";
+import { monthAutoScrollAction, monthScrollAnchorDate } from "@/lib/schedule/month-scroll";
 import {
   addDays,
   addMonths,
@@ -326,8 +326,9 @@ export function MonthBoard() {
       const board = scrollerRef.current;
       const shell = board?.closest("main")?.parentElement;
       const inThisMonth = action === "today";
+      const anchorDate = monthScrollAnchorDate(today, monthKey);
       const row = inThisMonth
-        ? board?.querySelector<HTMLElement>(`[data-date="${today}"]`) ?? null
+        ? board?.querySelector<HTMLElement>(`[data-date="${anchorDate}"]`) ?? null
         : null;
       if (!board || !shell || (inThisMonth && !row)) {
         if (attempts < 8) {
