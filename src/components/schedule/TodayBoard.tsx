@@ -48,6 +48,7 @@ import {
   isEmergencyReturned,
 } from "@/lib/schedule/emergency-status";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import { setScheduleFactoryWork, setScheduleReturned } from "@/lib/supabase/schedules";
 import {
   SCHEDULE_ENTRY_TYPE_LABELS,
@@ -68,6 +69,7 @@ import {
 import { readRememberedScheduleDate, rememberScheduleDate } from "@/lib/schedule/selected-date";
 import { seriesAccent, seriesLabel } from "@/lib/schedule/series-display";
 import { CaseOwnerStamp } from "@/components/schedule/CaseOwnerStamp";
+import { SalesCompleteStamp } from "@/components/schedule/SalesCompleteStamp";
 import { isOfficeStaffMemberName } from "@/lib/schedule/office-staff";
 import {
   compareMembers,
@@ -158,6 +160,8 @@ function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
     returned_at: null,
     is_factory_work: false,
     is_tentative: false,
+    is_remaining: false,
+    sales_completed: false,
     series_id: null,
     series_start: null,
     series_end: null,
@@ -608,6 +612,27 @@ export function TodayBoard() {
     void reload({ silent: true });
   }, [reload]);
 
+  const toggleSales = useCallback(
+    (schedule: Schedule) => {
+      if (readOnly || schedule.entry_type !== "visit") return;
+      const next = !schedule.sales_completed;
+      if (!next && !window.confirm("売上完を解除しますか？")) return;
+      void authedFetch("/api/bff/schedules/sales-complete", {
+        method: "POST",
+        body: JSON.stringify({ id: schedule.id, completed: next }),
+      }).then(async (res) => {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          window.alert(body.error || "売上完を保存できませんでした。");
+          return;
+        }
+        setDialog(null);
+        void reload({ silent: true });
+      });
+    },
+    [readOnly, reload]
+  );
+
   // 共通ナビ「紙スキャン」から開く
   useEffect(() => subscribePaperScan(() => {
     if (!readOnly) setScanOpen(true);
@@ -940,6 +965,8 @@ export function TodayBoard() {
           onClose={closeDialog}
           onSaved={handleSaved}
           readOnly={readOnly}
+          onToggleSales={readOnly ? undefined : toggleSales}
+          onFactoryChanged={readOnly ? undefined : () => void reload({ silent: true })}
         />
       )}
 
@@ -1118,6 +1145,14 @@ function TentativeBadge() {
   );
 }
 
+function RemainingBadge() {
+  return (
+    <span className="mr-0.5 inline-block rounded border border-red-600 bg-white px-0.5 py-px align-middle text-[9px] font-bold text-red-700 sm:mr-1 sm:px-1 sm:text-xs lg:text-sm">
+      残
+    </span>
+  );
+}
+
 function CarryOverBadge() {
   return (
     <span className="mr-0.5 inline-block rounded border border-orange-500 bg-orange-200 px-0.5 py-px align-middle text-[9px] font-bold text-orange-900 sm:mr-1 sm:px-1 sm:text-xs lg:text-sm">
@@ -1211,6 +1246,7 @@ const PlaceRow = memo(function PlaceRow({
                 </span>
               </span>
             )}
+            {schedule.sales_completed && schedule.entry_type === "visit" && <SalesCompleteStamp />}
             {schedule.case_owner && (
               <span
                 className={`absolute right-0.5 z-10 sm:right-1 ${dual ? "top-4 sm:top-5 lg:top-6" : "top-0.5"}`}
@@ -1234,8 +1270,9 @@ const PlaceRow = memo(function PlaceRow({
             {isVisit ? (
               hasEmergency ? (
                 <>
-                  <span className={visitTitleClass(compactView)}>
+                  <span className={`${visitTitleClass(compactView)} block w-full min-w-0 max-w-full whitespace-normal`}>
                     {schedule.is_tentative && <TentativeBadge />}
+                    {schedule.is_remaining && <RemainingBadge />}
                     {carryOver && <CarryOverBadge />}
                     {emergencyCustomer || emergencySite
                       ? emergencyCustomer || emergencySite
@@ -1259,8 +1296,9 @@ const PlaceRow = memo(function PlaceRow({
                 </>
               ) : (
                 <>
-                  <span className={`${visitTitleClass(compactView)} line-clamp-2 py-[0.08em]`}>
+                  <span className={`${visitTitleClass(compactView)} block w-full min-w-0 max-w-full whitespace-normal py-[0.08em]`}>
                     {schedule.is_tentative && <TentativeBadge />}
+                    {schedule.is_remaining && <RemainingBadge />}
                     {scheduleTitle(schedule)}
                   </span>
                   {requester && (
@@ -1303,11 +1341,12 @@ const PlaceRow = memo(function PlaceRow({
               )
             ) : (
               <span
-                className={`self-start rounded px-1.5 py-0.5 text-[12px] font-bold text-white sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-base lg:px-3 lg:text-2xl ${
+                className={`max-w-full self-start whitespace-normal break-words rounded px-1.5 py-0.5 text-[12px] font-bold text-white sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-base lg:px-3 lg:text-2xl ${
                   PLACE_CHIP_COLORS[schedule.entry_type]
                 }`}
               >
                 {schedule.is_tentative && <TentativeBadge />}
+                {schedule.is_remaining && <RemainingBadge />}
                 {scheduleTitle(schedule)}
               </span>
             )}

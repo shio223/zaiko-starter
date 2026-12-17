@@ -49,6 +49,8 @@ function toLinkedSchedule(row: Record<string, unknown>): Schedule {
     returned_at: row.returned_at == null ? null : String(row.returned_at),
     is_factory_work: Boolean(row.is_factory_work),
     is_tentative: Boolean(row.is_tentative),
+    is_remaining: Boolean(row.is_remaining),
+    sales_completed: Boolean(row.sales_completed),
     series_id: row.series_id == null ? null : String(row.series_id),
     series_start: row.series_start == null ? null : String(row.series_start),
     series_end: row.series_end == null ? null : String(row.series_end),

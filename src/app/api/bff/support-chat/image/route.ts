@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     status: 200,
     headers: {
       "Content-Type": "image/jpeg",
-      "Cache-Control": "private, no-store",
+      "Cache-Control": "private, max-age=86400",
       "X-Content-Type-Options": "nosniff",
     },
   });

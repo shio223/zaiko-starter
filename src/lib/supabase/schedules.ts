@@ -75,11 +75,15 @@ type ScheduleRow = Omit<
   | "equipment2_member_ids"
   | "equipment_units"
   | "is_factory_work"
+  | "is_remaining"
+  | "sales_completed"
 > & {
   start_time: string | null;
   end_time: string | null;
   red_note?: string | null;
   is_tentative?: boolean | null;
+  is_remaining?: boolean | null;
+  sales_completed?: boolean | null;
   series_id?: string | null;
   series_start?: string | null;
   series_end?: string | null;
@@ -162,6 +166,8 @@ function toSchedule(row: ScheduleRow): Schedule {
     equipment2_member_ids: equipment2MemberIds,
     equipment_units: equipmentUnitsRaw,
     is_factory_work: factoryWork,
+    is_remaining: remaining,
+    sales_completed: salesCompleted,
     ...rest
   } = row;
   const equipment_units = Array.isArray(equipmentUnitsRaw)
@@ -178,6 +184,8 @@ function toSchedule(row: ScheduleRow): Schedule {
     ...rest,
     red_note: redNote ?? "",
     is_tentative: Boolean(tentative),
+    is_remaining: Boolean(remaining),
+    sales_completed: Boolean(salesCompleted),
     series_id: seriesId ?? null,
     series_start: seriesStart ?? null,
     series_end: seriesEnd ?? null,
@@ -320,8 +328,10 @@ async function toSchedulePayload(input: ScheduleInput): Promise<Record<string, u
     equipment2_member_ids: _equipment2Members,
     equipment_units: _equipmentUnits,
     include_holiday_dates: _includeHolidays,
+    is_remaining: _remaining,
     ...schedule
   } = input;
+  void _remaining;
   void _caseOwner;
   void _memberIds;
   void _equipment2;
@@ -355,6 +365,7 @@ export async function saveSchedule(
       seriesStart: input.series_start ?? input.schedule_date,
       seriesEnd: input.series_end ?? input.schedule_date,
       isTentative: Boolean(input.is_tentative),
+      isRemaining: Boolean(input.is_remaining),
       caseOwner: input.case_owner ?? null,
       applyCaseOwner: input.case_owner !== undefined,
       includeHolidayDates: input.include_holiday_dates ?? [],

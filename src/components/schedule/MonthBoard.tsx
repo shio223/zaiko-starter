@@ -22,9 +22,11 @@ import { useScheduleDisplay } from "@/components/schedule/schedule-display";
 import { useScheduleLiveSync } from "@/components/schedule/useScheduleLiveSync";
 import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
 import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergencies";
+import { authedFetch } from "@/lib/api/authed-fetch";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
 import { ticketCopyDraft } from "@/lib/schedule/ticket-copy";
+import { publishCopiedTicket, readCopiedTicket, subscribeCopiedTicket } from "@/lib/schedule/ticket-clipboard";
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
 import { formatDayOffName } from "@/lib/schedule/day-off-period";
@@ -297,7 +299,7 @@ export function MonthBoard() {
   const [dialog, setDialog] = useState<ScheduleDialogTarget | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [copiedSchedule, setCopiedSchedule] = useState<Schedule | null>(null);
+  const [copiedSchedule, setCopiedSchedule] = useState<Schedule | null>(() => readCopiedTicket());
   const [pasteDate, setPasteDate] = useState<string | null>(null);
   const [copyToast, setCopyToast] = useState(false);
 
@@ -388,10 +390,33 @@ export function MonthBoard() {
     void reload({ silent: true });
   }, [reload]);
 
+  const toggleSales = useCallback(
+    (schedule: Schedule) => {
+      if (readOnly || schedule.entry_type !== "visit") return;
+      const next = !schedule.sales_completed;
+      if (!next && !window.confirm("売上完を解除しますか？")) return;
+      void authedFetch("/api/bff/schedules/sales-complete", {
+        method: "POST",
+        body: JSON.stringify({ id: schedule.id, completed: next }),
+      }).then(async (res) => {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          window.alert(body.error || "売上完を保存できませんでした。");
+          return;
+        }
+        setDialog(null);
+        void reload({ silent: true });
+      });
+    },
+    [readOnly, reload]
+  );
+
+  useEffect(() => subscribeCopiedTicket(() => setCopiedSchedule(readCopiedTicket())), []);
+
   const rememberCopy = useCallback((schedule: Schedule) => {
     if (schedule.entry_type !== "visit") return;
     setSelectedId(schedule.id);
-    setCopiedSchedule(schedule);
+    publishCopiedTicket(schedule);
     setCopyToast(true);
     window.setTimeout(() => setCopyToast(false), 1600);
   }, []);
@@ -411,10 +436,10 @@ export function MonthBoard() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isTypingTarget(event.target)) return;
+      if (event.defaultPrevented || isTypingTarget(event.target)) return;
       if (event.key === "Escape") {
         setSelectedId(null);
-        setCopiedSchedule(null);
+        publishCopiedTicket(null);
         setPasteDate(null);
         return;
       }
@@ -609,6 +634,8 @@ export function MonthBoard() {
           onCopyTicket={readOnly ? undefined : rememberCopy}
           copyReady={Boolean(copiedSchedule)}
           onPasteTicket={readOnly ? undefined : openPasted}
+          onToggleSales={readOnly ? undefined : toggleSales}
+          onFactoryChanged={readOnly ? undefined : () => void reload({ silent: true })}
         />
       )}
 

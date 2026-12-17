@@ -5,7 +5,7 @@ import type { RegisteredDevice } from "@/lib/device-auth/types";
 import { jstDateKey } from "@/lib/support-chat/time";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
 
-const PAGE = 40;
+const PAGE = 30;
 const EMOJIS = new Set(["👍", "👀", "✅", "🙏"]);
 const STATUSES = new Set(["open", "doing", "done"]);
 
@@ -36,6 +36,132 @@ async function actor(request: Request): Promise<{ ok: true; actor: Actor } | { o
     return { ok: false, response: json(403, { error: "端末登録が必要です。" }) };
   }
   return { ok: true, actor: { device: unlocked.auth.device, readOnly: false } };
+}
+
+function isStamp(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}T[\d:.+-]+$/.test(value);
+}
+
+type ChatDb = ReturnType<typeof createSupabaseAdmin>;
+
+const MESSAGE_SELECT =
+  "id,body,image_path,sender_device_id,sender_name,sender_line,shared_device,quote_message_id,request_status,created_at";
+
+/** 本文を読まずに変化の有無だけ見る。 */
+async function chatSignature(supabase: ChatDb): Promise<{
+  sig: string;
+  recent: { id: string }[];
+  requests: { id: string; request_status: string | null }[];
+}> {
+  const [latestRes, deletedRes, reactionRes, recentRes, reactionCountRes, readRes, requestRes] = await Promise.all([
+    supabase
+      .from("support_chat_messages")
+      .select("created_at")
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("support_chat_messages")
+      .select("deleted_at")
+      .not("deleted_at", "is", null)
+      .order("deleted_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("support_chat_reactions")
+      .select("created_at")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("support_chat_messages")
+      .select("id,request_status")
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .limit(PAGE),
+    supabase.from("support_chat_reactions").select("message_id", { count: "exact", head: true }),
+    supabase
+      .from("support_chat_reads")
+      .select("last_read_at")
+      .order("last_read_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("support_chat_messages")
+      .select("id,request_status")
+      .is("deleted_at", null)
+      .not("request_status", "is", null)
+      .order("id", { ascending: true })
+      .limit(1000),
+  ]);
+  const recent = (recentRes.data ?? []).map((row) => ({ id: String(row.id) }));
+  const requests = (requestRes.data ?? []).map((row) => ({
+    id: String(row.id),
+    request_status: (row.request_status as string | null) ?? null,
+  }));
+  const sig = [
+    latestRes.data?.created_at ?? "",
+    deletedRes.data?.deleted_at ?? "",
+    reactionRes.data?.created_at ?? "",
+    String(reactionCountRes.count ?? 0),
+    readRes.data?.last_read_at ?? "",
+    requests.map((row) => `${row.id}:${row.request_status ?? ""}`).join(","),
+  ].join("|");
+  return { sig, recent, requests };
+}
+
+/** 印が変わったときだけ、新しい投稿と直近の状態を返す。 */
+async function loadChanges(
+  supabase: ChatDb,
+  after: string,
+  recent: { id: string }[],
+  requests: { id: string; request_status: string | null }[]
+) {
+  const createdRes = after
+    ? await supabase
+        .from("support_chat_messages")
+        .select(MESSAGE_SELECT)
+        .is("deleted_at", null)
+        .gt("created_at", after)
+        .order("created_at", { ascending: true })
+        .limit(PAGE)
+    : await supabase
+        .from("support_chat_messages")
+        .select(MESSAGE_SELECT)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(PAGE);
+  const messages = after ? createdRes.data ?? [] : [...(createdRes.data ?? [])].reverse();
+  const { data: removed } = after
+    ? await supabase
+        .from("support_chat_messages")
+        .select("id")
+        .not("deleted_at", "is", null)
+        .gt("deleted_at", after)
+        .limit(PAGE)
+    : { data: [] };
+  const reactionIds = [...new Set([...recent.map((row) => row.id), ...messages.map((row) => String(row.id))])];
+  const ids = reactionIds;
+  const { data: reactions } = ids.length
+    ? await supabase.from("support_chat_reactions").select("message_id,device_id,emoji").in("message_id", ids)
+    : { data: [] };
+  const quoteIds = messages
+    .map((row) => row.quote_message_id)
+    .filter((id): id is string => typeof id === "string");
+  const { data: quotes } = quoteIds.length
+    ? await supabase.from("support_chat_messages").select("id,body,sender_name,deleted_at").in("id", quoteIds)
+    : { data: [] };
+  const { data: reads } = await supabase.from("support_chat_reads").select("device_id,last_read_at");
+  return {
+    messages,
+    removedIds: (removed ?? []).map((row) => String(row.id)),
+    patches: requests,
+    reactionIds,
+    reactions: reactions ?? [],
+    quotes: quotes ?? [],
+    reads: reads ?? [],
+  };
 }
 
 async function presence(supabase: ReturnType<typeof createSupabaseAdmin>) {
@@ -103,6 +229,18 @@ export async function GET(request: Request) {
       me,
     };
 
+    const afterRaw = url.searchParams.get("after");
+    const knownSig = url.searchParams.get("sig");
+    if (knownSig !== null) {
+      const stamp = await chatSignature(supabase);
+      if (knownSig === stamp.sig) {
+        return json(200, { ...base, unchanged: true, sig: stamp.sig });
+      }
+      const after = afterRaw && isStamp(afterRaw) ? afterRaw : "";
+      const changes = await loadChanges(supabase, after, stamp.recent, stamp.requests);
+      return json(200, { ...base, unchanged: false, sig: stamp.sig, ...changes });
+    }
+
     let query = supabase
       .from("support_chat_messages")
       .select(
@@ -135,8 +273,11 @@ export async function GET(request: Request) {
           .select("id,body,sender_name,deleted_at")
           .in("id", quotes)
       : { data: [] };
+    const stamp = await chatSignature(supabase);
     return json(200, {
       ...base,
+      unchanged: false,
+      sig: stamp.sig,
       messages,
       reactions: reactions ?? [],
       reads: reads ?? [],
@@ -213,7 +354,7 @@ export async function POST(request: Request) {
         .eq("id", id)
         .is("deleted_at", null);
       if (error) return json(500, { error: "状態を保存できませんでした。" });
-      return json(200, { ok: true });
+      return json(200, { ok: true, id, request_status: status });
     }
 
     if (action === "react") {
@@ -280,23 +421,29 @@ export async function POST(request: Request) {
       if (shared && !senderName) return json(400, { error: "送信者を選択してください。" });
       const asRequest = body.asRequest === true;
       const quoteId = typeof body.quoteId === "string" && body.quoteId ? body.quoteId : null;
-      const { error } = await supabase.from("support_chat_messages").insert({
-        body: text,
-        image_path: imagePath || null,
-        sender_device_id: device.id,
-        sender_name: senderName,
-        sender_line: device.external_line_number ?? "",
-        shared_device: shared,
-        quote_message_id: quoteId,
-        request_status: asRequest ? "open" : null,
-      });
+      const { data: created, error } = await supabase
+        .from("support_chat_messages")
+        .insert({
+          body: text,
+          image_path: imagePath || null,
+          sender_device_id: device.id,
+          sender_name: senderName,
+          sender_line: device.external_line_number ?? "",
+          shared_device: shared,
+          quote_message_id: quoteId,
+          request_status: asRequest ? "open" : null,
+        })
+        .select(
+          "id,body,image_path,sender_device_id,sender_name,sender_line,shared_device,quote_message_id,request_status,created_at"
+        )
+        .single();
       if (error && notReady(error)) return json(503, { error: "チャットの準備ができていません。", ready: false });
-      if (error) return json(500, { error: "送信できませんでした。" });
+      if (error || !created) return json(500, { error: "送信できませんでした。" });
       await supabase.from("support_chat_reads").upsert({
         device_id: device.id,
         last_read_at: new Date().toISOString(),
       });
-      return json(200, { ok: true });
+      return json(200, { ok: true, message: created });
     }
 
     return json(400, { error: "操作を確認してください。" });

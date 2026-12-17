@@ -27,6 +27,19 @@ export function assigneesForSeriesDay(input: {
   return [...input.existingMemberIds];
 }
 
+function copyUnits(units: SeriesDayUnit[]): SeriesDayUnit[] {
+  return units.map((unit) => ({
+    unit_index: unit.unit_index,
+    equipment_name: unit.equipment_name,
+    inspection_type: unit.inspection_type,
+    member_ids: [...unit.member_ids],
+  }));
+}
+
+/**
+ * 新規の日は、開いている日の機器と作業内容を引き継ぐ。
+ * すでに登録されている別の日は、機器ごとの作業内容と担当をそのまま残す。
+ */
 export function equipmentUnitsForSeriesDay(input: {
   visit: boolean;
   sameDate: boolean;
@@ -34,29 +47,14 @@ export function equipmentUnitsForSeriesDay(input: {
   submitted: SeriesDayUnit[];
   existingUnits: SeriesDayUnit[];
 }): SeriesDayUnit[] {
-  const existingByIndex = new Map(
-    input.existingUnits.map((unit) => [unit.unit_index, unit])
-  );
-  return input.submitted.map((unit) => {
-    const existing = existingByIndex.get(unit.unit_index);
-    let memberIds: string[];
-    if (!input.sameDate) {
-      memberIds = input.visit ? [] : [...unit.member_ids];
-    } else if (input.anchor) {
-      memberIds = [...unit.member_ids];
-    } else {
-      memberIds = [...(existing?.member_ids ?? [])];
-    }
-    // 新規の日は1日目の作業内容を引き継ぐ。既存の別日は作業内容を上書きしない。
-    const inspectionType =
-      input.sameDate && !input.anchor && existing
-        ? existing.inspection_type
-        : unit.inspection_type;
-    return {
-      unit_index: unit.unit_index,
-      equipment_name: unit.equipment_name,
-      inspection_type: inspectionType,
-      member_ids: memberIds,
-    };
-  });
+  if (input.sameDate && !input.anchor && input.existingUnits.length > 0) {
+    return copyUnits(input.existingUnits);
+  }
+  return input.submitted.map((unit) => ({
+    unit_index: unit.unit_index,
+    equipment_name: unit.equipment_name,
+    inspection_type: unit.inspection_type,
+    member_ids:
+      !input.sameDate && input.visit ? [] : [...unit.member_ids],
+  }));
 }

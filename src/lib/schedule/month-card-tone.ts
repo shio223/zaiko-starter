@@ -20,11 +20,23 @@ export function monthSeriesPaint(seriesLength: number | null | undefined): Month
   return null;
 }
 
-/** 突発、なければ連続日数。帰社や工場作業では色を変えない。 */
+/** 突発、なければ連続日数。帰社では色を変えない。 */
 export function monthVisitPaint(input: {
   seriesLength: number | null | undefined;
   emergency: boolean;
 }): MonthCardPaint | null {
   if (input.emergency) return EMERGENCY;
   return monthSeriesPaint(input.seriesLength);
+}
+
+/**
+ * 工場作業の日だけ、連続日数と同じ色相の薄い背景にする。
+ * 枠線は monthSeriesPaint の色を維持する。
+ */
+export function monthFactoryWorkBackground(seriesLength: number | null | undefined): string {
+  const length = seriesLength ?? 0;
+  if (length >= 4) return "#EDE2D6";
+  if (length === 3) return "#EAE3F3";
+  if (length === 2) return "#E1EFE3";
+  return "#EDF5FA";
 }

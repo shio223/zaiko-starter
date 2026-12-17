@@ -22,6 +22,7 @@ import {
   SERIES_MISSING_MESSAGE,
   seriesColumnsReady,
   writeCaseOwner,
+  writeRemaining,
   writeDualEquipment,
   writeEquipmentUnits,
   writeSeriesMeta,
@@ -38,6 +39,7 @@ type SaveBody = {
   seriesStart?: string;
   seriesEnd?: string;
   isTentative?: boolean;
+  isRemaining?: boolean;
   syncMembersOnly?: boolean;
   applySeries?: boolean;
   caseOwner?: string | null;
@@ -115,6 +117,54 @@ export async function POST(request: Request) {
     ? normalizeEquipmentUnits(body.equipmentUnits ?? [])
     : [];
 
+  const loadLegacyUnits = async (ids: string[]) => {
+    const map = new Map<string, SeriesDayUnit[]>();
+    if (ids.length === 0) return map;
+    const { data, error } = await supabase
+      .from("schedules")
+      .select(
+        "id,equipment_name,inspection_type,equipment_name_2,inspection_type_2,equipment2_member_ids"
+      )
+      .in("id", ids);
+    if (error || !data) return map;
+    for (const row of data as Array<Record<string, unknown>>) {
+      const id = String(row.id ?? "");
+      if (!id) continue;
+      const units: SeriesDayUnit[] = [
+        {
+          unit_index: 1,
+          equipment_name: String(row.equipment_name ?? ""),
+          inspection_type: String(row.inspection_type ?? ""),
+          member_ids: [],
+        },
+      ];
+      const name2 = String(row.equipment_name_2 ?? "").trim();
+      if (name2) {
+        const members = Array.isArray(row.equipment2_member_ids)
+          ? row.equipment2_member_ids.filter((member): member is string => typeof member === "string")
+          : [];
+        units.push({
+          unit_index: 2,
+          equipment_name: name2,
+          inspection_type: String(row.inspection_type_2 ?? ""),
+          member_ids: members,
+        });
+      }
+      map.set(id, units);
+    }
+    return map;
+  };
+
+  const unitsForExistingDay = (
+    id: string,
+    loaded: Map<string, SeriesDayUnit[]>,
+    legacy: Map<string, SeriesDayUnit[]>
+  ): SeriesDayUnit[] => {
+    const fromTable = loaded.get(id) ?? [];
+    if (fromTable.length > 0) return fromTable;
+    return legacy.get(id) ?? [];
+  };
+
   /** 機器 units を本体と同じトランザクションで書く（可能なら）。戻り値 equipmentEmbedded=true なら後段の persistEquipment 不要 */
   const saveOne = async (
     id: string | null,
@@ -146,6 +196,16 @@ export async function POST(request: Request) {
       throw failure;
     }
     return { id: data as string, equipmentEmbedded: false };
+  };
+
+  const persistRemaining = async (ids: string[]) => {
+    if (body.syncMembersOnly || body.isRemaining === undefined) return;
+    const written = await writeRemaining(supabase, ids, Boolean(body.isRemaining));
+    if (written === "missing" && body.isRemaining) {
+      throw new Error(
+        "残を保存する準備がまだできていません。supabase/migrations/044_held_works_sales_complete_remaining.sql を適用してください。"
+      );
+    }
   };
 
   const persistCaseOwner = async (ids: string[]) => {
@@ -258,6 +318,7 @@ export async function POST(request: Request) {
           await syncEquipmentToIds(ids, savedOne.equipmentEmbedded ? id : null);
         } else {
           const loaded = await loadEquipmentUnitsByScheduleIds(supabase, ids);
+          const legacy = await loadLegacyUnits(ids);
           for (const siblingId of ids) {
             if (siblingId === id && savedOne.equipmentEmbedded) continue;
             const units = equipmentUnitsForSeriesDay({
@@ -265,7 +326,7 @@ export async function POST(request: Request) {
               sameDate: true,
               anchor: siblingId === id,
               submitted: submittedUnits,
-              existingUnits: loaded.bySchedule.get(siblingId) ?? [],
+              existingUnits: unitsForExistingDay(siblingId, loaded.bySchedule, legacy),
             });
             const written = await writeEquipmentUnits(supabase, [siblingId], units);
             if (written === "missing") {
@@ -322,6 +383,7 @@ export async function POST(request: Request) {
         body.applyEquipmentUnits ? submittedUnits : null
       );
       await persistCaseOwner([savedOne.id]);
+      await persistRemaining([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
@@ -335,6 +397,7 @@ export async function POST(request: Request) {
       );
       await writeSeriesMeta(supabase, [{ id: savedOne.id, date: dates[0] }], start, end, false);
       await persistCaseOwner([savedOne.id]);
+      await persistRemaining([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
@@ -353,6 +416,7 @@ export async function POST(request: Request) {
       supabase,
       existing.map((row) => row.id)
     );
+    const legacyUnits = await loadLegacyUnits(existing.map((row) => row.id));
     let allEquipmentEmbedded = body.applyEquipmentUnits === true;
     let failedDate: string | null = null;
 
@@ -367,7 +431,25 @@ export async function POST(request: Request) {
         existingSeriesId
       );
       await persistCaseOwner(rows.map((row) => row.id));
-      if (!allEquipmentEmbedded) {
+      await persistRemaining(rows.map((row) => row.id));
+      if (existingSeriesId) {
+        const marked = await supabase
+          .from("schedules")
+          .select("id")
+          .eq("series_id", existingSeriesId)
+          .eq("sales_completed", true)
+          .limit(1);
+        if (!marked.error && (marked.data ?? []).length > 0) {
+          await supabase
+            .from("schedules")
+            .update({ sales_completed: true })
+            .in(
+              "id",
+              rows.map((row) => row.id)
+            );
+        }
+      }
+      if (!allEquipmentEmbedded && !body.applyEquipmentUnits) {
         await persistEquipment(rows.map((row) => row.id));
       }
     };
@@ -380,7 +462,6 @@ export async function POST(request: Request) {
           sameDayRow && !used.has(sameDayRow.id)
             ? sameDayRow
             : existing.find((row) => !used.has(row.id) && !dates.includes(row.schedule_date));
-        const payload = { ...body.schedule, schedule_date: date };
         const keepsAssignees = Boolean(reusable && reusable.schedule_date === date);
         const anchor = Boolean(body.id && reusable && reusable.id === body.id && keepsAssignees);
         const memberIds = assigneesForSeriesDay({
@@ -397,10 +478,20 @@ export async function POST(request: Request) {
               anchor,
               submitted: submittedUnits,
               existingUnits: reusable
-                ? existingUnitLoad.bySchedule.get(reusable.id) ?? []
+                ? unitsForExistingDay(reusable.id, existingUnitLoad.bySchedule, legacyUnits)
                 : [],
             })
           : null;
+        const payload: Record<string, unknown> = { ...body.schedule, schedule_date: date };
+        if (dayUnits && keepsAssignees && !anchor) {
+          const first = dayUnits.find((unit) => unit.unit_index === 1);
+          const second = dayUnits.find((unit) => unit.unit_index === 2);
+          payload.equipment_name = first?.equipment_name ?? "";
+          payload.inspection_type = first?.inspection_type ?? "";
+          payload.equipment_name_2 = second?.equipment_name ?? "";
+          payload.inspection_type_2 = second?.inspection_type ?? "";
+          payload.equipment2_member_ids = second?.member_ids ?? [];
+        }
         const savedOne = await saveOne(reusable ? reusable.id : null, payload, memberIds, dayUnits);
         used.add(savedOne.id);
         saved.push({ id: savedOne.id, date });

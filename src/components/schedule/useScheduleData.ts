@@ -220,6 +220,8 @@ function sameScheduleList(a: Schedule[], b: Schedule[]): boolean {
       left.customer_name !== right.customer_name ||
       left.red_note !== right.red_note ||
       left.is_tentative !== right.is_tentative ||
+      left.is_remaining !== right.is_remaining ||
+      left.sales_completed !== right.sales_completed ||
       left.case_owner !== right.case_owner
     ) {
       return false;

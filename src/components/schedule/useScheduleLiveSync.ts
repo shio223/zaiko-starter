@@ -95,6 +95,11 @@ export function useScheduleLiveSync(
       if (document.visibilityState === "visible") schedule(200);
     };
 
+    const onRefresh = () => {
+      forceRefreshRef.current = true;
+      schedule(200);
+    };
+    window.addEventListener("zaiko-schedule-refresh", onRefresh);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     document.addEventListener("visibilitychange", onVisible);
@@ -103,6 +108,7 @@ export function useScheduleLiveSync(
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      window.removeEventListener("zaiko-schedule-refresh", onRefresh);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVisible);

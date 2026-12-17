@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { authedFetch } from "@/lib/api/authed-fetch";
 import { compressChatImage } from "@/lib/support-chat/image";
+import { mergeChatMessages, mergeReactions, sameReads } from "@/lib/support-chat/merge";
 import { formatChatDay, formatChatTime } from "@/lib/support-chat/time";
 
 type Me = { deviceId: string; shared: boolean; name: string; line: string };
@@ -23,7 +24,33 @@ type ReadRow = { device_id: string; last_read_at: string };
 type QuoteRow = { id: string; body: string; sender_name: string; deleted_at: string | null };
 
 const EMOJIS = ["👍", "👀", "✅", "🙏"];
-const STATUS_LABEL: Record<string, string> = { open: "未対応", doing: "対応中", done: "完了" };
+const PAGE = 30;
+const POLL_MS = 3_000;
+const STATUS_LABEL: Record<"open" | "doing" | "done", string> = {
+  open: "未対応",
+  doing: "対応中",
+  done: "完了",
+};
+const STATUS_TONE: Record<"open" | "doing" | "done", { on: string; off: string }> = {
+  open: { on: "border-red-700 bg-red-600 text-white", off: "border-red-600 bg-white text-red-700" },
+  doing: { on: "border-orange-600 bg-orange-500 text-white", off: "border-orange-500 bg-white text-orange-800" },
+  done: { on: "border-green-700 bg-green-600 text-white", off: "border-green-700 bg-white text-green-800" },
+};
+
+const ChatPhoto = memo(function ChatPhoto({ path, onOpen }: { path: string; onOpen: (path: string) => void }) {
+  return (
+    <button type="button" onClick={() => onOpen(path)} className="mt-1 block">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={`/api/bff/support-chat/image?path=${encodeURIComponent(path)}`}
+        alt="送信画像"
+        loading="lazy"
+        decoding="async"
+        className="max-h-40 max-w-full rounded"
+      />
+    </button>
+  );
+});
 
 async function readJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
@@ -32,39 +59,6 @@ async function readJson<T>(res: Response): Promise<T> {
 export function SupportChatButton({ readOnly }: { readOnly: boolean }) {
   const [open, setOpen] = useState(false);
   const [available, setAvailable] = useState(false);
-
-  useEffect(() => {
-    if (open) return;
-    let stopped = false;
-    let timer = 0;
-    const tick = () => {
-      window.clearTimeout(timer);
-      if (stopped || document.visibilityState !== "visible") return;
-      void authedFetch("/api/bff/support-chat?presence=1")
-        .then(async (res) => {
-          if (!res.ok) return;
-          const body = await readJson<{ available?: boolean }>(res);
-          if (!stopped) setAvailable(Boolean(body.available));
-        })
-        .catch(() => undefined)
-        .then(() => {
-          if (!stopped && document.visibilityState === "visible") {
-            timer = window.setTimeout(tick, 30_000);
-          }
-        });
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") tick();
-      else window.clearTimeout(timer);
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    tick();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [open]);
 
   return (
     <>
@@ -124,76 +118,184 @@ function SupportChatPanel({
   const markedRead = useRef(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
+  const sigRef = useRef("");
+  const afterRef = useRef("");
+  const stickRef = useRef(true);
+  const prependAnchor = useRef<{ height: number; top: number } | null>(null);
+  const olderRef = useRef<string | null>(null);
+  const loadingOlder = useRef(false);
+  const pollQueued = useRef(false);
+  const tail = useRef(Promise.resolve());
+  const availableRef = useRef(false);
+  const onAvailableRef = useRef(onAvailable);
+  onAvailableRef.current = onAvailable;
+  olderRef.current = olderCursor;
 
-  const applyPage = useCallback(
-    (body: {
+  const enqueue = useCallback((task: () => Promise<void>) => {
+    const run = tail.current.then(task, task);
+    tail.current = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }, []);
+
+  const rememberCursor = (rows: ChatMessage[]) => {
+    const last = rows[rows.length - 1];
+    if (last) afterRef.current = last.created_at;
+  };
+
+  const noteAvailable = useCallback((value: boolean) => {
+    if (availableRef.current === value) return;
+    availableRef.current = value;
+    setAvailable(value);
+    onAvailableRef.current(value);
+  }, []);
+
+  const openPhoto = useCallback((path: string) => setZoom(path), []);
+
+  const applyMeta = useCallback((body: {
+    ready?: boolean;
+    available?: boolean;
+    isOperator?: boolean;
+    canPost?: boolean;
+    canModerate?: boolean;
+    me?: Me;
+    sig?: string;
+  }) => {
+    if (body.sig) sigRef.current = body.sig;
+    setReady(body.ready !== false);
+    if (typeof body.available === "boolean") noteAvailable(body.available);
+    if (typeof body.isOperator === "boolean") setIsOperator(body.isOperator);
+    if (typeof body.canPost === "boolean") setCanPost(body.canPost);
+    if (typeof body.canModerate === "boolean") setCanModerate(body.canModerate);
+    if (body.me) setMe(body.me);
+  }, [noteAvailable]);
+
+  const mergeDelta = useCallback((body: {
+    messages?: ChatMessage[];
+    removedIds?: string[];
+    patches?: { id: string; request_status: ChatMessage["request_status"] }[];
+    reactionIds?: string[];
+    reactions?: Reaction[];
+    quotes?: QuoteRow[];
+    reads?: ReadRow[];
+  }) => {
+    setMessages((current) => {
+      const next = mergeChatMessages(current, body);
+      if (next !== current) rememberCursor(next);
+      return next;
+    });
+    if (body.reactionIds && body.reactionIds.length > 0) {
+      setReactions((current) => mergeReactions(current, body.reactions ?? [], body.reactionIds ?? []));
+    }
+    if (body.reads) {
+      setReads((current) => (sameReads(current, body.reads ?? []) ? current : body.reads ?? []));
+    }
+    if (body.quotes && body.quotes.length > 0) {
+      setQuotes((current) => {
+        const seen = new Set(current.map((row) => row.id));
+        const extra = body.quotes?.filter((row) => !seen.has(row.id)) ?? [];
+        return extra.length > 0 ? current.concat(extra) : current;
+      });
+    }
+  }, []);
+
+  const loadInitial = useCallback(async () => {
+    const res = await authedFetch("/api/bff/support-chat");
+    if (!res.ok) {
+      setError("チャットを表示できません。");
+      return;
+    }
+    const body = await readJson<{
+      sig?: string;
+      messages?: ChatMessage[];
+      reactions?: Reaction[];
+      reads?: ReadRow[];
+      quotes?: QuoteRow[];
       ready?: boolean;
       available?: boolean;
       isOperator?: boolean;
       canPost?: boolean;
       canModerate?: boolean;
       me?: Me;
-      messages?: ChatMessage[];
-      reactions?: Reaction[];
-      reads?: ReadRow[];
-      quotes?: QuoteRow[];
-    }, prepend: boolean) => {
-      setReady(body.ready !== false);
-      setAvailable(Boolean(body.available));
-      onAvailable(Boolean(body.available));
-      setIsOperator(Boolean(body.isOperator));
-      setCanPost(Boolean(body.canPost));
-      setCanModerate(Boolean(body.canModerate));
-      if (body.me) setMe(body.me);
-      const next = body.messages ?? [];
-      setMessages((current) => (prepend ? [...next, ...current] : next));
-      if (!prepend) {
-        setReactions(body.reactions ?? []);
-        setReads(body.reads ?? []);
-        setQuotes(body.quotes ?? []);
-        setOlderCursor(next.length >= 40 ? next[0]?.created_at ?? null : null);
-      }
-    },
-    [onAvailable]
-  );
+    }>(res);
+    applyMeta(body);
+    const rows = body.messages ?? [];
+    setMessages(rows);
+    rememberCursor(rows);
+    setReactions(body.reactions ?? []);
+    setReads(body.reads ?? []);
+    setQuotes(body.quotes ?? []);
+    setOlderCursor(rows.length >= PAGE ? rows[0]?.created_at ?? null : null);
+    stickRef.current = true;
+  }, [applyMeta]);
 
-  const loadLatest = useCallback(async () => {
-    const res = await authedFetch("/api/bff/support-chat");
-    if (!res.ok) {
-      setError("チャットを表示できません。");
-      return;
-    }
-    applyPage(await readJson(res), false);
-  }, [applyPage]);
+  const pollDelta = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (sigRef.current) params.set("sig", sigRef.current);
+    if (afterRef.current) params.set("after", afterRef.current);
+    const res = await authedFetch(`/api/bff/support-chat?${params.toString()}`);
+    if (!res.ok) return;
+    const body = await readJson<{
+      unchanged?: boolean;
+      sig?: string;
+      available?: boolean;
+      ready?: boolean;
+      messages?: ChatMessage[];
+      removedIds?: string[];
+      patches?: { id: string; request_status: ChatMessage["request_status"] }[];
+      reactionIds?: string[];
+      reactions?: Reaction[];
+      quotes?: QuoteRow[];
+      reads?: ReadRow[];
+    }>(res);
+    if (body.sig) sigRef.current = body.sig;
+    if (typeof body.available === "boolean") noteAvailable(body.available);
+    if (body.unchanged) return;
+    mergeDelta(body);
+  }, [mergeDelta, noteAvailable]);
 
   useEffect(() => {
     let stopped = false;
     let timer = 0;
-    const tick = () => {
+    const schedule = () => {
       window.clearTimeout(timer);
       if (stopped || document.visibilityState !== "visible") return;
-      void loadLatest()
-        .catch(() => {
+      timer = window.setTimeout(() => void run(), POLL_MS);
+    };
+    const run = () => {
+      if (stopped || document.visibilityState !== "visible") return;
+      if (pollQueued.current) {
+        schedule();
+        return;
+      }
+      pollQueued.current = true;
+      void enqueue(async () => {
+        try {
+          if (!sigRef.current) await loadInitial();
+          else await pollDelta();
+        } catch {
           if (!stopped) setError("チャットを表示できません。");
-        })
-        .then(() => {
-          if (!stopped && document.visibilityState === "visible") {
-            timer = window.setTimeout(tick, 30_000);
-          }
-        });
+        } finally {
+          pollQueued.current = false;
+        }
+      }).then(() => {
+        if (!stopped && document.visibilityState === "visible") schedule();
+      });
     };
     const onVisible = () => {
-      if (document.visibilityState === "visible") tick();
+      if (document.visibilityState === "visible") void run();
       else window.clearTimeout(timer);
     };
     document.addEventListener("visibilitychange", onVisible);
-    tick();
+    void run();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [loadLatest]);
+  }, [enqueue, loadInitial, pollDelta]);
 
   useEffect(() => {
     if (!me || markedRead.current) return;
@@ -217,11 +319,65 @@ function SupportChatPanel({
       .catch(() => setNames([]));
   }, [me?.shared]);
 
-  useEffect(() => {
+  const loadOlder = useCallback(() => {
+    const cursor = olderRef.current;
+    if (!cursor || loadingOlder.current) return;
+    loadingOlder.current = true;
+    void enqueue(async () => {
+      try {
+        const res = await authedFetch(`/api/bff/support-chat?before=${encodeURIComponent(cursor)}`);
+        if (!res.ok) {
+          setError("過去の投稿を取得できません。");
+          return;
+        }
+        const body = await readJson<{ messages?: ChatMessage[]; reactions?: Reaction[]; quotes?: QuoteRow[] }>(res);
+        const older = body.messages ?? [];
+        setMessages((current) => {
+          const seen = new Set(current.map((row) => row.id));
+          const extra = older.filter((row) => !seen.has(row.id));
+          if (extra.length === 0) return current;
+          const node = listRef.current;
+          if (node) prependAnchor.current = { height: node.scrollHeight, top: node.scrollTop };
+          return [...extra, ...current];
+        });
+        if (older.length > 0) {
+          setReactions((current) => mergeReactions(current, body.reactions ?? [], older.map((row) => row.id)));
+        }
+        if (body.quotes && body.quotes.length > 0) {
+          setQuotes((current) => {
+            const seen = new Set(current.map((row) => row.id));
+            const extra = (body.quotes ?? []).filter((row) => !seen.has(row.id));
+            return extra.length > 0 ? current.concat(extra) : current;
+          });
+        }
+        setOlderCursor(older.length >= PAGE ? older[0]?.created_at ?? null : null);
+      } catch {
+        setError("過去の投稿を取得できません。");
+      } finally {
+        loadingOlder.current = false;
+      }
+    });
+  }, [enqueue]);
+
+  const onListScroll = () => {
     const node = listRef.current;
     if (!node) return;
-    node.scrollTop = node.scrollHeight;
-  }, [messages.length]);
+    stickRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+    if (node.scrollHeight <= node.clientHeight + 8) return;
+    if (node.scrollTop < 48) loadOlder();
+  };
+
+  useLayoutEffect(() => {
+    const node = listRef.current;
+    if (!node) return;
+    if (prependAnchor.current) {
+      const anchor = prependAnchor.current;
+      prependAnchor.current = null;
+      node.scrollTop = node.scrollHeight - anchor.height + anchor.top;
+      return;
+    }
+    if (stickRef.current) node.scrollTop = node.scrollHeight;
+  }, [messages]);
 
   const quoteMap = useMemo(() => {
     const map = new Map<string, QuoteRow>();
@@ -229,58 +385,147 @@ function SupportChatPanel({
     return map;
   }, [quotes]);
 
-  const send = async () => {
+  const send = () => {
     if (!canPost || busy) return;
     if (me?.shared && !senderName.trim()) {
       setError("送信者を選択してください。");
       return;
     }
+    const draft = text;
+    const draftImage = image;
+    const draftQuote = quote;
+    const draftRequest = asRequest;
+    const draftSender = senderName;
     setBusy(true);
     setError(null);
-    try {
-      let imagePath = "";
-      if (image) {
-        const compressed = await compressChatImage(image);
-        const form = new FormData();
-        form.append("file", compressed, "chat.jpg");
-        const uploaded = await authedFetch("/api/bff/support-chat/image", {
+    void enqueue(async () => {
+      try {
+        let imagePath = "";
+        if (draftImage) {
+          const compressed = await compressChatImage(draftImage);
+          const form = new FormData();
+          form.append("file", compressed, "chat.jpg");
+          const uploaded = await authedFetch("/api/bff/support-chat/image", {
+            method: "POST",
+            body: form,
+          });
+          const uploadedBody = await readJson<{ path?: string; error?: string }>(uploaded);
+          if (!uploaded.ok || !uploadedBody.path) {
+            setError(uploadedBody.error || "画像を送信できません。");
+            return;
+          }
+          imagePath = uploadedBody.path;
+        }
+        const res = await authedFetch("/api/bff/support-chat", {
           method: "POST",
-          body: form,
+          body: JSON.stringify({
+            action: "message",
+            body: draft,
+            imagePath,
+            senderName: draftSender,
+            quoteId: draftQuote?.id ?? null,
+            asRequest: draftRequest,
+          }),
         });
-        const uploadedBody = await readJson<{ path?: string; error?: string }>(uploaded);
-        if (!uploaded.ok || !uploadedBody.path) {
-          setError(uploadedBody.error || "画像を送信できません。");
-          setBusy(false);
+        const result = await readJson<{ error?: string; message?: ChatMessage }>(res);
+        if (!res.ok || !result.message) {
+          setError(result.error || "送信できません。");
           return;
         }
-        imagePath = uploadedBody.path;
+        setText("");
+        setImage(null);
+        setQuote(null);
+        setAsRequest(false);
+        stickRef.current = true;
+        setMessages((current) => {
+          const next = mergeChatMessages(current, { messages: [result.message as ChatMessage] });
+          rememberCursor(next);
+          return next;
+        });
+        if (draftQuote) {
+          setQuotes((current) =>
+            current.some((row) => row.id === draftQuote.id)
+              ? current
+              : current.concat([
+                  {
+                    id: draftQuote.id,
+                    body: draftQuote.body,
+                    sender_name: draftQuote.sender_name,
+                    deleted_at: null,
+                  },
+                ])
+          );
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "送信できません。");
+      } finally {
+        setBusy(false);
       }
+    });
+  };
+
+  const changeStatus = (message: ChatMessage, status: "open" | "doing" | "done") => {
+    if (!isOperator || message.request_status === status) return;
+    setError(null);
+    void enqueue(async () => {
       const res = await authedFetch("/api/bff/support-chat", {
         method: "POST",
-        body: JSON.stringify({
-          action: "message",
-          body: text,
-          imagePath,
-          senderName,
-          quoteId: quote?.id ?? null,
-          asRequest,
-        }),
+        body: JSON.stringify({ action: "status", id: message.id, status }),
       });
       const result = await readJson<{ error?: string }>(res);
       if (!res.ok) {
-        setError(result.error || "送信できません。");
-        setBusy(false);
+        setError(result.error || "対応状況を保存できません。");
         return;
       }
-      setText("");
-      setImage(null);
-      setQuote(null);
-      setAsRequest(false);
-      await loadLatest();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "送信できません。");
-    }
-    setBusy(false);
+      setMessages((current) =>
+        mergeChatMessages(current, { patches: [{ id: message.id, request_status: status }] })
+      );
+    });
+  };
+
+  const toggleReaction = (messageId: string, emoji: string) => {
+    if (!canPost || !me) return;
+    const deviceId = me.deviceId;
+    setError(null);
+    void enqueue(async () => {
+      const res = await authedFetch("/api/bff/support-chat", {
+        method: "POST",
+        body: JSON.stringify({ action: "react", id: messageId, emoji }),
+      });
+      const result = await readJson<{ error?: string }>(res);
+      if (!res.ok) {
+        setError(result.error || "リアクションを保存できません。");
+        return;
+      }
+      setReactions((current) => {
+        const exists = current.some(
+          (row) => row.message_id === messageId && row.emoji === emoji && row.device_id === deviceId
+        );
+        if (exists) {
+          return current.filter(
+            (row) => !(row.message_id === messageId && row.emoji === emoji && row.device_id === deviceId)
+          );
+        }
+        return current.concat([{ message_id: messageId, device_id: deviceId, emoji }]);
+      });
+    });
+  };
+
+  const removeMessage = (id: string) => {
+    if (!window.confirm("この投稿を削除しますか？")) return;
+    setError(null);
+    void enqueue(async () => {
+      const res = await authedFetch("/api/bff/support-chat", {
+        method: "POST",
+        body: JSON.stringify({ action: "delete", id }),
+      });
+      const result = await readJson<{ error?: string }>(res);
+      if (!res.ok) {
+        setError(result.error || "削除できませんでした。");
+        return;
+      }
+      setMessages((current) => mergeChatMessages(current, { removedIds: [id] }));
+    });
   };
 
   const pickImage = (file: File | null) => {
@@ -307,10 +552,19 @@ function SupportChatPanel({
               <button
                 type="button"
                 onClick={() => {
-                  void authedFetch("/api/bff/support-chat", {
-                    method: "POST",
-                    body: JSON.stringify({ action: "presence", available: !available }),
-                  }).then(() => loadLatest());
+                  const next = !available;
+                  noteAvailable(next);
+                  void enqueue(async () => {
+                    const res = await authedFetch("/api/bff/support-chat", {
+                      method: "POST",
+                      body: JSON.stringify({ action: "presence", available: next }),
+                    });
+                    if (!res.ok) {
+                      noteAvailable(!next);
+                      const result = await readJson<{ error?: string }>(res);
+                      setError(result.error || "対応状況を更新できません。");
+                    }
+                  });
                 }}
                 className={`min-h-10 rounded-lg px-3 text-sm font-bold ${
                   available ? "bg-green-500 text-white" : "bg-gray-400 text-white"
@@ -330,21 +584,12 @@ function SupportChatPanel({
           </p>
         )}
         {error && <p className="bg-red-100 px-3 py-2 text-sm font-bold text-red-800">{error}</p>}
-        <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3">
+        <div ref={listRef} onScroll={onListScroll} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3">
           {olderCursor && (
             <button
               type="button"
-              className="mx-auto block rounded-full bg-white/80 px-3 py-1 text-xs font-bold"
-              onClick={() => {
-                void authedFetch(`/api/bff/support-chat?before=${encodeURIComponent(olderCursor)}`)
-                  .then((res) => res.json())
-                  .then((body: { messages?: ChatMessage[] }) => {
-                    const older = body.messages ?? [];
-                    setMessages((current) => [...older, ...current]);
-                    setOlderCursor(older.length >= 40 ? older[0]?.created_at ?? null : null);
-                  })
-                  .catch(() => setError("過去の投稿を取得できません。"));
-              }}
+              className="mx-auto block min-h-10 rounded-full bg-white/80 px-3 py-1 text-xs font-bold"
+              onClick={() => loadOlder()}
             >
               以前の投稿
             </button>
@@ -385,18 +630,19 @@ function SupportChatPanel({
                       </p>
                     )}
                     {message.body && <p className="whitespace-pre-wrap break-words">{message.body}</p>}
-                    {message.image_path && (
-                      <button type="button" onClick={() => setZoom(message.image_path)} className="mt-1 block">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={`/api/bff/support-chat/image?path=${encodeURIComponent(message.image_path)}`}
-                          alt="送信画像"
-                          className="max-h-40 max-w-full rounded"
-                        />
-                      </button>
-                    )}
+                    {message.image_path && <ChatPhoto path={message.image_path} onOpen={openPhoto} />}
                     {message.request_status && (
-                      <p className="mt-1 text-xs font-bold">修正依頼: {STATUS_LABEL[message.request_status] ?? message.request_status}</p>
+                      <p
+                        className={`mt-1 text-xs font-bold ${
+                          message.request_status === "open"
+                            ? "text-red-700"
+                            : message.request_status === "doing"
+                              ? "text-orange-700"
+                              : "text-green-800"
+                        }`}
+                      >
+                        修正依頼: {STATUS_LABEL[message.request_status]}
+                      </p>
                     )}
                     <p className="mt-1 text-right text-[11px] text-slate-600">
                       {formatChatTime(message.created_at)}
@@ -415,12 +661,7 @@ function SupportChatPanel({
                             key={emoji}
                             type="button"
                             className="rounded bg-black/5 px-1 text-xs"
-                            onClick={() => {
-                              void authedFetch("/api/bff/support-chat", {
-                                method: "POST",
-                                body: JSON.stringify({ action: "react", id: message.id, emoji }),
-                              }).then(() => loadLatest());
-                            }}
+                            onClick={() => toggleReaction(message.id, emoji)}
                           >
                             {emoji}
                           </button>
@@ -434,35 +675,31 @@ function SupportChatPanel({
                         <button
                           type="button"
                           className="text-xs font-bold text-red-700"
-                          onClick={() => {
-                            if (!window.confirm("この投稿を削除しますか？")) return;
-                            void authedFetch("/api/bff/support-chat", {
-                              method: "POST",
-                              body: JSON.stringify({ action: "delete", id: message.id }),
-                            }).then(() => loadLatest());
-                          }}
+                          onClick={() => removeMessage(message.id)}
                         >
                           削除
                         </button>
                       )}
                     </div>
                     {isOperator && message.request_status && (
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {(["open", "doing", "done"] as const).map((status) => (
-                          <button
-                            key={status}
-                            type="button"
-                            className="rounded border border-slate-400 bg-white px-1 text-[11px] font-bold"
-                            onClick={() => {
-                              void authedFetch("/api/bff/support-chat", {
-                                method: "POST",
-                                body: JSON.stringify({ action: "status", id: message.id, status }),
-                              }).then(() => loadLatest());
-                            }}
-                          >
-                            {STATUS_LABEL[status]}
-                          </button>
-                        ))}
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {(["open", "doing", "done"] as const).map((status) => {
+                          const selected = message.request_status === status;
+                          return (
+                            <button
+                              key={status}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => changeStatus(message, status)}
+                              className={`min-h-11 min-w-[4.5rem] rounded-lg border-2 px-3 py-1 text-sm font-bold ${
+                                selected ? STATUS_TONE[status].on : STATUS_TONE[status].off
+                              }`}
+                            >
+                              {selected ? "✓ " : ""}
+                              {STATUS_LABEL[status]}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

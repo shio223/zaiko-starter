@@ -126,6 +126,9 @@ export async function middleware(request: NextRequest) {
   }
 
   if (isPublicPath(pathname)) {
+    if (request.method === "GET" && pathname === "/api/bff/support-chat/image") {
+      return applySecurityHeaders(response);
+    }
     return applySecurityHeaders(withNoStore(response));
   }
 

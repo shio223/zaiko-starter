@@ -8,7 +8,8 @@ import { formatTimeRange } from "@/lib/utils/schedule-date";
 import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
-import { monthSeriesPaint, monthVisitPaint } from "@/lib/schedule/month-card-tone";
+import { SalesCompleteStamp } from "@/components/schedule/SalesCompleteStamp";
+import { monthFactoryWorkBackground, monthSeriesPaint, monthVisitPaint } from "@/lib/schedule/month-card-tone";
 import { seriesAccent, seriesLabel, seriesSoftBackground } from "@/lib/schedule/series-display";
 import {
   dualBackToneClass,
@@ -147,6 +148,10 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         emergency: standaloneEmergency,
       })
     : null;
+  const factoryBackground =
+    monthVisit && schedule.is_factory_work && !standaloneEmergency
+      ? monthFactoryWorkBackground(schedule.series_length)
+      : null;
   const softBg = monthPaint
     ? monthPaint.background
     : connected
@@ -209,9 +214,12 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         )}
         <div style={{ ...innerStyle, paddingRight: stampPad || innerStyle.padding }} className="min-w-0 overflow-hidden">
           {showHeader && (
-            <div className={`text-[15px] font-bold ${PLACE_TEXT} ${monthView ? "break-words" : clamp2}`}>
+            <div className={`min-w-0 max-w-full whitespace-normal text-[15px] font-bold ${PLACE_TEXT} ${monthView ? "break-words" : clamp2}`}>
               {schedule.is_tentative && (
                 <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
+              )}
+              {schedule.is_remaining && (
+                <span className="mr-0.5 inline-block rounded border border-red-600 bg-white px-0.5 text-[11px] font-bold text-red-700">残</span>
               )}
               {schedule.entry_type === "other"
                 ? `${scheduleTitle(schedule)}：${sharedNames || "—"}`
@@ -259,16 +267,40 @@ export const ScheduleTicket = memo(function ScheduleTicket({
     <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="relative z-[2] min-w-0 overflow-hidden">
       {showHeader && (
         <div
-          className={`text-[15px] font-bold text-slate-900 ${PLACE_TEXT} ${
-            monthView ? "break-words [overflow-wrap:anywhere]" : clamp2
+          className={`min-w-0 max-w-full whitespace-normal break-words text-[15px] font-bold text-slate-900 ${
+            monthView ? "" : clamp2
           }`}
         >
           {schedule.is_tentative && (
             <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
           )}
+          {schedule.is_remaining && (
+            <span className="mr-0.5 inline-block rounded border border-red-600 bg-white px-0.5 text-[11px] font-bold text-red-700">残</span>
+          )}
           {scheduleTitle(schedule)}
         </div>
       )}
+      {monthVisit &&
+        equipmentUnits.map((unit) => {
+          const name = unit.equipment_name.trim();
+          const work = unit.inspection_type.trim();
+          if (!name && !work) return null;
+          return (
+            <div key={unit.unit_index} className={`${gapTop} flex max-w-full flex-wrap items-baseline gap-x-1 text-[12px] leading-snug text-slate-900`}>
+              {work ? (
+                <span className="min-w-0 whitespace-normal break-words font-bold text-red-700">
+                  {dual ? `${unit.unit_index}台目 ` : ""}
+                  {work}
+                </span>
+              ) : null}
+              {name ? (
+                <span className="max-w-full truncate rounded bg-gray-100 px-1 text-[10px] font-normal leading-snug text-gray-700">
+                  {name}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
       {seriesText && (
         <div
           className={`${gapTop} text-[12px] font-bold text-slate-700 ${clamp1}`}
@@ -285,28 +317,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       {showHeader && !monthView && requester && (
         <div className={`${gapTop} text-[13px] text-slate-600 ${PLACE_TEXT} ${clamp1}`}>依頼者：{requester}</div>
       )}
-      {monthVisit ? (
-        equipmentUnits.map((unit) => {
-          const name = unit.equipment_name.trim();
-          const work = unit.inspection_type.trim();
-          if (!name && !work) return null;
-          return (
-            <div key={unit.unit_index} className={`${gapTop} flex max-w-full flex-wrap items-baseline gap-x-1 text-[12px] leading-snug text-slate-900`}>
-              {work ? (
-                <span className="min-w-0 font-bold text-red-700">
-                  {dual ? `${unit.unit_index}台目 ` : ""}
-                  {work}
-                </span>
-              ) : null}
-              {name ? (
-                <span className="max-w-full truncate rounded bg-gray-100 px-1 text-[10px] font-normal leading-snug text-gray-700">
-                  {name}
-                </span>
-              ) : null}
-            </div>
-          );
-        })
-      ) : dual ? (
+      {monthVisit ? null : dual ? (
           <>
             {equipmentUnits.map((unit) =>
               unit.equipment_name || unit.inspection_type ? (
@@ -397,7 +408,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             bottom: dualOffset,
             left: dualPadRight,
             zIndex: 0,
-            backgroundColor: monthPaint?.background,
+            backgroundColor: factoryBackground ?? monthPaint?.background,
             borderColor: monthPaint?.border,
           }}
         >
@@ -416,7 +427,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         onClick={onOpen}
         style={{
           width,
-          backgroundColor: monthPaint ? monthPaint.background : softBg,
+          backgroundColor: factoryBackground ?? (monthPaint ? monthPaint.background : softBg),
           color: monthPaint ? "#111111" : undefined,
           borderLeftWidth: compact ? 2 : connected ? 3 : 4,
           borderTopWidth: span === "mid" || span === "end" ? 0 : connected ? 4 : undefined,
@@ -442,6 +453,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
           </span>
         )}
         {body}
+        {schedule.sales_completed && <SalesCompleteStamp />}
       </button>
       {onCopy && (
         <button

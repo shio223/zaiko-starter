@@ -118,6 +118,30 @@ export async function writeSeriesMeta(
   }
 }
 
+export function isMissingMarkColumn(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  const message = error.message ?? "";
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    message.includes("is_remaining") ||
+    message.includes("sales_completed")
+  );
+}
+
+/** 残だけを書く。売上完は通常保存では変えない。列が無いとき false は無視する。 */
+export async function writeRemaining(
+  supabase: SupabaseClient,
+  ids: string[],
+  remaining: boolean
+): Promise<"ok" | "missing"> {
+  if (ids.length === 0) return "ok";
+  const { error } = await supabase.from("schedules").update({ is_remaining: remaining }).in("id", ids);
+  if (!error) return "ok";
+  if (isMissingMarkColumn(error)) return "missing";
+  throw new Error(error.message);
+}
+
 export async function writeCaseOwner(
   supabase: SupabaseClient,
   ids: string[],

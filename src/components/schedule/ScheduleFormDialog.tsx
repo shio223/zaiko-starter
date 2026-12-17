@@ -7,6 +7,7 @@ import {
   deleteSchedule,
   isRedNoteSupported,
   saveSchedule,
+  setScheduleFactoryWork,
   type ScheduleSaveError,
 } from "@/lib/supabase/schedules";
 import { fetchBusinessDayOverrides } from "@/lib/supabase/business-days";
@@ -93,6 +94,8 @@ export type ScheduleOcrFormDraft = {
   equipment_units?: ScheduleEquipmentUnit[];
   /** 仮予定。コピー貼り付け時だけ使う */
   is_tentative?: boolean;
+  /** 残。コピー貼り付けでも引き継ぐ */
+  is_remaining?: boolean;
   /** チケットコピー。紙スキャンの案内は出さない */
   copied?: boolean;
 };
@@ -121,6 +124,14 @@ type ScheduleFormDialogProps = {
   /** コピー済みなら、詳細画面から日付を選んで貼り付けできる */
   copyReady?: boolean;
   onPasteTicket?: (date: string) => void;
+  /** 保留工事。日付なしで保存し、カレンダーには入れない */
+  heldMode?: boolean;
+  onSaveHeld?: (input: import("@/lib/schedule/held-work").HeldWorkInput) => Promise<void>;
+  onDeleteHeld?: () => Promise<void>;
+  /** 売上完の保存・解除。解除の確認は呼び出し側 */
+  onToggleSales?: (schedule: Schedule) => void;
+  /** 工場作業の切り替え後に、開いたまま一覧を更新する */
+  onFactoryChanged?: () => void;
 };
 
 const ENTRY_TYPE_BUTTON_CLASSES: Record<ScheduleEntryType, { on: string; off: string }> = {
@@ -166,6 +177,11 @@ export function ScheduleFormDialog({
   onCopyTicket,
   copyReady = false,
   onPasteTicket,
+  heldMode = false,
+  onSaveHeld,
+  onDeleteHeld,
+  onToggleSales,
+  onFactoryChanged,
 }: ScheduleFormDialogProps) {
   const editing = target.schedule;
   const ocr = !editing ? target.ocrDraft : undefined;
@@ -196,6 +212,11 @@ export function ScheduleFormDialog({
   const [tentative, setTentative] = useState(
     Boolean(editing?.is_tentative || (!editing && ocr?.is_tentative))
   );
+  const [remaining, setRemaining] = useState(
+    Boolean(editing?.is_remaining || (!editing && ocr?.is_remaining))
+  );
+  const [factoryWork, setFactoryWork] = useState(Boolean(editing?.is_factory_work));
+  const [factoryBusy, setFactoryBusy] = useState(false);
   const [pasteDate, setPasteDate] = useState(target.date);
   const [caseOwner, setCaseOwner] = useState(
     normalizeCaseOwner(editing?.case_owner ?? ocr?.case_owner) ?? ""
@@ -400,7 +421,11 @@ export function ScheduleFormDialog({
   };
 
   const validate = (): string | null => {
-    if (multiDay) {
+    if (heldMode) {
+      if (entryType === "visit" && !siteName.trim() && !customerName.trim()) {
+        return "出頭先または依頼者を入力してください。";
+      }
+    } else if (multiDay) {
       if (!isValidDateKey(startDate) || !isValidDateKey(endDate)) {
         return "開始日と終了日を選んでください。";
       }
@@ -440,6 +465,22 @@ export function ScheduleFormDialog({
     return null;
   };
 
+  const toggleFactoryWork = async () => {
+    if (readOnly || heldMode || factoryBusy || !editing || editing.entry_type !== "visit") return;
+    const next = !factoryWork;
+    setFactoryBusy(true);
+    setError(null);
+    try {
+      const saved = await setScheduleFactoryWork(editing.id, next);
+      setFactoryWork(saved.is_factory_work);
+      onFactoryChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "工場作業を更新できませんでした。");
+    } finally {
+      setFactoryBusy(false);
+    }
+  };
+
   const handleSave = async () => {
     if (readOnly) return;
     if (savingRef.current) {
@@ -453,7 +494,7 @@ export function ScheduleFormDialog({
 
     const isVisit = entryType === "visit";
     const isOther = entryType === "other";
-    const blankNewVisitSeries = isVisit && multiDay && !editing;
+    const blankNewVisitSeries = isVisit && multiDay && !editing && !heldMode;
     const unitsPayload = isVisit
       ? normalizeEquipmentUnits(
           equipmentUnits.map((unit) => ({
@@ -468,10 +509,27 @@ export function ScheduleFormDialog({
     setBusy(true);
     setError(null);
     try {
+      if (heldMode) {
+        if (!onSaveHeld) throw new Error("保存できませんでした。");
+        await onSaveHeld({
+          customer_name: customerName.trim(),
+          site_name: siteName.trim(),
+          notes: notes.trim(),
+          red_note: redNote.trim(),
+          case_owner: normalizeCaseOwner(caseOwner),
+          is_tentative: tentative,
+          is_remaining: remaining,
+          member_ids: memberIds,
+          equipment_units: unitsPayload,
+        });
+        onSaved();
+        return;
+      }
       await saveSchedule(
         {
           schedule_date: multiDay ? startDate : date,
           is_tentative: tentative,
+          is_remaining: remaining,
           series_start: multiDay ? startDate : date,
           series_end: multiDay ? endDate : date,
           entry_type: entryType,
@@ -512,6 +570,19 @@ export function ScheduleFormDialog({
     if (readOnly || !editing) {
       return;
     }
+    if (heldMode && onDeleteHeld) {
+      if (!window.confirm("この保留工事を削除しますか？")) return;
+      setBusy(true);
+      setError(null);
+      try {
+        await onDeleteHeld();
+        onSaved();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "消せませんでした。");
+        setBusy(false);
+      }
+      return;
+    }
     const seriesDelete = Boolean(editing.series_id && (editing.series_length ?? 1) > 1);
     const confirmText = seriesDelete
       ? `「${scheduleTitle(editing)}」の複数日の予定を、期間内のすべての日から消します。よろしいですか？`
@@ -540,7 +611,7 @@ export function ScheduleFormDialog({
       <div className="app-modal-panel sm:max-w-3xl">
         <div className="app-modal-header flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <h2 id="schedule-dialog-title" className="text-2xl font-bold sm:text-3xl">
-            {readOnly ? "予定の詳細" : editing ? "予定を見る・直す" : "予定を追加"}
+            {heldMode ? (editing ? "保留工事を直す" : "保留工事を追加") : readOnly ? "予定の詳細" : editing ? "予定を見る・直す" : "予定を追加"}
           </h2>
           <button
             type="button"
@@ -569,8 +640,10 @@ export function ScheduleFormDialog({
             </p>
           )}
 
-          {!readOnly && editing?.entry_type === "visit" && onCopyTicket && (
+          {!readOnly && editing?.entry_type === "visit" && (onCopyTicket || onToggleSales) && (
             <div className="rounded-xl border-2 border-blue-200 bg-blue-50 px-4 py-3">
+              <div className="flex flex-wrap gap-2">
+              {onCopyTicket && (
               <button
                 type="button"
                 onClick={() => onCopyTicket(editing)}
@@ -578,7 +651,22 @@ export function ScheduleFormDialog({
               >
                 この予定をコピー
               </button>
-              {copyReady && onPasteTicket && (
+              )}
+              {onToggleSales && (
+                <button
+                  type="button"
+                  onClick={() => onToggleSales(editing)}
+                  className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold ${
+                    editing.sales_completed
+                      ? "border-red-700 bg-red-600 text-white"
+                      : "border-red-600 bg-white text-red-700"
+                  }`}
+                >
+                  {editing.sales_completed ? "売上完を解除" : "売上完"}
+                </button>
+              )}
+              </div>
+              {onCopyTicket && copyReady && onPasteTicket && (
                 <div className="mt-3 flex flex-wrap items-end gap-2">
                   <label className="block text-base font-bold text-slate-800">
                     コピー先の日付
@@ -625,6 +713,7 @@ export function ScheduleFormDialog({
           )}
 
           <div className={SECTION_CLASS}>
+            {!heldMode && (
             <section>
               <span className={LABEL_CLASS}>予定区分</span>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-3 md:grid-cols-6">
@@ -645,10 +734,18 @@ export function ScheduleFormDialog({
                 })}
               </div>
             </section>
+            )}
 
             <section>
-              <span className={LABEL_CLASS}>予定の期間</span>
+              <span className={LABEL_CLASS}>{heldMode ? "仮・残" : "予定の期間"}</span>
+              {heldMode && (
+                <p className="mb-3 text-base font-bold text-slate-700">
+                  日付は空のまま保存できます。カレンダーへ出すときは、一覧の「日程を確定」を使います。
+                </p>
+              )}
               <div className="mb-3 flex flex-wrap gap-2">
+                {!heldMode && (
+                <>
                 <button
                   type="button"
                   aria-pressed={!multiDay}
@@ -681,14 +778,16 @@ export function ScheduleFormDialog({
                 >
                   複数日予定
                 </button>
-                {multiDay && !editing && (
+                </>
+                )}
+                {multiDay && !editing && !heldMode && (
                   <p className="w-full text-base font-bold text-slate-700">
                     1日目の作業内容を、期間のすべての日に引き継ぎます。登録後は日ごとに変更できます。
                   </p>
                 )}
-                {editingMulti && (
+                {editingMulti && editing && (
                   <p className="w-full text-base font-bold text-slate-700">
-                    作業内容はこの日だけ変わります。他の日の作業内容、担当者、色、つながりは変わりません。
+                    {formatFullDate(editing.schedule_date)}の作業内容です。この日の作業内容と担当者だけを保存します。他の日の作業内容、担当者、色、つながりは変わりません。
                   </p>
                 )}
                 <button
@@ -703,11 +802,24 @@ export function ScheduleFormDialog({
                 >
                   仮
                 </button>
+                <button
+                  type="button"
+                  aria-pressed={remaining}
+                  onClick={() => setRemaining((current) => !current)}
+                  className={`min-h-14 rounded-xl border-2 px-5 text-xl font-bold ${
+                    remaining
+                      ? "border-red-700 bg-red-600 text-white"
+                      : "border-red-400 bg-white text-red-800"
+                  }`}
+                >
+                  残
+                </button>
                 <span className="self-center text-lg font-bold text-slate-700">
-                  {tentative ? "仮予定" : "確定予定"}
+                  {tentative ? "仮" : "仮なし"}
+                  {remaining ? "・残" : ""}
                 </span>
               </div>
-              {multiDay ? (
+              {heldMode ? null : multiDay ? (
                 <div className="flex flex-wrap items-end gap-3">
                   <label htmlFor="schedule-start-date" className="block">
                     <span className="mb-2 block text-xl font-bold text-slate-800">開始日</span>
@@ -763,7 +875,7 @@ export function ScheduleFormDialog({
               )}
               {editingMulti && (
                 <p className="mt-2 text-base text-slate-600">
-                  複数日の予定は、期間内の作業日へまとめて反映します（休日は原則除く）。
+                  会社名・現場・期間・ハンコは工事全体に反映します。作業内容と担当者は、開いている日だけ保存します。
                 </p>
               )}
               {multiDay && isValidDateKey(startDate) && isValidDateKey(endDate) && endDate >= startDate && (
@@ -878,8 +990,32 @@ export function ScheduleFormDialog({
             </div>
           )}
 
+          {!readOnly && !heldMode && editing?.entry_type === "visit" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void toggleFactoryWork()}
+                disabled={factoryBusy}
+                aria-pressed={factoryWork}
+                className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold disabled:opacity-60 ${
+                  factoryWork
+                    ? "border-blue-800 bg-blue-600 text-white"
+                    : "border-blue-600 bg-white text-blue-700"
+                }`}
+              >
+                {factoryBusy ? "…" : "工場作業"}
+              </button>
+              <span className="text-base font-bold text-slate-600">この日だけ切り替わります。</span>
+            </div>
+          )}
+
           {entryType === "visit" && (
             <div className={SECTION_CLASS}>
+              {editingMulti && editing && (
+                <p className="text-lg font-bold text-slate-800">
+                  {formatFullDate(editing.schedule_date)}の作業内容
+                </p>
+              )}
               {equipmentUnits.map((unit, index) => {
                 const multi = equipmentUnits.length > 1;
                 const unitMembers = getSelectableFieldMembers(members, unit.member_ids);
@@ -928,7 +1064,7 @@ export function ScheduleFormDialog({
                     </section>
                     <section>
                       <label htmlFor={`schedule-inspection-${index}`} className={LABEL_CLASS}>
-                        作業内容
+                        {editingMulti ? "この日の作業内容" : "作業内容"}
                       </label>
                       <div className="mb-2 flex flex-wrap gap-2">
                         {INSPECTION_TYPE_PRESETS.map((preset) => {

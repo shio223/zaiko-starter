@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { HeldWorksPanel } from "@/components/schedule/HeldWorksPanel";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { requestPaperScan } from "@/lib/utils/paper-scan-bridge";
@@ -89,11 +90,13 @@ function LockedDisplayShell({
   pathname,
   tabHref,
   display,
+  onOpenHeld,
 }: {
   children: ReactNode;
   pathname: string;
   tabHref: (href: string) => string;
   display: DisplayState;
+  onOpenHeld: () => void;
 }) {
   const { deviceLabel } = useAuthLock();
   return (
@@ -117,9 +120,12 @@ function LockedDisplayShell({
                 }`}
               >
                 {tab.label}
-              </Link>
-            );
-          })}
+            </Link>
+          );
+        })}
+          <button type="button" onClick={onOpenHeld} className={`${TAB_BTN} border-2 border-slate-400 bg-white text-slate-800`}>
+            保留工事
+          </button>
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-2 px-0.5 sm:mt-1">
           <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 sm:text-sm">
@@ -159,6 +165,10 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
       void mod.prefetchTodaySchedule();
     });
   }, [router]);
+  const [heldOpen, setHeldOpen] = useState(false);
+  const heldPanel = heldOpen ? (
+    <HeldWorksPanel readOnly={Boolean(display.readOnly)} onClose={() => setHeldOpen(false)} />
+  ) : null;
   const onMembers = pathname === "/schedule/members";
   const onBusinessDays = pathname === "/schedule/business-days";
   const paperScanAvailable =
@@ -173,9 +183,12 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
   // 閲覧専用端末: 今日の配置 / 月間予定のみ切替
   if (display.lockedDisplay) {
     return (
-      <LockedDisplayShell pathname={pathname} tabHref={tabHref} display={display}>
+      <>
+      <LockedDisplayShell pathname={pathname} tabHref={tabHref} display={display} onOpenHeld={() => setHeldOpen(true)}>
         {children}
       </LockedDisplayShell>
+      {heldPanel}
+      </>
     );
   }
 
@@ -197,8 +210,16 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
           >
             常時表示を終了
           </button>
+          <button
+            type="button"
+            onClick={() => setHeldOpen(true)}
+            className="min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-800"
+          >
+            保留工事
+          </button>
         </div>
         <main className="px-1 py-1 sm:px-4 sm:py-2">{children}</main>
+        {heldPanel}
       </div>
     );
   }
@@ -246,6 +267,13 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             >
               社員マスタ
             </Link>
+            <button
+              type="button"
+              onClick={() => setHeldOpen(true)}
+              className={`${UTIL_BTN} border-amber-700 bg-amber-50 text-amber-950 hover:bg-amber-100`}
+            >
+              保留工事
+            </button>
           </div>
 
           <div className="mt-0.5 flex w-full flex-nowrap items-stretch gap-0.5 sm:mt-2 sm:gap-2" aria-label="スケジュール画面">
@@ -291,6 +319,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
       </header>
 
       <main className="mx-auto max-w-[1600px] px-1 py-2 sm:px-5 sm:py-4">{children}</main>
+      {heldPanel}
     </div>
   );
 }

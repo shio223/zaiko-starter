@@ -7,6 +7,7 @@ import {
 } from "@/lib/supabase/schedule-series";
 import { isMissingCaseOwnerColumn } from "@/lib/schedule/case-owner";
 import { isMissingFactoryWorkColumn } from "@/lib/schedule/factory-work";
+import { isMissingMarkColumn } from "@/lib/supabase/schedule-series";
 import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
@@ -23,6 +24,7 @@ const CASE_OWNER_SELECT = SERIES_SELECT + ",case_owner";
 const DUAL_SELECT =
   CASE_OWNER_SELECT + ",equipment_name_2,inspection_type_2,equipment2_member_ids";
 const FACTORY_SELECT = DUAL_SELECT + ",is_factory_work";
+const MARK_SELECT = FACTORY_SELECT + ",is_remaining,sales_completed";
 
 export async function GET(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -48,7 +50,12 @@ export async function GET(request: Request) {
       .order("schedule_date", { ascending: true })
       .order("start_time", { ascending: true, nullsFirst: false });
 
-  let { data, error } = await query(FACTORY_SELECT);
+  let { data, error } = await query(MARK_SELECT);
+  if (error && isMissingMarkColumn(error)) {
+    const withoutMarks = await query(FACTORY_SELECT);
+    data = withoutMarks.data;
+    error = withoutMarks.error;
+  }
   if (error && isMissingFactoryWorkColumn(error)) {
     const withoutFactory = await query(DUAL_SELECT);
     data = withoutFactory.data;

@@ -11,6 +11,7 @@ export type TicketCopyDraft = {
   member_ids: string[];
   equipment_units: ScheduleEquipmentUnit[];
   is_tentative: boolean;
+  is_remaining: boolean;
   copied: true;
 };
 
@@ -29,6 +30,7 @@ export function ticketCopyDraft(schedule: Schedule, date: string): TicketCopyDra
     member_ids: [],
     equipment_units: units,
     is_tentative: Boolean(schedule.is_tentative),
+    is_remaining: Boolean(schedule.is_remaining),
     copied: true,
   };
 }

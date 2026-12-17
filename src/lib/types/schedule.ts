@@ -66,6 +66,10 @@ export type Schedule = {
   is_factory_work: boolean;
   /** 仮予定。030 適用前は false */
   is_tentative: boolean;
+  /** 残スタンプ。仮とは独立。044 適用前は false */
+  is_remaining: boolean;
+  /** 売上完。連続日程は工事全体で共有。044 適用前は false。請求処理はしない */
+  sales_completed: boolean;
   /** 複数日予定のまとまり。1日予定と 030 適用前は null */
   series_id: string | null;
   series_start: string | null;
@@ -158,6 +162,7 @@ export type ScheduleInput = {
   red_note?: string;
   member_ids: string[];
   is_tentative?: boolean;
+  is_remaining?: boolean;
   series_start?: string | null;
   series_end?: string | null;
   /** 案件担当者。未設定は null */

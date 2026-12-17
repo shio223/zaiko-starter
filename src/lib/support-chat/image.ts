@@ -1,4 +1,4 @@
-const MAX_EDGE = 1600;
+const MAX_EDGE = 1280;
 
 /** 送信前にJPEGへ縮める。Edge 83 でも canvas.toBlob が使える。 */
 export function compressChatImage(file: Blob): Promise<Blob> {
@@ -30,7 +30,7 @@ export function compressChatImage(file: Blob): Promise<Blob> {
           resolve(blob);
         },
         "image/jpeg",
-        0.72
+        0.82
       );
     };
     image.onerror = () => {
