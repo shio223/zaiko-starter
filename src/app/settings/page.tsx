@@ -29,11 +29,11 @@ export default function SettingsPage() {
         <AccessPanel title="システム情報">
           <dl className="selected-product-dl">
             <dt>システム名</dt>
-            <dd>Zaiko STARTER Web版</dd>
+            <dd>Zaiko＋</dd>
             <dt>バージョン</dt>
             <dd>1.0.0</dd>
             <dt>データベース</dt>
-            <dd>Supabase（Zaiko STARTER）</dd>
+            <dd>Supabase</dd>
             <dt>ラベルプリンター</dt>
             <dd>Brother QL-700（62mm）</dd>
             <dt>ハンディ端末</dt>

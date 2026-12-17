@@ -11,10 +11,10 @@ import {
   getDeviceCookieOptions,
 } from "@/lib/device-auth/cookies";
 import { isForkliftLockEnabled } from "@/lib/device-auth/forklift-lock";
+import { inspectDeviceToken, recordDeviceDiagnostic } from "@/lib/device-auth/diagnostics";
 import {
   deviceRequiresPasswordUnlock,
   japanDateKey,
-  resolveDeviceFromToken,
   resolveUnlockCredential,
 } from "@/lib/device-auth/service";
 import { isScheduleDisplayDevice } from "@/lib/device-auth/schedule-display";
@@ -38,8 +38,14 @@ export async function GET(request: Request) {
   }
 
   const deviceToken = getDeviceTokenFromRequest(request);
-  let device = await resolveDeviceFromToken(deviceToken);
-  if (!device || !deviceToken) {
+  const inspected = await inspectDeviceToken(deviceToken);
+  if (inspected.reason !== "active" || !inspected.device || !deviceToken) {
+    const reason = inspected.reason === "active" ? "no_cookie" : inspected.reason;
+    await recordDeviceDiagnostic({
+      request,
+      reason,
+      device: inspected.device,
+    });
     return NextResponse.json(
       {
         configured: true,
@@ -49,11 +55,12 @@ export async function GET(request: Request) {
         forkliftLockEnabled: true,
         ownershipType: null,
         legacyBypassAllowed,
-        reason: "device_unregistered",
+        reason,
       },
       { headers: { "Cache-Control": "no-store" } }
     );
   }
+  let device = inspected.device;
 
   // 閲覧専用・ロックOFFでも Cookie / 登録期限が切れないよう、残日数が半分未満なら延長
   const remainingMs = new Date(device.expires_at).getTime() - Date.now();

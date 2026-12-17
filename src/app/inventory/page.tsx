@@ -59,7 +59,7 @@ export default function InventoryPage() {
   const loadProducts = useCallback(async () => {
     if (!isSupabaseConfigured()) {
       setError(
-        "Supabase（Zaiko STARTER）が未設定です。.env.local に接続情報を設定してください。"
+        "Supabase（Zaiko＋）が未設定です。.env.local に接続情報を設定してください。"
       );
       setLoading(false);
       return;

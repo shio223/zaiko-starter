@@ -10,25 +10,14 @@ export function MainMenuHeader() {
 
       <div className="menu-brand-header">
         <div className="menu-brand-left">
-          <span className="menu-brand-zaiko">ZaiKo</span>
-          <span className="menu-brand-starter">STARTER</span>
-        </div>
-        <div className="menu-brand-right">
           <AdminLogoTap>
-            <div className="menu-is-logo">
-              <span className="menu-is-icon">IS</span>
-              <span className="menu-is-text">SYSTEMS</span>
-            </div>
+            <span className="menu-brand-zaiko">Zaiko＋</span>
           </AdminLogoTap>
         </div>
       </div>
 
       <div className="menu-sub-header">
-        <span>HT在庫管理システム</span>
-        <span>
-          <span className="menu-demo-badge">デモ版</span>
-          <span className="menu-version">Ver 1.0.0</span>
-        </span>
+        <span>在庫管理システム</span>
       </div>
     </>
   );

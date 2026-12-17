@@ -10,12 +10,15 @@ export function getDeviceCookieName(): string {
 
 export function getDeviceCookieOptions(maxAgeSec?: number) {
   const days = getDeviceRegistrationDays();
+  const maxAge = maxAgeSec ?? days * 24 * 60 * 60;
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax" as const,
     path: "/",
-    maxAge: maxAgeSec ?? days * 24 * 60 * 60,
+    maxAge,
+    // Max-Age に加えて Expires も出す。iOS が Max-Age だけを落とすのを避ける。期限は同じ。
+    expires: new Date(Date.now() + maxAge * 1000),
   };
 }
 

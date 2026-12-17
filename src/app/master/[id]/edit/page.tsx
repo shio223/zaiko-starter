@@ -31,7 +31,7 @@ export default function MasterEditPage() {
 
   const loadProduct = useCallback(async () => {
     if (!isSupabaseConfigured()) {
-      setError("Supabase（Zaiko STARTER）が未設定です。");
+      setError("Supabase（Zaiko＋）が未設定です。");
       setLoading(false);
       return;
     }

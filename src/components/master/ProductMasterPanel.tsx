@@ -42,7 +42,7 @@ export function ProductMasterPanel({ onNotice }: ProductMasterPanelProps) {
   const loadProducts = useCallback(async () => {
     if (!isSupabaseConfigured()) {
       setError(
-        "Supabase（Zaiko STARTER）が未設定です。Vercel の Environment Variables を確認してください。"
+        "Supabase（Zaiko＋）が未設定です。Vercel の Environment Variables を確認してください。"
       );
       setLoading(false);
       return;

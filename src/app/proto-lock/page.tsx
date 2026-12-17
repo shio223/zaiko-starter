@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ForkliftLockPrototype } from "@/components/proto/ForkliftLockPrototype";
 
 export const metadata: Metadata = {
-  title: "ロック画面（試作品） - Zaiko STARTER",
+  title: "ロック画面（試作品） - Zaiko＋",
 };
 
 /**

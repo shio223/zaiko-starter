@@ -4,7 +4,7 @@
  * スケジュール管理 → /schedule（今日の配置）
  */
 import Link from "next/link";
-import { AdminLogoTap, CompanyLogoMark } from "@/components/admin/AdminLogoTap";
+import { AdminLogoTap } from "@/components/admin/AdminLogoTap";
 import { LogoutButton } from "@/components/auth/LogoutButton";
 import { ManualLockButton } from "@/components/auth/ManualLockButton";
 import { PrefetchScheduleOnMount } from "@/components/schedule/PrefetchScheduleOnMount";
@@ -83,8 +83,7 @@ export default function TopPage() {
         <header className="top-choice-header">
           <div className="top-choice-header-row">
             <AdminLogoTap className="flex items-center gap-2">
-              <CompanyLogoMark compact />
-              <p className="top-choice-brand">Zaiko STARTER</p>
+              <p className="top-choice-brand">Zaiko＋</p>
             </AdminLogoTap>
             <div className="flex items-center gap-2">
               <ManualLockButton />

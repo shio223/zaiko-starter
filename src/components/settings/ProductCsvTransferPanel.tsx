@@ -22,7 +22,7 @@ export function ProductCsvTransferPanel() {
 
   const handleExport = useCallback(async () => {
     if (!isSupabaseConfigured()) {
-      setError("Supabase（Zaiko STARTER）が未設定です。");
+      setError("Supabase（Zaiko＋）が未設定です。");
       return;
     }
 
@@ -43,7 +43,7 @@ export function ProductCsvTransferPanel() {
 
   const handleImport = async (file: File) => {
     if (!isSupabaseConfigured()) {
-      setError("Supabase（Zaiko STARTER）が未設定です。");
+      setError("Supabase（Zaiko＋）が未設定です。");
       return;
     }
 

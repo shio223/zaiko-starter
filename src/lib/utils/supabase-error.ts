@@ -20,7 +20,7 @@ export function formatSupabaseError(err: unknown): string {
 
   // .env.local 未設定または dev サーバー再起動忘れ
   if (message === "Supabase is not configured") {
-    return "Supabase（Zaiko STARTER）が未設定です。.env.local を確認し、npm run dev を再起動してください。";
+    return "Supabase（Zaiko＋）が未設定です。.env.local を確認し、npm run dev を再起動してください。";
   }
 
   return message;

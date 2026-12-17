@@ -1,7 +1,7 @@
 /**
  * products テーブル操作（BFF 経由）
  *
- * 接続先: 既存プロジェクト「Zaiko STARTER」
+ * 接続先: 既存プロジェクト「Zaiko＋」
  * 認証: 端末解除トークンまたは既存ログイン Cookie（requireAppApiUser）
  */
 import { authedFetch } from "@/lib/api/authed-fetch";

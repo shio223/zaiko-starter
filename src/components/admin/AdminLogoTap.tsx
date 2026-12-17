@@ -37,7 +37,7 @@ export function AdminLogoTap({ children, className }: AdminLogoTapProps) {
       type="button"
       className={className}
       onPointerUp={handlePointerUp}
-      aria-label="Zaiko STARTER"
+      aria-label="Zaiko＋"
       style={{
         background: "transparent",
         border: "none",
@@ -52,19 +52,19 @@ export function AdminLogoTap({ children, className }: AdminLogoTapProps) {
   );
 }
 
-/** 既存メニューと同系統の IS SYSTEMS ロゴ表示 */
+/** 画面上の名称。3回タップの対象としてそのまま使う。 */
 export function CompanyLogoMark({ compact = false }: { compact?: boolean }) {
   return (
-    <div
-      className="menu-is-logo"
-      style={
-        compact
-          ? { transform: "scale(0.85)", transformOrigin: "center" }
-          : undefined
-      }
+    <span
+      style={{
+        fontWeight: 700,
+        fontSize: compact ? 15 : 20,
+        letterSpacing: "0.01em",
+        lineHeight: 1.2,
+        color: "inherit",
+      }}
     >
-      <span className="menu-is-icon">IS</span>
-      <span className="menu-is-text">SYSTEMS</span>
-    </div>
+      Zaiko＋
+    </span>
   );
 }

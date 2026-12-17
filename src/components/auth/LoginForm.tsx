@@ -111,7 +111,7 @@ export function LoginForm() {
     <main className="auth-login-page" style={{ fontFamily: LOGIN_FONT }}>
       <div className="auth-login-card">
         <header className="auth-login-header">
-          <p className="auth-login-brand">Zaiko STARTER</p>
+          <p className="auth-login-brand">Zaiko＋</p>
           <h1 className="auth-login-title">業務管理システム</h1>
           <p className="auth-login-subtitle">ログインして業務を開始してください</p>
         </header>
