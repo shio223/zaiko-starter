@@ -106,7 +106,7 @@ const returnedTimeFormatter = new Intl.DateTimeFormat("ja-JP", {
   minute: "2-digit",
 });
 const LABEL_CELL_CLASS =
-  "flex min-w-0 flex-col justify-center overflow-hidden border-r-2 border-slate-500 px-1.5 py-1 sm:px-2 sm:py-1.5 lg:border-r-4 lg:px-4 lg:py-4";
+  "flex min-h-min min-w-0 flex-col justify-center overflow-hidden border-r-2 border-slate-500 px-1.5 py-1 sm:px-2 sm:py-1.5 lg:border-r-4 lg:px-4 lg:py-4";
 const MAGNET_CELL_CLASS =
   "flex min-h-0 min-w-0 flex-wrap content-center items-center gap-1 overflow-hidden px-1 py-1 sm:gap-1 sm:px-1.5 sm:py-1.5 md:gap-1 lg:min-h-0 lg:gap-1.5 lg:px-2 lg:py-2";
 /** 未配置者行用（ラベルなし・コンパクト） */
@@ -1092,32 +1092,18 @@ type PlaceRowProps = {
   compactView?: boolean;
 };
 
-/** 一覧の赤文字。機器名は出さず、各台の作業内容だけを順番に出す */
-function visitWorkLines(
-  units: { unit_index: number; inspection_type: string }[],
-): { key: string; text: string }[] {
-  const filled = units.flatMap((unit) => {
-    const text = unit.inspection_type.trim();
-    return text ? [{ index: unit.unit_index, text }] : [];
-  });
-  if (filled.length === 0) return [];
-  const numbered = units.length >= 2;
-  return filled.map((unit) => ({
-    key: `work-${unit.index}`,
-    text: numbered ? `${unit.index}台目 ${unit.text}` : unit.text,
-  }));
-}
-
 function visitTitleClass(compactView: boolean): string {
+  // text-sm / text-base は行高もセットするため、大きい文字サイズと混ぜると上端が切れる。
+  // サイズは px だけにし、行高は文字サイズの 1.45 倍に固定する。
   return compactView
-    ? "break-words font-bold leading-tight text-slate-900 text-[12px] sm:text-sm md:text-[16px] lg:text-[24px]"
-    : "break-words font-bold leading-tight text-slate-900 text-[13px] sm:text-base md:text-[18px] lg:text-[30px]";
+    ? "break-words font-bold leading-[1.45] text-black text-[12px] sm:text-[14px] md:text-[16px] lg:text-[24px]"
+    : "break-words font-bold leading-[1.45] text-black text-[13px] sm:text-[14px] md:text-[18px] lg:text-[30px]";
 }
 
 function boardSubClass(compactView: boolean): string {
   return compactView
-    ? "break-words leading-snug text-[11px] sm:text-xs md:text-[14px] lg:text-[18px]"
-    : "break-words leading-snug text-[11px] sm:text-sm md:text-[16px] lg:text-[20px]";
+    ? "break-words leading-[1.45] text-[11px] sm:text-[12px] md:text-[14px] lg:text-[18px]"
+    : "break-words leading-[1.45] text-[11px] sm:text-[13px] md:text-[16px] lg:text-[20px]";
 }
 
 function TentativeBadge() {
@@ -1173,7 +1159,6 @@ const PlaceRow = memo(function PlaceRow({
   const dual = equipmentUnitsForRow.length >= 2;
   const multiLabel = multiEquipmentLabel(equipmentUnitsForRow.length);
   const requester = isVisit && !hasEmergency ? scheduleRequesterNote(schedule) : "";
-  const workLines = isVisit && !hasEmergency ? visitWorkLines(equipmentUnitsForRow) : [];
   const emergencyCustomer = hasEmergency ? schedule.customer_name.trim() : "";
   const emergencySite = hasEmergency ? schedule.site_name.trim() : "";
   const emergencyWork = hasEmergency ? schedule.inspection_type.trim() : "";
@@ -1238,7 +1223,7 @@ const PlaceRow = memo(function PlaceRow({
               </span>
             )}
             <span
-              className={`relative z-[1] flex min-w-0 flex-col gap-0.5 ${
+              className={`relative z-[1] flex w-full min-w-0 shrink-0 flex-col gap-1 ${
                 dual ? "pt-4 sm:pt-5 lg:pt-6" : ""
               } ${schedule.case_owner ? "pr-7 sm:pr-10 lg:pr-16" : ""}`}
             >
@@ -1253,7 +1238,7 @@ const PlaceRow = memo(function PlaceRow({
                       : "突発対応先未入力"}
                   </span>
                   {emergencyCustomer && emergencySite && (
-                    <span className={`${boardSubClass(compactView)} text-slate-800`}>
+                    <span className={`${boardSubClass(compactView)} font-bold text-black`}>
                       {emergencySite}
                     </span>
                   )}
@@ -1270,12 +1255,12 @@ const PlaceRow = memo(function PlaceRow({
                 </>
               ) : (
                 <>
-                  <span className={`${visitTitleClass(compactView)} line-clamp-2`}>
+                  <span className={`${visitTitleClass(compactView)} line-clamp-2 py-[0.08em]`}>
                     {schedule.is_tentative && <TentativeBadge />}
                     {scheduleTitle(schedule)}
                   </span>
                   {requester && (
-                    <span className={`${boardSubClass(compactView)} text-slate-800`}>
+                    <span className="block truncate text-[10px] font-normal leading-[1.45] text-gray-600 sm:text-[12px] md:text-[13px] lg:text-[15px]">
                       {requester}
                     </span>
                   )}
@@ -1290,11 +1275,26 @@ const PlaceRow = memo(function PlaceRow({
                       {seriesLabel(schedule)}
                     </span>
                   )}
-                  {workLines.map((line) => (
-                    <span key={line.key} className={`${boardSubClass(compactView)} font-bold text-red-700`}>
-                      {line.text}
-                    </span>
-                  ))}
+                  {equipmentUnitsForRow.map((unit) => {
+                    const work = unit.inspection_type.trim();
+                    const name = unit.equipment_name.trim();
+                    if (!work && !name) return null;
+                    return (
+                      <span key={unit.unit_index} className="flex max-w-full flex-wrap items-baseline gap-x-1 gap-y-0.5">
+                        {work ? (
+                          <span className={`${boardSubClass(compactView)} min-w-0 font-bold text-red-700`}>
+                            {dual ? `${unit.unit_index}台目 ` : ""}
+                            {work}
+                          </span>
+                        ) : null}
+                        {name ? (
+                          <span className="inline-block max-w-full truncate rounded bg-gray-100 px-1 py-px align-middle text-[10px] font-normal leading-[1.4] text-gray-700 md:text-[12px] lg:text-[14px]">
+                            {name}
+                          </span>
+                        ) : null}
+                      </span>
+                    );
+                  })}
                 </>
               )
             ) : (

@@ -28,6 +28,7 @@ import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
 import { formatDayOffName } from "@/lib/schedule/day-off-period";
 import { buildMonthLaneDays, type MonthLaneCell } from "@/lib/schedule/month-lanes";
+import { monthAutoScrollAction } from "@/lib/schedule/month-scroll";
 import {
   addDays,
   addMonths,
@@ -299,8 +300,71 @@ export function MonthBoard() {
     window.history.replaceState(null, "", url);
   };
 
-  // 月間予定は月の先頭から表示する（今日の欄への自動スクロールはしない）
-  const goToToday = () => goToMonth(currentMonth);
+  const [todayClick, setTodayClick] = useState(0);
+  const goToToday = () => {
+    goToMonth(currentMonth);
+    setTodayClick((count) => count + 1);
+  };
+
+  // 初回・月移動・今日ボタンごとに一度だけ。再取得や編集、30秒更新では移動しない。
+  const positioned = useRef("");
+  useEffect(() => {
+    const key = `${monthKey}/${todayClick}`;
+    const action = monthAutoScrollAction({
+      monthKey,
+      currentMonth,
+      positionedKey: positioned.current,
+      intentKey: key,
+    });
+    if (loading || availableWidth === null || availableWidth < 80 || action === "none") return;
+    let cancelled = false;
+    let attempts = 0;
+    let timer = 0;
+
+    const place = () => {
+      if (cancelled) return;
+      const board = scrollerRef.current;
+      const shell = board?.closest("main")?.parentElement;
+      const inThisMonth = action === "today";
+      const row = inThisMonth
+        ? board?.querySelector<HTMLElement>(`[data-date="${today}"]`) ?? null
+        : null;
+      if (!board || !shell || (inThisMonth && !row)) {
+        if (attempts < 8) {
+          attempts += 1;
+          timer = window.setTimeout(place, 50);
+        }
+        return;
+      }
+      const viewport =
+        getComputedStyle(shell).position === "fixed"
+          ? shell
+          : document.scrollingElement;
+      if (!viewport) return;
+      board.style.marginBottom = "";
+      board.scrollLeft = 0;
+      if (row) {
+        const header = shell.querySelector("header");
+        const top = header ? header.getBoundingClientRect().height : 0;
+        const target = viewport.scrollTop + row.getBoundingClientRect().top - top;
+        const extra = target + viewport.clientHeight - viewport.scrollHeight;
+        if (extra > 0) board.style.marginBottom = `${Math.ceil(extra)}px`;
+        viewport.scrollTop = target;
+      } else {
+        viewport.scrollTop = 0;
+      }
+      positioned.current = key;
+    };
+
+    const frame = requestAnimationFrame(() => {
+      if (!cancelled) timer = window.setTimeout(place, 0);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [monthKey, todayClick, loading, today, availableWidth, currentMonth]);
 
   const closeDialog = useCallback(() => setDialog(null), []);
   const closeScan = useCallback(() => setScanOpen(false), []);
@@ -567,6 +631,7 @@ const DayRow = memo(function DayRow({
 
   return (
     <div
+      data-date={date}
       className={`flex w-full border-b border-slate-200 last:border-b-0 ${colors.row} ${
         isToday ? "relative outline outline-4 -outline-offset-4 outline-amber-400" : ""
       }`}

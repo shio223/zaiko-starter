@@ -32,7 +32,7 @@ type ScheduleTicketProps = {
   /** 月間ボードの表示幅。スマホだけハンコを小さくするのに使う */
   boardWidth?: number | null;
   /**
-   * month = 月間の簡素表示（機器名・依頼者・時刻は出さない）。
+   * month = 月間の簡素表示（依頼者・時刻は出さない）。
    * full = 詳細寄りの表示（既定）。
    */
   variant?: "full" | "month";
@@ -125,7 +125,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
     zoom: scale,
     width: designWidth,
     padding: monthView ? (compact ? "3px 4px" : "4px 5px") : compact ? "4px 5px" : "6px 8px",
-    lineHeight: compact || monthView ? 1.15 : 1.3,
+    lineHeight: monthView ? 1.4 : compact ? 1.4 : 1.45,
   } as const;
 
   const seriesText = showHeader ? seriesLabel(schedule) : null;
@@ -279,21 +279,28 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       {showHeader && !monthView && requester && (
         <div className={`${gapTop} text-[13px] text-slate-600 ${PLACE_TEXT} ${clamp1}`}>依頼者：{requester}</div>
       )}
-      {dual ? (
-        monthView ? (
-          <>
-            {equipmentUnits.map((unit) =>
-              unit.inspection_type ? (
-                <div
-                  key={`m-insp-${unit.unit_index}`}
-                  className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}
-                >
-                  <span className="font-bold">{unit.unit_index}:</span> {unit.inspection_type}
-                </div>
-              ) : null
-            )}
-          </>
-        ) : (
+      {monthVisit ? (
+        equipmentUnits.map((unit) => {
+          const name = unit.equipment_name.trim();
+          const work = unit.inspection_type.trim();
+          if (!name && !work) return null;
+          return (
+            <div key={unit.unit_index} className={`${gapTop} flex max-w-full flex-wrap items-baseline gap-x-1 text-[12px] leading-snug text-slate-900`}>
+              {work ? (
+                <span className="min-w-0 font-bold text-red-700">
+                  {dual ? `${unit.unit_index}台目 ` : ""}
+                  {work}
+                </span>
+              ) : null}
+              {name ? (
+                <span className="max-w-full truncate rounded bg-gray-100 px-1 text-[10px] font-normal leading-snug text-gray-700">
+                  {name}
+                </span>
+              ) : null}
+            </div>
+          );
+        })
+      ) : dual ? (
           <>
             {equipmentUnits.map((unit) =>
               unit.equipment_name || unit.inspection_type ? (
@@ -307,7 +314,6 @@ export const ScheduleTicket = memo(function ScheduleTicket({
               ) : null
             )}
           </>
-        )
       ) : (
         !monthView &&
         schedule.equipment_name && (
@@ -319,7 +325,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       {schedule.red_note && (
         <div className={`${gapTop} text-sm font-bold text-red-600 ${PLACE_TEXT} ${clampSmall}`}>{schedule.red_note}</div>
       )}
-      {!dual && (schedule.inspection_type || (!monthView && timeRange)) && (
+      {!monthVisit && !dual && (schedule.inspection_type || (!monthView && timeRange)) && (
         <div className={`${compact || monthView ? "mt-0.5" : "mt-1"} flex flex-wrap items-center gap-x-1.5 gap-y-0.5`}>
           {schedule.inspection_type && (
             <span
