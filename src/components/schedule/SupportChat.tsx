@@ -37,6 +37,15 @@ const STATUS_TONE: Record<"open" | "doing" | "done", { on: string; off: string }
   done: { on: "border-green-700 bg-green-600 text-white", off: "border-green-700 bg-white text-green-800" },
 };
 
+function ChatSpinner({ className }: { className: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-block animate-spin rounded-full border-2 border-current border-t-transparent ${className}`}
+    />
+  );
+}
+
 const ChatPhoto = memo(function ChatPhoto({ path, onOpen }: { path: string; onOpen: (path: string) => void }) {
   return (
     <button type="button" onClick={() => onOpen(path)} className="mt-1 block">
@@ -114,6 +123,8 @@ function SupportChatPanel({
   const [zoom, setZoom] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [olderLoading, setOlderLoading] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const markedRead = useRef(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -125,6 +136,7 @@ function SupportChatPanel({
   const olderRef = useRef<string | null>(null);
   const loadingOlder = useRef(false);
   const pollQueued = useRef(false);
+  const sendingRef = useRef(false);
   const tail = useRef(Promise.resolve());
   const availableRef = useRef(false);
   const onAvailableRef = useRef(onAvailable);
@@ -205,6 +217,7 @@ function SupportChatPanel({
     const res = await authedFetch("/api/bff/support-chat");
     if (!res.ok) {
       setError("チャットを表示できません。");
+      setInitialLoading(false);
       return;
     }
     const body = await readJson<{
@@ -221,6 +234,7 @@ function SupportChatPanel({
       me?: Me;
     }>(res);
     applyMeta(body);
+    if (!sendingRef.current) setError(null);
     const rows = body.messages ?? [];
     setMessages(rows);
     rememberCursor(rows);
@@ -229,6 +243,7 @@ function SupportChatPanel({
     setQuotes(body.quotes ?? []);
     setOlderCursor(rows.length >= PAGE ? rows[0]?.created_at ?? null : null);
     stickRef.current = true;
+    setInitialLoading(false);
   }, [applyMeta]);
 
   const pollDelta = useCallback(async () => {
@@ -276,7 +291,10 @@ function SupportChatPanel({
           if (!sigRef.current) await loadInitial();
           else await pollDelta();
         } catch {
-          if (!stopped) setError("チャットを表示できません。");
+          if (!stopped) {
+            setError("チャットを表示できません。");
+            setInitialLoading(false);
+          }
         } finally {
           pollQueued.current = false;
         }
@@ -323,6 +341,7 @@ function SupportChatPanel({
     const cursor = olderRef.current;
     if (!cursor || loadingOlder.current) return;
     loadingOlder.current = true;
+    setOlderLoading(true);
     void enqueue(async () => {
       try {
         const res = await authedFetch(`/api/bff/support-chat?before=${encodeURIComponent(cursor)}`);
@@ -355,6 +374,7 @@ function SupportChatPanel({
         setError("過去の投稿を取得できません。");
       } finally {
         loadingOlder.current = false;
+        setOlderLoading(false);
       }
     });
   }, [enqueue]);
@@ -386,7 +406,7 @@ function SupportChatPanel({
   }, [quotes]);
 
   const send = () => {
-    if (!canPost || busy) return;
+    if (!canPost || busy || sendingRef.current) return;
     if (me?.shared && !senderName.trim()) {
       setError("送信者を選択してください。");
       return;
@@ -396,6 +416,7 @@ function SupportChatPanel({
     const draftQuote = quote;
     const draftRequest = asRequest;
     const draftSender = senderName;
+    sendingRef.current = true;
     setBusy(true);
     setError(null);
     void enqueue(async () => {
@@ -459,6 +480,7 @@ function SupportChatPanel({
       } catch (err) {
         setError(err instanceof Error ? err.message : "送信できません。");
       } finally {
+        sendingRef.current = false;
         setBusy(false);
       }
     });
@@ -585,10 +607,27 @@ function SupportChatPanel({
         )}
         {error && <p className="bg-red-100 px-3 py-2 text-sm font-bold text-red-800">{error}</p>}
         <div ref={listRef} onScroll={onListScroll} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3">
+          {olderLoading && (
+            <p className="text-center text-[11px] font-bold text-white" role="status">
+              <span className="inline-flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5">
+                <ChatSpinner className="h-3 w-3" />
+                読み込み中...
+              </span>
+            </p>
+          )}
+          {initialLoading && messages.length === 0 && (
+            <div className="flex min-h-[8rem] items-center justify-center text-white" role="status">
+              <span className="inline-flex items-center gap-2 text-sm font-bold">
+                <ChatSpinner className="h-5 w-5" />
+                読み込み中...
+              </span>
+            </div>
+          )}
           {olderCursor && (
             <button
               type="button"
-              className="mx-auto block min-h-10 rounded-full bg-white/80 px-3 py-1 text-xs font-bold"
+              disabled={olderLoading}
+              className="mx-auto block min-h-10 rounded-full bg-white/80 px-3 py-1 text-xs font-bold disabled:opacity-60"
               onClick={() => loadOlder()}
             >
               以前の投稿
@@ -735,6 +774,12 @@ function SupportChatPanel({
             </label>
           )}
           {!canPost && <p className="mb-1 text-xs font-bold text-slate-600">閲覧専用のため投稿できません。</p>}
+          {busy && (
+            <p className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-700" role="status">
+              <ChatSpinner className="h-3.5 w-3.5" />
+              送信中...
+            </p>
+          )}
           <textarea
             value={text}
             disabled={!canPost}
@@ -772,6 +817,7 @@ function SupportChatPanel({
             <button
               type="button"
               disabled={!canPost || busy}
+              aria-busy={busy}
               onClick={() => void send()}
               className="ml-auto min-h-10 rounded-full bg-[#06c755] px-4 text-sm font-bold text-white disabled:opacity-50"
             >
