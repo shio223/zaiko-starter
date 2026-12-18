@@ -55,15 +55,29 @@ export type KeyenceValidationResult = {
   fileContentHash: string;
 };
 
+export type KeyenceApplyFailure = {
+  lineNumber: number;
+  partNumber: string;
+  message: string;
+};
+
 export type KeyenceApplyResult = {
   success: number;
+  alreadyApplied: number;
   unregistered: number;
   mode3Skipped: number;
   failed: number;
   skippedOther: number;
   errors: string[];
+  failures: KeyenceApplyFailure[];
   importLogId?: string;
   rejectedDuplicate?: boolean;
+};
+
+export type KeyenceImportInspection = {
+  alreadyImported: boolean;
+  retryable: boolean;
+  failures: KeyenceApplyFailure[];
 };
 
 export type KeyenceImportStep =

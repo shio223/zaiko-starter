@@ -33,6 +33,12 @@ export function getNoticeMessage(notice: string | null): string | null {
       return "棚番を更新しました。";
     case "shelf_deleted":
       return "棚番を削除しました。";
+    case "staff_created":
+      return "担当者を登録しました。";
+    case "staff_updated":
+      return "担当者を更新しました。";
+    case "staff_deleted":
+      return "担当者を削除しました。";
     default:
       return null;
   }

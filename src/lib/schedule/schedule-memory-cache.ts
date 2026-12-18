@@ -2,6 +2,7 @@
  * スケジュール画面用のメモリキャッシュ（端末への永続保存はしない）。
  * ロック・ログアウト・端末解除時に必ず破棄する。
  */
+import type { FixedOffException, FixedOffRule } from "@/lib/schedule/fixed-off";
 import type { DayOffRequest, Schedule, ScheduleDayNote, ScheduleMember } from "@/lib/types/schedule";
 
 export type ScheduleRangeSnapshot = {
@@ -19,6 +20,9 @@ export type DayInfoSnapshot = {
   dayOffRequests: DayOffRequest[];
   dayNotes: ScheduleDayNote[];
   supported: boolean;
+  fixedOffs: FixedOffRule[];
+  fixedOffExceptions: FixedOffException[];
+  fixedOffSupported: boolean;
   fetchedAt: number;
   requestStartedAt: number;
 };
@@ -134,7 +138,10 @@ export function putDayInfoInRange(
   dayOffRequests: DayOffRequest[],
   dayNotes: ScheduleDayNote[],
   supported: boolean,
-  requestStartedAt: number
+  requestStartedAt: number,
+  fixedOffs: FixedOffRule[] = [],
+  fixedOffExceptions: FixedOffException[] = [],
+  fixedOffSupported = true
 ): DayInfoSnapshot | null {
   const key = rangeKey(fromDate, toDate);
   const current = dayInfoByRange.get(key);
@@ -147,6 +154,9 @@ export function putDayInfoInRange(
     dayOffRequests,
     dayNotes,
     supported,
+    fixedOffs,
+    fixedOffExceptions,
+    fixedOffSupported,
     fetchedAt: Date.now(),
     requestStartedAt,
   };

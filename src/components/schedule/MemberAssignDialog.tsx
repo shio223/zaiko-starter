@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { AssigneePickButton } from "@/components/schedule/AssigneePickButton";
-import { useAssigneeRequestPeriods } from "@/components/schedule/useAssigneeRequestPeriods";
+import { useAssigneeRequestPeriods, useFixedOffMemberIds } from "@/components/schedule/useAssigneeRequestPeriods";
 import {
   buildAssigneeDayFacts,
   confirmOffAssignment,
@@ -60,6 +60,7 @@ export function MemberAssignDialog({
     [isVisit, members, schedule.member_ids]
   );
   const requestPeriods = useAssigneeRequestPeriods(schedule.schedule_date);
+  const fixedOffIds = useFixedOffMemberIds(schedule.schedule_date);
   const dayFacts = useMemo(() => {
     const sameDay = daySchedules.filter((other) => other.schedule_date === schedule.schedule_date);
     const map = new Map<string, ReturnType<typeof buildAssigneeDayFacts>>();
@@ -71,11 +72,12 @@ export function MemberAssignDialog({
           schedules: sameDay,
           excludeScheduleId: schedule.id,
           requestPeriod: requestPeriods[member.id],
+          fixedOff: fixedOffIds.has(member.id),
         })
       );
     }
     return map;
-  }, [choices, daySchedules, requestPeriods, schedule.id, schedule.schedule_date]);
+  }, [choices, daySchedules, requestPeriods, fixedOffIds, schedule.id, schedule.schedule_date]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

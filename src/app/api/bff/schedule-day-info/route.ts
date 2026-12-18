@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   bffDbError,
   bffError,
@@ -50,16 +51,29 @@ export async function GET(request: Request) {
   for (const error of [off.error, note.error]) {
     if (error) {
       if (isMissingDbObject(error)) {
-        return bffJson({ dayOffRequests: [], dayNotes: [], supported: false });
+        return bffJson({
+          dayOffRequests: [],
+          dayNotes: [],
+          supported: false,
+          fixedOffs: [],
+          fixedOffExceptions: [],
+          fixedOffSupported: false,
+        });
       }
       return bffError(error.message, 500, { code: error.code });
     }
   }
 
+  const fixed = await loadFixedOffs(guard.supabase, from, to);
+  if (fixed.error) return bffError(fixed.error.message, 500, { code: fixed.error.code });
+
   return bffJson({
     dayOffRequests: off.data ?? [],
     dayNotes: note.data ?? [],
     supported: true,
+    fixedOffs: fixed.rules,
+    fixedOffExceptions: fixed.exceptions,
+    fixedOffSupported: fixed.supported,
   });
 }
 
@@ -75,11 +89,20 @@ export async function POST(request: Request) {
   const body = await readJsonBody<{
     action?: string;
     date?: string;
+    memberId?: string;
     memberIds?: string[];
     periods?: Record<string, string>;
     note?: string;
+    offWeekdays?: number[];
+    effectiveFrom?: string;
+    working?: boolean;
   }>(request);
   if (!body) return bffError("リクエスト形式が不正です。", 400);
+
+  if (body.action === "save-fixed-off") {
+    return saveFixedOff(guard.supabase, body);
+  }
+
   if (!isIsoDate(body.date)) return bffError("日付を確認してください。", 400);
 
   if (body.action === "save-day-off") {
@@ -114,6 +137,10 @@ export async function POST(request: Request) {
     return bffJson({ ok: true });
   }
 
+  if (body.action === "set-fixed-off-workday") {
+    return setFixedOffWorkday(guard.supabase, body);
+  }
+
   if (body.action === "save-day-note") {
     if (typeof body.note !== "string" || body.note.length > 5000) {
       return bffError("入力内容を確認してください。", 400);
@@ -127,4 +154,152 @@ export async function POST(request: Request) {
   }
 
   return bffError("不明な操作です。", 400);
+}
+
+async function loadFixedOffs(supabase: SupabaseClient, from: string, to: string) {
+  const rules = await supabase
+    .from("schedule_member_fixed_offs")
+    .select("member_id,off_weekdays,effective_from");
+  if (rules.error) {
+    if (isMissingDbObject(rules.error)) {
+      return { rules: [], exceptions: [], supported: false };
+    }
+    return { rules: [], exceptions: [], supported: false, error: rules.error };
+  }
+  const exceptions = await supabase
+    .from("schedule_member_fixed_off_exceptions")
+    .select("member_id,work_date")
+    .gte("work_date", from)
+    .lte("work_date", to);
+  if (exceptions.error) {
+    if (isMissingDbObject(exceptions.error)) {
+      return { rules: [], exceptions: [], supported: false };
+    }
+    return { rules: [], exceptions: [], supported: false, error: exceptions.error };
+  }
+  return {
+    rules: (rules.data ?? []).map((row) => ({
+      member_id: String(row.member_id),
+      off_weekdays: Array.isArray(row.off_weekdays)
+        ? row.off_weekdays.filter((day): day is number => Number.isInteger(day))
+        : [],
+      effective_from: String(row.effective_from).slice(0, 10),
+    })),
+    exceptions: (exceptions.data ?? []).map((row) => ({
+      member_id: String(row.member_id),
+      work_date: String(row.work_date).slice(0, 10),
+    })),
+    supported: true,
+  };
+}
+
+function parseOffWeekdays(value: unknown): number[] | null {
+  if (!Array.isArray(value) || value.length > 7) return null;
+  const days: number[] = [];
+  for (const item of value) {
+    if (typeof item !== "number" || !Number.isInteger(item) || item < 0 || item > 6) return null;
+    if (!days.includes(item)) days.push(item);
+  }
+  days.sort((left, right) => left - right);
+  return days;
+}
+
+async function memberExists(supabase: SupabaseClient, memberId: string) {
+  const { data, error } = await supabase
+    .from("schedule_members")
+    .select("id")
+    .eq("id", memberId)
+    .maybeSingle();
+  if (error) return { ok: false as const, error };
+  return { ok: true as const, exists: Boolean(data) };
+}
+
+async function saveFixedOff(
+  supabase: SupabaseClient,
+  body: { memberId?: string; offWeekdays?: number[]; effectiveFrom?: string }
+) {
+  if (!body.memberId || !isUuid(body.memberId)) {
+    return bffError("社員を確認してください。", 400);
+  }
+  const weekdays = parseOffWeekdays(body.offWeekdays);
+  if (!weekdays) return bffError("固定休曜日を確認してください。", 400);
+
+  const member = await memberExists(supabase, body.memberId);
+  if (!member.ok) return bffDbError(member.error);
+  if (!member.exists) return bffError("社員が見つかりません。", 404);
+
+  if (weekdays.length === 0) {
+    const { error } = await supabase
+      .from("schedule_member_fixed_offs")
+      .delete()
+      .eq("member_id", body.memberId);
+    if (error) {
+      if (isMissingDbObject(error)) {
+        return bffError("固定休曜日の保存先がまだありません。", 503);
+      }
+      return bffDbError(error);
+    }
+    return bffJson({ ok: true });
+  }
+
+  if (!isIsoDate(body.effectiveFrom)) {
+    return bffError("適用開始日を指定してください。", 400);
+  }
+  const { error } = await supabase.from("schedule_member_fixed_offs").upsert(
+    {
+      member_id: body.memberId,
+      off_weekdays: weekdays,
+      effective_from: body.effectiveFrom,
+    },
+    { onConflict: "member_id" }
+  );
+  if (error) {
+    if (isMissingDbObject(error)) {
+      return bffError("固定休曜日の保存先がまだありません。", 503);
+    }
+    return bffDbError(error);
+  }
+  return bffJson({ ok: true });
+}
+
+async function setFixedOffWorkday(
+  supabase: SupabaseClient,
+  body: { memberId?: string; date?: string; working?: boolean }
+) {
+  if (!body.memberId || !isUuid(body.memberId) || !isIsoDate(body.date)) {
+    return bffError("社員と日付を確認してください。", 400);
+  }
+  if (typeof body.working !== "boolean") {
+    return bffError("この日の出勤・休みを確認してください。", 400);
+  }
+  const member = await memberExists(supabase, body.memberId);
+  if (!member.ok) return bffDbError(member.error);
+  if (!member.exists) return bffError("社員が見つかりません。", 404);
+
+  if (body.working) {
+    const { error } = await supabase.from("schedule_member_fixed_off_exceptions").insert({
+      member_id: body.memberId,
+      work_date: body.date,
+    });
+    if (error && error.code !== "23505") {
+      if (isMissingDbObject(error)) {
+        return bffError("固定休曜日の保存先がまだありません。", 503);
+      }
+      return bffDbError(error);
+    }
+    return bffJson({ ok: true });
+  }
+
+  const { error } = await supabase
+    .from("schedule_member_fixed_off_exceptions")
+    .delete()
+    .eq("member_id", body.memberId)
+    .eq("work_date", body.date);
+  if (error) {
+    if (isMissingDbObject(error)) {
+      return bffError("固定休曜日の保存先がまだありません。", 503);
+    }
+    return bffDbError(error);
+  }
+  return bffJson({ ok: true });
 }

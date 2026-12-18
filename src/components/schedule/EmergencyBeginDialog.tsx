@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AssigneePickButton } from "@/components/schedule/AssigneePickButton";
-import { useAssigneeRequestPeriods } from "@/components/schedule/useAssigneeRequestPeriods";
+import { useAssigneeRequestPeriods, useFixedOffMemberIds } from "@/components/schedule/useAssigneeRequestPeriods";
 import {
   buildAssigneeDayFacts,
   confirmOffAssignment,
@@ -43,6 +43,7 @@ export function EmergencyBeginDialog({
     [members, emergency.member_ids]
   );
   const requestPeriods = useAssigneeRequestPeriods(assigneeDate);
+  const fixedOffIds = useFixedOffMemberIds(assigneeDate);
   const dayFacts = useMemo(() => {
     const sameDay = daySchedules.filter((schedule) => schedule.schedule_date === assigneeDate);
     const map = new Map<string, ReturnType<typeof buildAssigneeDayFacts>>();
@@ -53,11 +54,12 @@ export function EmergencyBeginDialog({
           memberId: member.id,
           schedules: sameDay,
           requestPeriod: requestPeriods[member.id],
+          fixedOff: fixedOffIds.has(member.id),
         })
       );
     }
     return map;
-  }, [assigneeDate, choices, daySchedules, requestPeriods]);
+  }, [assigneeDate, choices, daySchedules, requestPeriods, fixedOffIds]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

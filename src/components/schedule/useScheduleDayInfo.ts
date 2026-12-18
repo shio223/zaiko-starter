@@ -6,6 +6,7 @@ import {
   peekDayInfoInRange,
   putDayInfoInRange,
 } from "@/lib/schedule/schedule-memory-cache";
+import type { FixedOffException, FixedOffRule } from "@/lib/schedule/fixed-off";
 import type { DayOffRequest, ScheduleDayNote } from "@/lib/types/schedule";
 
 /**
@@ -19,6 +20,13 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
   );
   const [dayNotes, setDayNotes] = useState<ScheduleDayNote[]>(() => initial?.dayNotes ?? []);
   const [supported, setSupported] = useState(() => initial?.supported ?? true);
+  const [fixedOffs, setFixedOffs] = useState<FixedOffRule[]>(() => initial?.fixedOffs ?? []);
+  const [fixedOffExceptions, setFixedOffExceptions] = useState<FixedOffException[]>(
+    () => initial?.fixedOffExceptions ?? []
+  );
+  const [fixedOffSupported, setFixedOffSupported] = useState(
+    () => initial?.fixedOffSupported ?? true
+  );
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef(0);
 
@@ -37,7 +45,10 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
         result.dayOffRequests,
         result.dayNotes,
         result.supported,
-        requestStartedAt
+        requestStartedAt,
+        result.fixedOffs,
+        result.fixedOffExceptions,
+        result.fixedOffSupported
       );
       if (!stored) {
         return;
@@ -49,6 +60,15 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
         sameDayNoteList(current, stored.dayNotes) ? current : stored.dayNotes
       );
       setSupported(stored.supported);
+      setFixedOffs((current) =>
+        sameFixedOffList(current, stored.fixedOffs) ? current : stored.fixedOffs
+      );
+      setFixedOffExceptions((current) =>
+        sameFixedExceptionList(current, stored.fixedOffExceptions)
+          ? current
+          : stored.fixedOffExceptions
+      );
+      setFixedOffSupported(stored.fixedOffSupported);
       setError(null);
     } catch (err) {
       if (requestId === requestRef.current) {
@@ -70,6 +90,15 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
         sameDayNoteList(current, snap.dayNotes) ? current : snap.dayNotes
       );
       setSupported(snap.supported);
+      setFixedOffs((current) =>
+        sameFixedOffList(current, snap.fixedOffs ?? []) ? current : (snap.fixedOffs ?? [])
+      );
+      setFixedOffExceptions((current) =>
+        sameFixedExceptionList(current, snap.fixedOffExceptions ?? [])
+          ? current
+          : (snap.fixedOffExceptions ?? [])
+      );
+      setFixedOffSupported(snap.fixedOffSupported ?? true);
     }
     void reload();
   }, [fromDate, toDate, reload]);
@@ -103,7 +132,17 @@ export function useScheduleDayInfo(fromDate: string, toDate: string) {
     [dayNotes]
   );
 
-  return { dayOffByDate, dayOffPeriodByDate, noteByDate, supported, error, reload };
+  return {
+    dayOffByDate,
+    dayOffPeriodByDate,
+    noteByDate,
+    fixedOffs,
+    fixedOffExceptions,
+    fixedOffSupported,
+    supported,
+    error,
+    reload,
+  };
 }
 
 function sameDayOffList(a: DayOffRequest[], b: DayOffRequest[]): boolean {
@@ -119,6 +158,32 @@ function sameDayOffList(a: DayOffRequest[], b: DayOffRequest[]): boolean {
     ) {
       return false;
     }
+  }
+  return true;
+}
+
+function sameFixedOffList(a: FixedOffRule[], b: FixedOffRule[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.member_id !== right.member_id ||
+      left.effective_from !== right.effective_from ||
+      left.off_weekdays.join(",") !== right.off_weekdays.join(",")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameFixedExceptionList(a: FixedOffException[], b: FixedOffException[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.member_id !== b[i]!.member_id || a[i]!.work_date !== b[i]!.work_date) return false;
   }
   return true;
 }

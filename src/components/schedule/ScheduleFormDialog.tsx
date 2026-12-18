@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AssigneePickButton } from "@/components/schedule/AssigneePickButton";
-import { useAssigneeRequestPeriods } from "@/components/schedule/useAssigneeRequestPeriods";
+import { useAssigneeRequestPeriods, useFixedOffMemberIds } from "@/components/schedule/useAssigneeRequestPeriods";
 import {
   deleteSchedule,
   isRedNoteSupported,
@@ -339,6 +339,7 @@ export function ScheduleFormDialog({
     [entryType, members, memberIds]
   );
   const requestPeriods = useAssigneeRequestPeriods(date);
+  const fixedOffIds = useFixedOffMemberIds(date);
   const assigneeFacts = useMemo(() => {
     const sameDay = loadedSchedules.filter((schedule) => schedule.schedule_date === date);
     const map = new Map<string, ReturnType<typeof buildAssigneeDayFacts>>();
@@ -350,11 +351,12 @@ export function ScheduleFormDialog({
           schedules: sameDay,
           excludeScheduleId: editing?.id,
           requestPeriod: requestPeriods[member.id],
+          fixedOff: fixedOffIds.has(member.id),
         })
       );
     }
     return map;
-  }, [loadedSchedules, date, editing?.id, members, requestPeriods]);
+  }, [loadedSchedules, date, editing?.id, members, requestPeriods, fixedOffIds]);
 
   const acceptMember = (memberId: string) => {
     const member = members.find((item) => item.id === memberId);

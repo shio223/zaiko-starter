@@ -16,6 +16,7 @@ import {
   getInventoryCountStatusLabel,
   updateInventoryCountLine,
 } from "@/lib/supabase/inventory-counts";
+import { checkCountedQuantity, countedQuantityError } from "@/lib/inventory/counted-quantity";
 import { formatNumber } from "@/lib/utils/product";
 import { formatSupabaseError } from "@/lib/utils/supabase-error";
 import type { InventoryCountWithLines } from "@/lib/types/inventory-count";
@@ -66,15 +67,17 @@ export default function InventoryCountDetailPage() {
   }, [loadCount]);
 
   const handleSaveLine = async (lineId: string) => {
-    const value = drafts[lineId];
-    if (value === "" || Number.isNaN(Number(value))) {
-      alert("実棚数を入力してください。");
+    const message = countedQuantityError(drafts[lineId] ?? "");
+    if (message) {
+      alert(message);
       return;
     }
+    const checked = checkCountedQuantity(drafts[lineId] ?? "");
+    if (!checked.ok) return;
 
     try {
       setSavingLineId(lineId);
-      await updateInventoryCountLine(id, lineId, Number(value));
+      await updateInventoryCountLine(id, lineId, checked.value);
       await loadCount();
     } catch (err) {
       alert(err instanceof Error ? err.message : "保存に失敗しました。");
@@ -84,20 +87,34 @@ export default function InventoryCountDetailPage() {
   };
 
   const handleComplete = async () => {
-    if (!count) return;
+    if (!count || count.status === "completed") return;
 
-    const uncounted = count.lines.filter((l) => l.counted_quantity === null);
-    if (uncounted.length > 0) {
-      const proceed = window.confirm(
-        `未入力の明細が ${uncounted.length} 件あります。確定しますか？`
+    const unentered = count.lines.filter((line) => !(drafts[line.id] ?? "").trim()).length;
+    const invalid = count.lines.filter((line) => {
+      const draft = drafts[line.id] ?? "";
+      if (!draft.trim()) return false;
+      return !checkCountedQuantity(draft).ok;
+    }).length;
+    if (unentered > 0 || invalid > 0) {
+      alert(
+        `未入力が ${unentered} 件、0未満または不正な値が ${invalid} 件あります。このままでは確定できません。`
       );
-      if (!proceed) return;
-    } else {
-      const proceed = window.confirm(
-        "棚卸を確定し、差異を在庫に反映します。よろしいですか？"
-      );
-      if (!proceed) return;
+      return;
     }
+    const unsaved = count.lines.some((line) => {
+      const draft = (drafts[line.id] ?? "").trim();
+      const saved = line.counted_quantity !== null ? String(line.counted_quantity) : "";
+      return draft !== saved;
+    });
+    if (unsaved) {
+      alert("保存していない実棚数があります。各行の保存をしてから確定してください。");
+      return;
+    }
+
+    const proceed = window.confirm(
+      "棚卸を確定し、差異を在庫に反映します。よろしいですか？"
+    );
+    if (!proceed) return;
 
     try {
       setCompleting(true);
@@ -179,6 +196,12 @@ export default function InventoryCountDetailPage() {
       <div className="access-panel mb-3 p-3 text-sm">
         日付: {count.count_date} / 状態: {getInventoryCountStatusLabel(count.status)}
         {count.memo && ` / 備考: ${count.memo}`}
+        {!isCompleted && (
+          <span>
+            {" "}
+            / 未入力: {count.lines.filter((line) => !(drafts[line.id] ?? "").trim()).length} 件
+          </span>
+        )}
       </div>
 
       <div className="table-scroll-wrapper access-panel">

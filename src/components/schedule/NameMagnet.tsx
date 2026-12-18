@@ -7,7 +7,7 @@ type NameMagnetProps = {
   /** 指定時は ID 由来の色より優先（休み希望のオレンジはこちらより優先） */
   colorClass?: string;
   /** 名前の横の小さな印（休み希望の「希望」、休み希望なのに予定に入っている「⚠休み希望」） */
-  badge?: { label: string; tone: "request" | "warn" };
+  badge?: { label: string; tone: "request" | "warn" | "fixed" };
   /** 休み希望の担当者は、淡いオレンジの背景と濃いオレンジの文字で目立たせる */
   holidayRequest?: boolean;
   /** 休み希望の時間帯。終日は付けない。AM / PM のみ */
@@ -28,6 +28,7 @@ const SIZE_CLASSES = {
 const BADGE_CLASSES = {
   request: "bg-orange-200 text-orange-900",
   warn: "bg-amber-400 text-red-800 ring-1 ring-red-600",
+  fixed: "bg-slate-200 text-slate-800",
 } as const;
 
 /** ホワイトボードの名前マグネット風の社員名ラベル */

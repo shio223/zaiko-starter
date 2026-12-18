@@ -39,7 +39,10 @@ export function prefetchTodaySchedule(): Promise<void> {
         todayInfo.dayOffRequests,
         todayInfo.dayNotes,
         todayInfo.supported,
-        started
+        started,
+        todayInfo.fixedOffs,
+        todayInfo.fixedOffExceptions,
+        todayInfo.fixedOffSupported
       );
       putDayInfoInRange(
         monthFrom,
@@ -47,7 +50,10 @@ export function prefetchTodaySchedule(): Promise<void> {
         monthInfo.dayOffRequests,
         monthInfo.dayNotes,
         monthInfo.supported,
-        started
+        started,
+        monthInfo.fixedOffs,
+        monthInfo.fixedOffExceptions,
+        monthInfo.fixedOffSupported
       );
     } catch {
       // 先読み失敗は画面側の通常取得に任せる

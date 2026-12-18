@@ -1,4 +1,5 @@
 import { bffError, bffGuard, bffJson, isUuid, readJsonBody } from "@/lib/bff/guard";
+import { checkCountedQuantity } from "@/lib/inventory/counted-quantity";
 import {
   INVENTORY_COUNT_LINES_TABLE,
   INVENTORY_COUNTS_TABLE,
@@ -19,6 +20,21 @@ export async function PATCH(request: Request, context: RouteContext) {
   const counted = body.countedQuantity;
   if (!isUuid(body.lineId) || typeof counted !== "number" || !Number.isFinite(counted)) {
     return bffError("入力内容を確認してください。", 400);
+  }
+  const checked = checkCountedQuantity(String(counted));
+  if (!checked.ok) {
+    return bffError("実棚数は0以上で入力してください。", 400);
+  }
+
+  const { data: header, error: headerError } = await guard.supabase
+    .from(INVENTORY_COUNTS_TABLE)
+    .select("status")
+    .eq("id", id)
+    .maybeSingle();
+  if (headerError) return bffError(headerError.message, 500, { code: headerError.code });
+  if (!header) return bffError("棚卸が見つかりません。", 404);
+  if (header.status === "completed") {
+    return bffError("この棚卸は既に確定済みです。", 400);
   }
 
   const { data: line, error: fetchError } = await guard.supabase
@@ -46,6 +62,17 @@ export async function DELETE(request: Request, context: RouteContext) {
 
   const { id } = await context.params;
   if (!isUuid(id)) return bffError("棚卸が指定されていません。", 400);
+
+  const { data: header, error: headerError } = await guard.supabase
+    .from(INVENTORY_COUNTS_TABLE)
+    .select("status")
+    .eq("id", id)
+    .maybeSingle();
+  if (headerError) return bffError(headerError.message, 500, { code: headerError.code });
+  if (!header) return bffError("棚卸が見つかりません。", 404);
+  if (header.status === "completed") {
+    return bffError("確定済みの棚卸は削除できません。", 400);
+  }
 
   const { error } = await guard.supabase.from(INVENTORY_COUNTS_TABLE).delete().eq("id", id);
   if (error) return bffError(error.message, 400, { code: error.code });

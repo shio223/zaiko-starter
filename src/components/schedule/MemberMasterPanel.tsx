@@ -1,8 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { MemberFixedOffEditor } from "@/components/schedule/MemberFixedOffEditor";
 import { NameMagnet } from "@/components/schedule/NameMagnet";
+import type { FixedOffRule } from "@/lib/schedule/fixed-off";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
+import { fetchDayInfoInRange, saveMemberFixedOff } from "@/lib/supabase/schedule-day-info";
 import {
   createScheduleMember,
   fetchScheduleMembers,
@@ -10,6 +13,7 @@ import {
 } from "@/lib/supabase/schedules";
 import type { ScheduleMember } from "@/lib/types/schedule";
 import { compareMembers } from "@/lib/utils/schedule";
+import { todayDateKey } from "@/lib/utils/schedule-date";
 
 const SMALL_BUTTON_CLASS =
   "min-h-14 rounded-xl border-2 border-slate-300 bg-white px-4 text-xl font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-40";
@@ -23,6 +27,9 @@ export function MemberMasterPanel() {
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [fixedOffs, setFixedOffs] = useState<FixedOffRule[]>([]);
+  const [fixedOffSupported, setFixedOffSupported] = useState(true);
+  const [fixedOffError, setFixedOffError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -31,8 +38,20 @@ export function MemberMasterPanel() {
       return;
     }
     try {
-      const loaded = await fetchScheduleMembers();
+      const today = todayDateKey();
+      const [loaded, dayInfo] = await Promise.all([
+        fetchScheduleMembers(),
+        fetchDayInfoInRange(today, today).catch((err: unknown) => {
+          setFixedOffError(err instanceof Error ? err.message : "固定休曜日を読み込めませんでした。");
+          return null;
+        }),
+      ]);
       setMembers([...loaded].sort(compareMembers));
+      if (dayInfo) {
+        setFixedOffs(dayInfo.fixedOffs);
+        setFixedOffSupported(dayInfo.fixedOffSupported);
+        setFixedOffError(null);
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "読み込みに失敗しました。");
@@ -127,7 +146,14 @@ export function MemberMasterPanel() {
         ここに登録した人が、休み希望・月間予定・今日の配置・検定／研修・突発対応など、すべての担当者選択リストに出ます。
         <br />
         「非表示」にした人は選択肢に出なくなります（これまでの予定には名前が残ります）。同じ名前の重複登録はできません。
+        固定休みは社員ごとに曜日と適用開始日を保存します。似た名前の別人には適用しません。
       </p>
+
+      {fixedOffError && (
+        <p className="mb-4 rounded-xl bg-amber-100 px-4 py-3 text-lg font-bold text-amber-950" role="status">
+          {fixedOffError}
+        </p>
+      )}
 
       <div className="mb-5 flex flex-wrap items-stretch gap-3 rounded-2xl border-2 border-emerald-200 bg-white p-4">
         <label htmlFor="new-member-name" className="w-full text-xl font-bold">
@@ -261,6 +287,23 @@ export function MemberMasterPanel() {
                     </button>
                   </>
                 )}
+                <div className="basis-full border-t border-slate-200 pt-3">
+                  <MemberFixedOffEditor
+                    memberId={member.id}
+                    rule={fixedOffs.find((item) => item.member_id === member.id)}
+                    supported={fixedOffSupported}
+                    busy={busy}
+                    onSave={(id, weekdays, effectiveFrom) => {
+                      if (weekdays.length > 0 && !effectiveFrom) {
+                        setError("適用開始日を指定してください。");
+                        return;
+                      }
+                      void run(async () => {
+                        await saveMemberFixedOff(id, weekdays, effectiveFrom);
+                      });
+                    }}
+                  />
+                </div>
               </li>
             );
           })}

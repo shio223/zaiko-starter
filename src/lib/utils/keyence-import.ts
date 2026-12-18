@@ -4,6 +4,7 @@ import {
   KEYENCE_DUPLICATE_FILE_MESSAGE,
   KEYENCE_MODE3_MESSAGE,
   type KeyenceApplyResult,
+  type KeyenceImportInspection,
   type KeyenceImportRow,
   type KeyenceRowIssue,
   type KeyenceValidationResult,
@@ -25,23 +26,38 @@ export async function hashKeyenceFileContent(rawText: string): Promise<string> {
   return sha256Hex(rawText);
 }
 
-/** 同一内容が既に取込済みか（014 適用後・BFF 経由） */
-export async function isKeyenceFileAlreadyImported(
+const EMPTY_INSPECTION: KeyenceImportInspection = {
+  alreadyImported: false,
+  retryable: false,
+  failures: [],
+};
+
+/** 同一内容の取込状態。失敗行があるファイルは再処理できる。 */
+export async function inspectKeyenceFile(
   fileContentHash: string
-): Promise<boolean> {
+): Promise<KeyenceImportInspection> {
   const res = await authedFetch("/api/bff/keyence/import-check", {
     method: "POST",
     body: JSON.stringify({ fileContentHash }),
   });
-  const body = (await res.json()) as { alreadyImported?: boolean; error?: string };
+  const body = (await res.json()) as KeyenceImportInspection & { error?: string };
   if (!res.ok) {
-    // テーブル未作成時などはプレビュー継続（適用時にサーバーで再判定）
-    if (res.status === 503 || res.status === 500) {
-      return false;
-    }
+    if (res.status === 503 || res.status === 500) return EMPTY_INSPECTION;
     throw new Error(body.error ?? `HTTP ${res.status}`);
   }
-  return Boolean(body.alreadyImported);
+  return {
+    alreadyImported: Boolean(body.alreadyImported),
+    retryable: Boolean(body.retryable),
+    failures: body.failures ?? [],
+  };
+}
+
+/** 同一内容が既に取込済みか（失敗行が残る場合は false） */
+export async function isKeyenceFileAlreadyImported(
+  fileContentHash: string
+): Promise<boolean> {
+  const inspection = await inspectKeyenceFile(fileContentHash);
+  return inspection.alreadyImported;
 }
 
 /** 取り込みデータの検証（プレビュー用・在庫は変更しない） */
@@ -231,11 +247,13 @@ export async function applyKeyenceImport(input: {
   if (res.status === 409) {
     return {
       success: 0,
+      alreadyApplied: 0,
       unregistered: 0,
       mode3Skipped: 0,
       failed: 0,
       skippedOther: 0,
       errors: [json.error ?? KEYENCE_DUPLICATE_FILE_MESSAGE],
+      failures: [],
       rejectedDuplicate: true,
     };
   }
@@ -246,11 +264,13 @@ export async function applyKeyenceImport(input: {
 
   return {
     success: json.success ?? 0,
+    alreadyApplied: json.alreadyApplied ?? 0,
     unregistered: json.unregistered ?? 0,
     mode3Skipped: json.mode3Skipped ?? 0,
     failed: json.failed ?? 0,
     skippedOther: json.skippedOther ?? 0,
     errors: json.errors ?? [],
+    failures: json.failures ?? [],
     importLogId: json.importLogId,
     rejectedDuplicate: false,
   };

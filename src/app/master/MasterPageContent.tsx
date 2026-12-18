@@ -8,6 +8,7 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { MasterNotice, getNoticeMessage } from "@/components/master/MasterNotice";
 import { MasterTabNav, type MasterTab } from "@/components/master/MasterTabNav";
+import { InventoryStaffPanel } from "@/components/master/InventoryStaffPanel";
 import { ProductMasterPanel } from "@/components/master/ProductMasterPanel";
 import { ShelfMasterPanel } from "@/components/master/ShelfMasterPanel";
 
@@ -38,11 +39,7 @@ export default function MasterPageContent() {
 
       {activeTab === "shelf" && <ShelfMasterPanel onNotice={handleNotice} />}
 
-      {activeTab === "person" && (
-        <div className="access-panel p-6 text-center text-sm">
-          担当者マスタは次の実装予定です。
-        </div>
-      )}
+      {activeTab === "person" && <InventoryStaffPanel onNotice={handleNotice} />}
 
       {activeTab === "product" && <ProductMasterPanel onNotice={handleNotice} />}
     </AppLayout>

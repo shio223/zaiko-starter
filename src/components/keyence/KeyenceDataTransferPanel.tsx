@@ -11,12 +11,14 @@ import {
   KeyenceBridgeError,
   receiveFromKeyenceBridge,
 } from "@/lib/keyence/bridge-client";
+import { manualApplyIdentity } from "@/lib/keyence/import-identity";
 import { fetchProducts, isSupabaseConfigured } from "@/lib/supabase/client";
 import { parseKeyenceLogText } from "@/lib/utils/keyence-parser";
 import {
   applyKeyenceImport,
   createManualKeyenceRow,
   hashKeyenceFileContent,
+  inspectKeyenceFile,
   isKeyenceFileAlreadyImported,
   validateKeyenceRows,
 } from "@/lib/utils/keyence-import";
@@ -24,6 +26,7 @@ import { downloadKeyenceResultTemplate } from "@/lib/utils/product-export";
 import { formatSupabaseError } from "@/lib/utils/supabase-error";
 import {
   KEYENCE_DUPLICATE_FILE_MESSAGE,
+  type KeyenceApplyFailure,
   type KeyenceApplyResult,
   type KeyenceImportRow,
   type KeyenceImportStep,
@@ -81,6 +84,7 @@ export function KeyenceDataTransferPanel() {
   const [applyResult, setApplyResult] = useState<KeyenceApplyResult | null>(
     null
   );
+  const [priorFailures, setPriorFailures] = useState<KeyenceApplyFailure[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
@@ -88,6 +92,7 @@ export function KeyenceDataTransferPanel() {
   const [stockByPart, setStockByPart] = useState<Record<string, number>>({});
   /** 確定済み手動／カメラ行（再確定時の二重登録防止） */
   const appliedManualIdsRef = useRef<Set<string>>(new Set());
+  const confirmingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,6 +188,7 @@ export function KeyenceDataTransferPanel() {
     setRows([]);
     setValidation(null);
     setApplyResult(null);
+    setPriorFailures([]);
     setError(null);
     setStockByPart({});
     appliedManualIdsRef.current = new Set();
@@ -232,12 +238,13 @@ export function KeyenceDataTransferPanel() {
   const analyzeLogText = async (text: string, sourceFileName: string) => {
     const parsed = parseKeyenceLogText(text, sourceFileName);
     const hash = await hashKeyenceFileContent(parsed.rawText);
-    const alreadyImported = await isKeyenceFileAlreadyImported(hash);
+    const inspection = await inspectKeyenceFile(hash);
 
     setFileName(parsed.fileName);
     setFileContent(parsed.rawText);
     setFileContentHash(hash);
     setParseErrors(parsed.parseErrors);
+    setPriorFailures(inspection.failures);
 
     if (parsed.rows.length === 0) {
       setStep("ready");
@@ -249,7 +256,13 @@ export function KeyenceDataTransferPanel() {
     }
 
     setRows(parsed.rows);
-    await runValidation(parsed.rows, hash, alreadyImported);
+    await runValidation(parsed.rows, hash, inspection.alreadyImported);
+    if (inspection.retryable) {
+      setError(null);
+      setStatusMessage(
+        `前回失敗した ${inspection.failures.length} 件だけ再処理できます。成功済みの行は再登録しません。`
+      );
+    }
   };
 
   /** 確認ダイアログなしで受信開始 → 処理中表示 → プレビュー */
@@ -417,7 +430,10 @@ export function KeyenceDataTransferPanel() {
   };
 
   const handleConfirmApply = async () => {
-    if (!validation || step === "applying") return;
+    if (confirmingRef.current || !validation || step === "applying") return;
+    confirmingRef.current = true;
+    try {
+    if (!validation) return;
 
     if (validation.alreadyImported && fileContent) {
       setError(KEYENCE_DUPLICATE_FILE_MESSAGE);
@@ -477,11 +493,13 @@ export function KeyenceDataTransferPanel() {
 
       let result: KeyenceApplyResult = {
         success: 0,
+        alreadyApplied: 0,
         unregistered: 0,
         mode3Skipped: 0,
         failed: 0,
         skippedOther: 0,
         errors: [],
+        failures: [],
       };
 
       if (hasFile && fileContent && fileContentHash && fileName) {
@@ -523,32 +541,43 @@ export function KeyenceDataTransferPanel() {
               quantity: row.quantity,
               staffCode: row.staff_code || null,
               comment: row.memo || "KEYENCE手動入力",
+              idempotencyKey: manualApplyIdentity(row.id).fileHash,
             }),
           });
-          const json = (await res.json()) as { error?: string };
+          const json = (await res.json()) as { error?: string; alreadyApplied?: boolean };
           if (!res.ok) {
+            const message = json.error ?? "失敗";
             result.failed += 1;
-            result.errors.push(
-              `手動:${row.part_number}: ${json.error ?? "失敗"}`
-            );
+            result.errors.push(`手動:${row.part_number}: ${message}`);
+            result.failures.push({
+              lineNumber: row.lineNumber,
+              partNumber: row.part_number,
+              message,
+            });
+          } else if (json.alreadyApplied) {
+            result.alreadyApplied += 1;
+            appliedManualIdsRef.current.add(row.id);
           } else {
             result.success += 1;
             appliedManualIdsRef.current.add(row.id);
           }
         } catch (manualErr) {
+          const message = manualErr instanceof Error ? manualErr.message : "失敗";
           result.failed += 1;
-          result.errors.push(
-            `手動:${row.part_number}: ${
-              manualErr instanceof Error ? manualErr.message : "失敗"
-            }`
-          );
+          result.errors.push(`手動:${row.part_number}: ${message}`);
+          result.failures.push({
+            lineNumber: row.lineNumber,
+            partNumber: row.part_number,
+            message,
+          });
         }
       }
 
       setApplyResult(result);
       setStep("done");
+      setPriorFailures(result.failures);
       setStatusMessage(
-        `${PROCESS_STATUS_MESSAGES.stockApplied} 成功 ${result.success} 件 / 未登録 ${result.unregistered} 件 / 棚卸スキップ ${result.mode3Skipped} 件 / エラー ${result.failed} 件`
+        `${PROCESS_STATUS_MESSAGES.stockApplied} 新規 ${result.success} 件 / 反映済み ${result.alreadyApplied} 件 / 未登録 ${result.unregistered} 件 / 棚卸スキップ ${result.mode3Skipped} 件 / エラー ${result.failed} 件`
       );
     } catch (err) {
       setError(
@@ -556,6 +585,9 @@ export function KeyenceDataTransferPanel() {
       );
       setStep("preview");
       setStatusMessage("在庫への反映に失敗しました。再試行してください。");
+    }
+    } finally {
+      confirmingRef.current = false;
     }
   };
 
@@ -869,17 +901,35 @@ export function KeyenceDataTransferPanel() {
         {applyResult && (
           <AccessPanel title="取り込み結果" className="mt-3">
             <p className="text-sm">
-              成功: {applyResult.success} 件 / 未登録: {applyResult.unregistered}{" "}
-              件 / 棚卸スキップ: {applyResult.mode3Skipped} 件 / エラー:{" "}
-              {applyResult.failed} 件
+              新規反映: {applyResult.success} 件 / 反映済み: {applyResult.alreadyApplied}{" "}
+              件 / 未登録: {applyResult.unregistered} 件 / 棚卸スキップ:{" "}
+              {applyResult.mode3Skipped} 件 / エラー: {applyResult.failed} 件
             </p>
-            {applyResult.errors.length > 0 && (
-              <ul className="mt-2 text-sm text-red-700 max-h-40 overflow-y-auto">
-                {applyResult.errors.map((msg) => (
-                  <li key={msg}>{msg}</li>
-                ))}
-              </ul>
+            {applyResult.failures.length > 0 && (
+              <div className="mt-2 max-h-40 overflow-y-auto text-sm text-red-700">
+                <p className="font-bold">失敗した行</p>
+                <ul>
+                  {applyResult.failures.map((failure) => (
+                    <li key={`${failure.lineNumber}-${failure.partNumber}-${failure.message}`}>
+                      {failure.lineNumber > 0 ? `${failure.lineNumber}行目` : "手動"}{" "}
+                      {failure.partNumber ? `品番 ${failure.partNumber}` : ""}: {failure.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
+          </AccessPanel>
+        )}
+
+        {priorFailures.length > 0 && !applyResult && (
+          <AccessPanel title="前回失敗した行" className="mt-3">
+            <ul className="max-h-40 overflow-y-auto text-sm text-red-700">
+              {priorFailures.map((failure) => (
+                <li key={`${failure.lineNumber}-${failure.partNumber}-${failure.message}`}>
+                  {failure.lineNumber}行目 {failure.partNumber ? `品番 ${failure.partNumber}` : ""}: {failure.message}
+                </li>
+              ))}
+            </ul>
           </AccessPanel>
         )}
 

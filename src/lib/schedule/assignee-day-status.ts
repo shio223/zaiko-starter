@@ -1,7 +1,7 @@
 import { normalizeDayOffPeriod, type DayOffPeriod } from "@/lib/schedule/day-off-period";
 import { scheduleTitle, type ScheduleEntryType } from "@/lib/types/schedule";
 
-export type AssigneeOffKind = "request" | "confirmed";
+export type AssigneeOffKind = "request" | "confirmed" | "fixed";
 
 export type AssigneeOffNote = {
   kind: AssigneeOffKind;
@@ -38,6 +38,7 @@ export function periodFromOffTimes(
 }
 
 export function assigneeOffLabel(kind: AssigneeOffKind, period: DayOffPeriod): string {
+  if (kind === "fixed") return "固定休み（終日）";
   if (kind === "request") {
     if (period === "am") return "休み希望（午前）";
     if (period === "pm") return "休み希望（午後）";
@@ -55,6 +56,8 @@ export function buildAssigneeDayFacts(input: {
   excludeScheduleId?: string | null;
   /** その日の休み希望。無ければ undefined */
   requestPeriod?: string;
+  /** 固定休曜日がその日に効いている。臨時出勤の日は false */
+  fixedOff?: boolean;
 }): { offNotes: AssigneeOffNote[]; elsewhere: string[] } {
   const offNotes: AssigneeOffNote[] = [];
   if (input.requestPeriod !== undefined) {
@@ -63,6 +66,13 @@ export function buildAssigneeDayFacts(input: {
       kind: "request",
       period,
       label: assigneeOffLabel("request", period),
+    });
+  }
+  if (input.fixedOff) {
+    offNotes.push({
+      kind: "fixed",
+      period: "all_day",
+      label: assigneeOffLabel("fixed", "all_day"),
     });
   }
 
@@ -133,6 +143,6 @@ export function confirmOffAssignment(
   if (conflicts.length === 0) return true;
   const detail = conflicts.map((note) => note.label).join("、");
   return window.confirm(
-    `${memberName}さんは${detail}です。この予定の担当にしますか？\n休み希望と確定休みの登録は変わりません。`
+    `${memberName}さんは${detail}です。この予定の担当にしますか？\n休み希望、確定休み、固定休みの登録は変わりません。`
   );
 }

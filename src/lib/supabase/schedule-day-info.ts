@@ -2,6 +2,7 @@
  * 休み希望・日付ごとの備考（024）— BFF 経由
  */
 import { authedFetch } from "@/lib/api/authed-fetch";
+import type { FixedOffException, FixedOffRule } from "@/lib/schedule/fixed-off";
 import type { DayOffRequest, ScheduleDayNote } from "@/lib/types/schedule";
 
 export const DAY_INFO_MISSING_MESSAGE =
@@ -25,6 +26,10 @@ export type DayInfoFetchResult = {
   dayNotes: ScheduleDayNote[];
   /** false = 024 が未適用（休み希望・日付ごとの備考は使えない） */
   supported: boolean;
+  fixedOffs: FixedOffRule[];
+  fixedOffExceptions: FixedOffException[];
+  /** false = 047 が未適用（固定休曜日は使えない） */
+  fixedOffSupported: boolean;
 };
 
 async function readJson<T>(res: Response): Promise<T & { error?: string; code?: string }> {
@@ -46,7 +51,14 @@ export async function fetchDayInfoInRange(fromDate: string, toDate: string): Pro
     const body = await readJson<DayInfoFetchResult>(res);
     if (!res.ok) {
       if (isMissingStatus(res.status, body.code, body.error)) {
-        return { dayOffRequests: [], dayNotes: [], supported: false };
+        return {
+          dayOffRequests: [],
+          dayNotes: [],
+          supported: false,
+          fixedOffs: [],
+          fixedOffExceptions: [],
+          fixedOffSupported: false,
+        };
       }
       throw new Error(body.error ?? `HTTP ${res.status}`);
     }
@@ -54,6 +66,9 @@ export async function fetchDayInfoInRange(fromDate: string, toDate: string): Pro
       dayOffRequests: body.dayOffRequests ?? [],
       dayNotes: body.dayNotes ?? [],
       supported: body.supported !== false,
+      fixedOffs: body.fixedOffs ?? [],
+      fixedOffExceptions: body.fixedOffExceptions ?? [],
+      fixedOffSupported: body.fixedOffSupported !== false,
     };
   })().finally(() => {
     inflightDayInfo.delete(key);
@@ -79,6 +94,48 @@ export async function saveDayOffRequests(
         ? DAY_INFO_MISSING_MESSAGE
         : (body.error ?? `HTTP ${res.status}`)
     );
+  }
+}
+
+/** 社員IDの固定休曜日を保存する。曜日が空なら解除する。予定は変更しない */
+export async function saveMemberFixedOff(
+  memberId: string,
+  offWeekdays: number[],
+  effectiveFrom: string | null
+): Promise<void> {
+  const res = await authedFetch("/api/bff/schedule-day-info", {
+    method: "POST",
+    body: JSON.stringify({
+      action: "save-fixed-off",
+      memberId,
+      offWeekdays,
+      effectiveFrom,
+    }),
+  });
+  const body = await readJson<{ ok?: boolean }>(res);
+  if (!res.ok) {
+    throw new Error(body.error ?? `HTTP ${res.status}`);
+  }
+}
+
+/** 固定休みの日を臨時出勤にする、またはその解除を戻す。予定は変更しない */
+export async function setFixedOffWorkday(
+  memberId: string,
+  date: string,
+  working: boolean
+): Promise<void> {
+  const res = await authedFetch("/api/bff/schedule-day-info", {
+    method: "POST",
+    body: JSON.stringify({
+      action: "set-fixed-off-workday",
+      memberId,
+      date,
+      working,
+    }),
+  });
+  const body = await readJson<{ ok?: boolean }>(res);
+  if (!res.ok) {
+    throw new Error(body.error ?? `HTTP ${res.status}`);
   }
 }
 

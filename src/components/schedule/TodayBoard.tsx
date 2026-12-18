@@ -47,7 +47,8 @@ import {
   emergencyResponseStatusLabel,
   isEmergencyReturned,
 } from "@/lib/schedule/emergency-status";
-import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
+import { DAY_INFO_MISSING_MESSAGE, setFixedOffWorkday } from "@/lib/supabase/schedule-day-info";
+import { fixedOffMemberIdsOnDate } from "@/lib/schedule/fixed-off";
 import { authedFetch } from "@/lib/api/authed-fetch";
 import { setScheduleFactoryWork, setScheduleReturned } from "@/lib/supabase/schedules";
 import {
@@ -272,12 +273,20 @@ export function TodayBoard() {
     dayOffByDate,
     dayOffPeriodByDate,
     noteByDate,
+    fixedOffs,
+    fixedOffExceptions,
     supported: dayInfoSupported,
     error: dayInfoError,
     reload: reloadDayInfo,
   } = useScheduleDayInfo(date, date);
   const dayOffIds = useMemo(() => dayOffByDate.get(date) ?? [], [dayOffByDate, date]);
   const dayOffPeriods = useMemo(() => dayOffPeriodByDate.get(date) ?? {}, [dayOffPeriodByDate, date]);
+  const fixedOffIds = useMemo(
+    () => fixedOffMemberIdsOnDate(date, fixedOffs, fixedOffExceptions),
+    [date, fixedOffs, fixedOffExceptions]
+  );
+  const fixedOffSet = useMemo(() => new Set(fixedOffIds), [fixedOffIds]);
+  const [releasingFixedOffId, setReleasingFixedOffId] = useState<string | null>(null);
   const dayNote = noteByDate.get(date) ?? "";
   const [dayOffOpen, setDayOffOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -360,6 +369,7 @@ export function TodayBoard() {
       ...daySchedules.flatMap((s) => s.member_ids),
       ...emergencyMemberIds,
       ...fullDayOffIds,
+      ...fixedOffIds,
     ]);
     return members
       .filter(
@@ -369,19 +379,23 @@ export function TodayBoard() {
           !isOfficeStaffMemberName(m.name)
       )
       .sort(compareMembers);
-  }, [daySchedules, dayOffIds, dayOffPeriods, members, emergencies]);
+  }, [daySchedules, dayOffIds, dayOffPeriods, fixedOffIds, members, emergencies]);
 
   /**
    * 表示する行。休み希望者は「休み」欄に重ねて表示する（予定には書き込まない）。
    * 手動で登録した「休み」の札があればその行に、無ければ休み希望だけの行を作る。
    */
   const hasManualOff = daySchedules.some((s) => s.entry_type === "off");
+  const restOverlayIds = useMemo(
+    () => [...new Set([...dayOffIds, ...fixedOffIds])],
+    [dayOffIds, fixedOffIds]
+  );
   const baseDisplaySchedules = useMemo(() => {
-    if (dayOffIds.length === 0 || hasManualOff) {
+    if (restOverlayIds.length === 0 || hasManualOff) {
       return daySchedules;
     }
-    return [...daySchedules, virtualOffSchedule(date, dayOffIds)].sort(compareSchedulesForDisplay);
-  }, [daySchedules, dayOffIds, hasManualOff, date]);
+    return [...daySchedules, virtualOffSchedule(date, restOverlayIds)].sort(compareSchedulesForDisplay);
+  }, [daySchedules, restOverlayIds, hasManualOff, date]);
 
   /**
    * 当日予定に無い突発を一番下へ（重複なし・受付日時が古い順）:
@@ -414,6 +428,27 @@ export function TodayBoard() {
   );
   const dayOffSet = useMemo(() => new Set(dayOffIds), [dayOffIds]);
 
+  const releaseFixedOff = useCallback(
+    async (memberId: string) => {
+      if (readOnly || releasingFixedOffId) return;
+      const member = memberById.get(memberId);
+      const name = member?.name ?? "この人";
+      if (!window.confirm(`${name}さんの${date}の固定休みを解除して、この日は出勤にしますか？\n予定と休み希望は変わりません。`)) {
+        return;
+      }
+      setReleasingFixedOffId(memberId);
+      try {
+        await setFixedOffWorkday(memberId, date, true);
+        await reloadDayInfo();
+      } catch (err) {
+        window.alert(err instanceof Error ? err.message : "固定休みを解除できませんでした。");
+      } finally {
+        setReleasingFixedOffId(null);
+      }
+    },
+    [date, memberById, readOnly, releasingFixedOffId, reloadDayInfo]
+  );
+
   /** 休み希望の人が、休み以外の予定にも割り当てられている（割り当ては変更しない。警告するだけ） */
   const dayOffConflicts = useMemo(() => {
     const result: { member: ScheduleMember; places: string[] }[] = [];
@@ -436,7 +471,22 @@ export function TodayBoard() {
     }
     return result.sort((a, b) => compareMembers(a.member, b.member));
   }, [dayOffIds, dayOffPeriods, daySchedules, memberById]);
-  const conflictIds = useMemo(() => new Set(dayOffConflicts.map((c) => c.member.id)), [dayOffConflicts]);
+  const fixedOffConflicts = useMemo(() => {
+    const result: { member: ScheduleMember; places: string[] }[] = [];
+    for (const id of fixedOffIds) {
+      const member = memberById.get(id);
+      if (!member) continue;
+      const places = daySchedules
+        .filter((s) => s.entry_type !== "off" && s.member_ids.includes(id))
+        .map((s) => scheduleTitle(s));
+      if (places.length > 0) result.push({ member, places });
+    }
+    return result.sort((a, b) => compareMembers(a.member, b.member));
+  }, [fixedOffIds, daySchedules, memberById]);
+  const conflictIds = useMemo(
+    () => new Set([...dayOffConflicts, ...fixedOffConflicts].map((c) => c.member.id)),
+    [dayOffConflicts, fixedOffConflicts]
+  );
 
   const goToDate = (nextDate: string) => {
     setReturnError(null);
@@ -837,16 +887,34 @@ export function TodayBoard() {
         </p>
       )}
 
-      {dayOffConflicts.length > 0 && (
+      {(dayOffConflicts.length > 0 || fixedOffConflicts.length > 0) && (
         <div className="mb-3 rounded-xl border-2 border-amber-400 bg-amber-50 px-4 py-2 text-lg text-amber-950" role="alert">
-          <p className="font-bold">⚠ 休み希望の人が、ほかの予定にも割り当てられています</p>
-          <ul className="mt-1 list-disc pl-6">
-            {dayOffConflicts.map(({ member, places }) => (
-              <li key={member.id}>
-                <span className="font-bold">{member.name}</span>さん：{places.join("、")}
-              </li>
-            ))}
-          </ul>
+          {dayOffConflicts.length > 0 && (
+            <>
+              <p className="font-bold">⚠ 休み希望の人が、ほかの予定にも割り当てられています</p>
+              <ul className="mt-1 list-disc pl-6">
+                {dayOffConflicts.map(({ member, places }) => (
+                  <li key={member.id}>
+                    <span className="font-bold">{member.name}</span>さん：{places.join("、")}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {fixedOffConflicts.length > 0 && (
+            <>
+              <p className={`font-bold ${dayOffConflicts.length > 0 ? "mt-2" : ""}`}>
+                ⚠ 固定休みの人が、ほかの予定にも割り当てられています
+              </p>
+              <ul className="mt-1 list-disc pl-6">
+                {fixedOffConflicts.map(({ member, places }) => (
+                  <li key={member.id}>
+                    <span className="font-bold">{member.name}</span>さん：{places.join("、")}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <p className="mt-1 text-base text-amber-900">割り当ては変更していません。必要に応じて担当者を直してください。</p>
         </div>
       )}
@@ -884,7 +952,7 @@ export function TodayBoard() {
                 // 「休み」欄には、手動で登録した人に休み希望の人を重ねて表示する
                 const rowMembers = membersOfSchedule(
                   isOff
-                    ? { member_ids: [...new Set([...schedule.member_ids, ...dayOffIds])] }
+                    ? { member_ids: [...new Set([...schedule.member_ids, ...restOverlayIds])] }
                     : displaySchedule,
                   memberById
                 );
@@ -895,6 +963,9 @@ export function TodayBoard() {
                   members={rowMembers}
                   requestedIds={isOff ? dayOffSet : EMPTY_ID_SET}
                   dayOffPeriods={dayOffPeriods}
+                  fixedOffIds={isOff ? fixedOffSet : EMPTY_ID_SET}
+                  releasingFixedOffId={releasingFixedOffId}
+                  onReleaseFixedOff={isOff && !readOnly ? releaseFixedOff : undefined}
                   warnIds={isOff ? EMPTY_ID_SET : conflictIds}
                   readOnly={readOnly}
                   compactView={display.lockedDisplay}
@@ -1092,6 +1163,11 @@ type PlaceRowProps = {
   /** 休み希望の人（名前に「希望」の印を付ける） */
   requestedIds: ReadonlySet<string>;
   dayOffPeriods?: Record<string, string>;
+  /** 固定休曜日でこの休み欄に出ている人 */
+  fixedOffIds?: ReadonlySet<string>;
+  releasingFixedOffId?: string | null;
+  /** その日だけ固定休みを解除して出勤にする */
+  onReleaseFixedOff?: (memberId: string) => void;
   /** 休み希望なのにこの行にも割り当てられている人（警告の印を付ける） */
   warnIds: ReadonlySet<string>;
   /** 「休み」の行から、休み希望の編集を開く */
@@ -1167,6 +1243,9 @@ const PlaceRow = memo(function PlaceRow({
   members,
   requestedIds,
   dayOffPeriods = {},
+  fixedOffIds = EMPTY_ID_SET,
+  releasingFixedOffId = null,
+  onReleaseFixedOff,
   warnIds,
   onEditDayOff,
   onOpen,
@@ -1382,9 +1461,11 @@ const PlaceRow = memo(function PlaceRow({
                   badge={
                     requestedIds.has(member.id)
                       ? { label: "希望", tone: "request" }
-                      : warnIds.has(member.id)
-                        ? { label: "⚠", tone: "warn" }
-                        : undefined
+                      : fixedOffIds.has(member.id)
+                        ? { label: "固定", tone: "fixed" }
+                        : warnIds.has(member.id)
+                          ? { label: "⚠", tone: "warn" }
+                          : undefined
                   }
                 />
               ))
@@ -1401,6 +1482,23 @@ const PlaceRow = memo(function PlaceRow({
             </span>
             )}
           </button>
+          {!readOnly && onReleaseFixedOff && members.some((member) => fixedOffIds.has(member.id)) && (
+            <span className="flex w-full flex-wrap gap-1 px-1 pb-1">
+              {members
+                .filter((member) => fixedOffIds.has(member.id))
+                .map((member) => (
+                  <button
+                    key={member.id}
+                    type="button"
+                    disabled={releasingFixedOffId !== null}
+                    onClick={() => onReleaseFixedOff(member.id)}
+                    className="rounded border border-slate-400 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 sm:text-sm"
+                  >
+                    {releasingFixedOffId === member.id ? "解除中..." : `${member.name}：この日は出勤`}
+                  </button>
+                ))}
+            </span>
+          )}
         </div>
         <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-0.5 py-0.5 sm:gap-1 sm:py-1.5" : ""}`}>
           {readOnly ? (
