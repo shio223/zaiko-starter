@@ -1,4 +1,4 @@
-/** 売上完。右下の小さな緑枠。背景は透明で、傾かない。クリックは通す。 */
+/** 売上完。右下の小さな塗りつぶし。角丸も傾きもない。クリックは通す。 */
 export function SalesCompleteStamp({ cardWidth }: { cardWidth?: number }) {
   const narrow = typeof cardWidth === "number" && cardWidth < 96;
   return (
@@ -6,9 +6,10 @@ export function SalesCompleteStamp({ cardWidth }: { cardWidth?: number }) {
       aria-hidden="true"
       className="pointer-events-none absolute bottom-0.5 right-0.5 z-20"
       style={{
-        border: "1px solid #166534",
-        color: "#14532d",
-        backgroundColor: "transparent",
+        border: "none",
+        borderRadius: 0,
+        color: "#ffffff",
+        backgroundColor: "#374151",
         padding: narrow ? "0 2px" : "0 3px",
         fontWeight: 700,
         fontSize: narrow ? 8 : 11,
