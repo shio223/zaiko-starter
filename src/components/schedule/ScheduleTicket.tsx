@@ -128,10 +128,18 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   const clampSmall = compact ? (scale < 0.6 ? "line-clamp-1" : "line-clamp-2") : "";
   const gapTop = compact ? "mt-px" : "mt-0.5";
 
+  const padY = monthView ? (compact ? 3 : 4) : compact ? 4 : 6;
+  const padX = monthView ? (compact ? 4 : 5) : compact ? 5 : 8;
+  const salesDone = schedule.sales_completed;
+  const salesVisual = width < 96 ? 12 : 16;
+  const salesPad = salesDone ? Math.ceil(salesVisual / scale) : 0;
   const innerStyle = {
     zoom: scale,
     width: designWidth,
-    padding: monthView ? (compact ? "3px 4px" : "4px 5px") : compact ? "4px 5px" : "6px 8px",
+    paddingTop: padY,
+    paddingRight: padX,
+    paddingBottom: padY + salesPad,
+    paddingLeft: padX,
     lineHeight: monthView ? 1.4 : compact ? 1.4 : 1.45,
   } as const;
 
@@ -139,6 +147,8 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   const stampBox =
     schedule.case_owner && showHeader ? stampBoxForTicketWidth(width, boardWidth) : 0;
   const stampPad = stampBox ? Math.ceil(stampBox / scale) + 4 : 0;
+  const salesBox = width < 96 ? 14 : 18;
+  const salesMinHeight = salesDone ? (stampBox > 0 ? stampBox + 6 : 0) + salesBox : 0;
   const connected = span !== "solo";
   const monthVisit = monthView && schedule.entry_type === "visit";
   const monthSeries = monthVisit ? monthSeriesPaint(schedule.series_length) : null;
@@ -212,7 +222,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
           </span>
         )}
-        <div style={{ ...innerStyle, paddingRight: stampPad || innerStyle.padding }} className="min-w-0 overflow-hidden">
+        <div style={{ ...innerStyle, paddingRight: stampPad || padX }} className="min-w-0 overflow-hidden">
           {showHeader && (
             <div className={`min-w-0 max-w-full whitespace-normal text-[15px] font-bold ${PLACE_TEXT} ${monthView ? "break-words" : clamp2}`}>
               {schedule.is_tentative && (
@@ -264,7 +274,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       : dualBackToneClass(frontTone) || "border-sky-400 bg-sky-200";
 
   const body = (
-    <div style={{ ...innerStyle, paddingRight: stampPad ? stampPad : undefined }} className="relative z-[2] min-w-0 overflow-hidden">
+    <div style={{ ...innerStyle, paddingRight: stampPad || padX }} className="relative z-[2] min-w-0 overflow-hidden">
       {showHeader && (
         <div
           className={`min-w-0 max-w-full whitespace-normal break-words text-[15px] font-bold text-slate-900 ${
@@ -427,6 +437,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         onClick={onOpen}
         style={{
           width,
+          minHeight: salesMinHeight > 48 ? salesMinHeight : undefined,
           backgroundColor: factoryBackground ?? (monthPaint ? monthPaint.background : softBg),
           color: monthPaint ? "#111111" : undefined,
           borderLeftWidth: compact ? 2 : connected ? 3 : 4,
@@ -453,7 +464,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
           </span>
         )}
         {body}
-        {schedule.sales_completed && <SalesCompleteStamp />}
+        {schedule.sales_completed && <SalesCompleteStamp cardWidth={width} />}
       </button>
       {onCopy && (
         <button

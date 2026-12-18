@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CompanyLogoMark } from "@/components/admin/AdminLogoTap";
+import {
+  endAdminSession,
+  isBackForwardNavigation,
+  watchAdminPageRestore,
+} from "@/components/admin/admin-logout";
 
 type ListItem = {
   id: string;
@@ -110,6 +115,10 @@ export function AnnouncementAdminPanel() {
         cache: "no-store",
       });
       if (!session.ok) {
+        if (isBackForwardNavigation()) {
+          window.location.replace("/");
+          return;
+        }
         setReady(true);
         router.replace("/admin/login");
         return;
@@ -154,6 +163,9 @@ export function AnnouncementAdminPanel() {
 
   useEffect(() => {
     void load();
+    return watchAdminPageRestore(() => {
+      void load();
+    });
   }, [load]);
 
   useEffect(() => {
@@ -188,12 +200,12 @@ export function AnnouncementAdminPanel() {
   );
 
   const logout = async () => {
-    await fetch("/api/admin/logout", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-    });
-    router.replace("/admin/login");
+    try {
+      const left = await endAdminSession();
+      if (!left) setError("ログアウトできませんでした。");
+    } catch {
+      setError("ログアウトできませんでした。");
+    }
   };
 
   const togglePerson = (key: string) => {

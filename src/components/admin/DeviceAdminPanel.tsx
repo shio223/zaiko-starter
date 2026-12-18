@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CompanyLogoMark } from "@/components/admin/AdminLogoTap";
+import {
+  endAdminSession,
+  isBackForwardNavigation,
+  watchAdminPageRestore,
+} from "@/components/admin/admin-logout";
 import { SupportOperatorButton } from "@/components/admin/SupportOperatorButton";
 import {
   personKeyFromDeviceSync,
@@ -188,6 +193,10 @@ export function DeviceAdminPanel() {
         cache: "no-store",
       });
       if (!session.ok) {
+        if (isBackForwardNavigation()) {
+          window.location.replace("/");
+          return;
+        }
         setReady(true);
         router.replace("/admin/login");
         return;
@@ -226,19 +235,23 @@ export function DeviceAdminPanel() {
       await load();
       if (!cancelled) window.clearTimeout(failSafe);
     })();
+    const stopRestoreWatch = watchAdminPageRestore(() => {
+      if (!cancelled) void load();
+    });
     return () => {
       cancelled = true;
       window.clearTimeout(failSafe);
+      stopRestoreWatch();
     };
   }, [load]);
 
   const logout = async () => {
-    await fetch("/api/admin/logout", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-    });
-    router.replace("/admin/login");
+    try {
+      const left = await endAdminSession();
+      if (!left) setError("ログアウトできませんでした。");
+    } catch {
+      setError("ログアウトできませんでした。");
+    }
   };
 
   const toggle = (key: string) => {

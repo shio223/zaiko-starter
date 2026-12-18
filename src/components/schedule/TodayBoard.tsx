@@ -1344,7 +1344,9 @@ const PlaceRow = memo(function PlaceRow({
             <span
               className={`relative z-[1] flex w-full min-w-0 shrink-0 flex-col gap-1 ${
                 dual ? "pt-4 sm:pt-5 lg:pt-6" : ""
-              } ${schedule.case_owner ? "pr-7 sm:pr-10 lg:pr-16" : ""}`}
+              } ${schedule.case_owner ? "pr-7 sm:pr-10 lg:pr-16" : ""} ${
+                schedule.sales_completed ? "pb-4" : ""
+              }`}
             >
             {isVisit ? (
               hasEmergency ? (

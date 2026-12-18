@@ -1,21 +1,19 @@
-/** 売上完。背景は透明で、チケットの文字が読める透明度。クリックは通す。 */
-export function SalesCompleteStamp() {
+/** 売上完。右下の小さな緑枠。背景は透明で、傾かない。クリックは通す。 */
+export function SalesCompleteStamp({ cardWidth }: { cardWidth?: number }) {
+  const narrow = typeof cardWidth === "number" && cardWidth < 96;
   return (
     <span
       aria-hidden="true"
-      className="pointer-events-none absolute left-1/2 top-1/2 z-20"
+      className="pointer-events-none absolute bottom-0.5 right-0.5 z-20"
       style={{
-        transform: "translate(-50%, -50%) rotate(-14deg)",
-        border: "3px solid #dc2626",
-        color: "#dc2626",
+        border: "1px solid #166534",
+        color: "#14532d",
         backgroundColor: "transparent",
-        opacity: 0.72,
-        padding: "2px 6px",
-        fontFamily: '"Hiragino Mincho ProN", "Yu Mincho", "MS Mincho", serif',
+        padding: narrow ? "0 2px" : "0 3px",
         fontWeight: 700,
-        fontSize: 18,
-        lineHeight: 1.1,
-        letterSpacing: "0.08em",
+        fontSize: narrow ? 8 : 11,
+        lineHeight: 1.15,
+        letterSpacing: "0.04em",
         whiteSpace: "nowrap",
       }}
     >

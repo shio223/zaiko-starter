@@ -12,6 +12,8 @@ export async function POST(request: Request) {
   if (isSupabaseConfigured()) {
     try {
       const supabase = await createServerSupabaseClient();
+      // このブラウザの管理者セッションだけを捨てる。期限切れを延命しない。
+      // 端末登録 Cookie と業務用の解除 Cookie はここでは消さない。
       await supabase.auth.signOut({ scope: "local" });
     } catch {
       // 続行して Cookie 削除
