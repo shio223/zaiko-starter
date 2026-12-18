@@ -26,6 +26,7 @@ type QuoteRow = { id: string; body: string; sender_name: string; deleted_at: str
 const EMOJIS = ["👍", "👀", "✅", "🙏"];
 const PAGE = 30;
 const POLL_MS = 3_000;
+const PRESENCE_POLL_MS = 30_000;
 const STATUS_LABEL: Record<"open" | "doing" | "done", string> = {
   open: "未対応",
   doing: "対応中",
@@ -68,6 +69,73 @@ async function readJson<T>(res: Response): Promise<T> {
 export function SupportChatButton({ readOnly }: { readOnly: boolean }) {
   const [open, setOpen] = useState(false);
   const [available, setAvailable] = useState(false);
+  const presenceGen = useRef(0);
+
+  useEffect(() => {
+    if (open) return;
+    let stopped = false;
+    let timer = 0;
+    let latest = 0;
+    let running = false;
+    let rerun = false;
+
+    const loadPresence = async () => {
+      if (running) {
+        rerun = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          rerun = false;
+          const id = ++latest;
+          const gen = presenceGen.current;
+          try {
+            const res = await authedFetch("/api/bff/support-chat?presence=1");
+            if (!res.ok || stopped || id !== latest || gen !== presenceGen.current) continue;
+            const body = (await res.json()) as { available?: boolean };
+            if (stopped || id !== latest || gen !== presenceGen.current) continue;
+            if (typeof body.available === "boolean") setAvailable(body.available);
+          } catch {
+            // 直前の色を残す。投稿や画像は取らない。
+          }
+        } while (rerun && !stopped);
+      } finally {
+        running = false;
+      }
+    };
+
+    const arm = () => {
+      window.clearTimeout(timer);
+      if (stopped || document.visibilityState !== "visible") return;
+      timer = window.setTimeout(() => {
+        void loadPresence().finally(() => {
+          if (!stopped && document.visibilityState === "visible") arm();
+        });
+      }, PRESENCE_POLL_MS);
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") {
+        window.clearTimeout(timer);
+        return;
+      }
+      void loadPresence().finally(() => {
+        if (!stopped && document.visibilityState === "visible") arm();
+      });
+    };
+
+    document.addEventListener("visibilitychange", onVisible);
+    void loadPresence().finally(() => {
+      if (!stopped && document.visibilityState === "visible") arm();
+    });
+    return () => {
+      stopped = true;
+      latest += 1;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [open]);
 
   return (
     <>
@@ -86,6 +154,8 @@ export function SupportChatButton({ readOnly }: { readOnly: boolean }) {
       {open && (
         <SupportChatPanel
           readOnly={readOnly}
+          initialAvailable={available}
+          presenceGen={presenceGen}
           onClose={() => setOpen(false)}
           onAvailable={setAvailable}
         />
@@ -96,10 +166,14 @@ export function SupportChatButton({ readOnly }: { readOnly: boolean }) {
 
 function SupportChatPanel({
   readOnly,
+  initialAvailable,
+  presenceGen,
   onClose,
   onAvailable,
 }: {
   readOnly: boolean;
+  initialAvailable: boolean;
+  presenceGen: { current: number };
   onClose: () => void;
   onAvailable: (available: boolean) => void;
 }) {
@@ -108,7 +182,7 @@ function SupportChatPanel({
   const [isOperator, setIsOperator] = useState(false);
   const [canPost, setCanPost] = useState(!readOnly);
   const [canModerate, setCanModerate] = useState(false);
-  const [available, setAvailable] = useState(false);
+  const [available, setAvailable] = useState(initialAvailable);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [reads, setReads] = useState<ReadRow[]>([]);
@@ -138,7 +212,8 @@ function SupportChatPanel({
   const pollQueued = useRef(false);
   const sendingRef = useRef(false);
   const tail = useRef(Promise.resolve());
-  const availableRef = useRef(false);
+  const availableRef = useRef(initialAvailable);
+  const confirmedRef = useRef(initialAvailable);
   const onAvailableRef = useRef(onAvailable);
   onAvailableRef.current = onAvailable;
   olderRef.current = olderCursor;
@@ -164,6 +239,11 @@ function SupportChatPanel({
     onAvailableRef.current(value);
   }, []);
 
+  const acceptServerAvailable = useCallback((value: boolean) => {
+    confirmedRef.current = value;
+    noteAvailable(value);
+  }, [noteAvailable]);
+
   const openPhoto = useCallback((path: string) => setZoom(path), []);
 
   const applyMeta = useCallback((body: {
@@ -174,15 +254,17 @@ function SupportChatPanel({
     canModerate?: boolean;
     me?: Me;
     sig?: string;
-  }) => {
+  }, genAtStart: number) => {
     if (body.sig) sigRef.current = body.sig;
     setReady(body.ready !== false);
-    if (typeof body.available === "boolean") noteAvailable(body.available);
+    if (typeof body.available === "boolean" && genAtStart === presenceGen.current) {
+      acceptServerAvailable(body.available);
+    }
     if (typeof body.isOperator === "boolean") setIsOperator(body.isOperator);
     if (typeof body.canPost === "boolean") setCanPost(body.canPost);
     if (typeof body.canModerate === "boolean") setCanModerate(body.canModerate);
     if (body.me) setMe(body.me);
-  }, [noteAvailable]);
+  }, [acceptServerAvailable, presenceGen]);
 
   const mergeDelta = useCallback((body: {
     messages?: ChatMessage[];
@@ -214,6 +296,7 @@ function SupportChatPanel({
   }, []);
 
   const loadInitial = useCallback(async () => {
+    const genAtStart = presenceGen.current;
     const res = await authedFetch("/api/bff/support-chat");
     if (!res.ok) {
       setError("チャットを表示できません。");
@@ -233,7 +316,7 @@ function SupportChatPanel({
       canModerate?: boolean;
       me?: Me;
     }>(res);
-    applyMeta(body);
+    applyMeta(body, genAtStart);
     if (!sendingRef.current) setError(null);
     const rows = body.messages ?? [];
     setMessages(rows);
@@ -244,9 +327,10 @@ function SupportChatPanel({
     setOlderCursor(rows.length >= PAGE ? rows[0]?.created_at ?? null : null);
     stickRef.current = true;
     setInitialLoading(false);
-  }, [applyMeta]);
+  }, [applyMeta, presenceGen]);
 
   const pollDelta = useCallback(async () => {
+    const genAtStart = presenceGen.current;
     const params = new URLSearchParams();
     if (sigRef.current) params.set("sig", sigRef.current);
     if (afterRef.current) params.set("after", afterRef.current);
@@ -266,10 +350,12 @@ function SupportChatPanel({
       reads?: ReadRow[];
     }>(res);
     if (body.sig) sigRef.current = body.sig;
-    if (typeof body.available === "boolean") noteAvailable(body.available);
+    if (typeof body.available === "boolean" && genAtStart === presenceGen.current) {
+      acceptServerAvailable(body.available);
+    }
     if (body.unchanged) return;
     mergeDelta(body);
-  }, [mergeDelta, noteAvailable]);
+  }, [acceptServerAvailable, mergeDelta, presenceGen]);
 
   useEffect(() => {
     let stopped = false;
@@ -574,17 +660,37 @@ function SupportChatPanel({
               <button
                 type="button"
                 onClick={() => {
-                  const next = !available;
+                  const next = !availableRef.current;
+                  presenceGen.current += 1;
+                  const gen = presenceGen.current;
                   noteAvailable(next);
                   void enqueue(async () => {
-                    const res = await authedFetch("/api/bff/support-chat", {
-                      method: "POST",
-                      body: JSON.stringify({ action: "presence", available: next }),
-                    });
-                    if (!res.ok) {
-                      noteAvailable(!next);
-                      const result = await readJson<{ error?: string }>(res);
-                      setError(result.error || "対応状況を更新できません。");
+                    try {
+                      const res = await authedFetch("/api/bff/support-chat", {
+                        method: "POST",
+                        body: JSON.stringify({ action: "presence", available: next }),
+                      });
+                      if (!res.ok) {
+                        if (presenceGen.current === gen) noteAvailable(confirmedRef.current);
+                        let message = "対応状況を更新できません。";
+                        try {
+                          const result = await readJson<{ error?: string }>(res);
+                          if (result.error) message = result.error;
+                        } catch {
+                          // 応答本文が読めなくても、色は保存済みの状態へ戻している。
+                        }
+                        if (presenceGen.current === gen) setError(message);
+                        return;
+                      }
+                      const result = await readJson<{ available?: boolean }>(res);
+                      if (typeof result.available !== "boolean") return;
+                      confirmedRef.current = result.available;
+                      if (presenceGen.current === gen) acceptServerAvailable(result.available);
+                    } catch {
+                      if (presenceGen.current === gen) {
+                        noteAvailable(confirmedRef.current);
+                        setError("対応状況を更新できません。");
+                      }
                     }
                   });
                 }}
