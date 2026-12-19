@@ -9,6 +9,7 @@ import { MainMenuHeader } from "@/components/menu/MainMenuHeader";
 import { MenuButton } from "@/components/menu/MenuButton";
 import {
   BarcodeIcon,
+  CsvImportIcon,
   DataTransferIcon,
   ExitIcon,
   HistoryIcon,
@@ -101,6 +102,13 @@ const column3 = [
     variant: "orange" as const,
     Icon: InventoryStartIcon,
   },
+  {
+    number: 11,
+    label: "CSV読み込み",
+    href: "/csv-import",
+    variant: "orange" as const,
+    Icon: CsvImportIcon,
+  },
 ];
 
 export default function MainMenuPage() {
@@ -159,7 +167,7 @@ export default function MainMenuPage() {
                 <div className="menu-spacer" aria-hidden="true" />
 
                 <MenuButton
-                  number={11}
+                  number={12}
                   label="終　了"
                   variant="red"
                   icon={<ExitIcon className="menu-icon-svg" />}

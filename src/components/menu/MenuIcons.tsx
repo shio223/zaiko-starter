@@ -107,6 +107,20 @@ export function InventoryStartIcon({ className = "" }: IconProps) {
   );
 }
 
+export function CsvImportIcon({ className = "" }: IconProps) {
+  return (
+    <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
+      <path d="M14 8 H28 L36 16 V40 H14 Z" fill="#fff" />
+      <path d="M28 8 V16 H36" fill="#d0d0d0" />
+      <rect x="18" y="20" width="14" height="12" fill="#4a90d9" />
+      <rect x="18" y="24" width="14" height="1" fill="#fff" />
+      <rect x="18" y="28" width="14" height="1" fill="#fff" />
+      <rect x="22" y="20" width="1" height="12" fill="#fff" />
+      <rect x="27" y="20" width="1" height="12" fill="#fff" />
+    </svg>
+  );
+}
+
 export function ExitIcon({ className = "" }: IconProps) {
   return (
     <svg viewBox="0 0 48 48" className={className} aria-hidden="true">

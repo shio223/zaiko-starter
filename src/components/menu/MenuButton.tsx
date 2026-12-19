@@ -1,6 +1,6 @@
 /**
  * メインメニューのボタン1つ分
- * 構成: 番号（①〜⑪） + アイコン + ラベル
+ * 構成: 番号（①〜⑫） + アイコン + ラベル
  */
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -25,7 +25,7 @@ const variantClass: Record<MenuButtonVariant, string> = {
 };
 
 /** Access版メニューと同じ丸数字 */
-const numberDisplay = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪"];
+const numberDisplay = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫"];
 
 export function MenuButton({
   number,
