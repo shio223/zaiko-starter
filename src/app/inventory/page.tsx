@@ -109,6 +109,15 @@ export default function InventoryPage() {
     loadProducts();
   }, [loadProducts]);
 
+  useEffect(() => {
+    document.documentElement.classList.add("inventory-scroll-lock");
+    document.body.classList.add("inventory-scroll-lock");
+    return () => {
+      document.documentElement.classList.remove("inventory-scroll-lock");
+      document.body.classList.remove("inventory-scroll-lock");
+    };
+  }, []);
+
   const filteredProducts = useMemo(() => {
     const searched = filterProducts(products, filter);
     const scoped = showLowStockOnly
@@ -189,7 +198,7 @@ export default function InventoryPage() {
 
   return (
     <>
-    <AppLayout>
+    <AppLayout className="inventory-screen">
       <PageHeader title="在庫リスト">
         <AccessButton
           variant="green"

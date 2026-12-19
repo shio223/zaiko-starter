@@ -1565,11 +1565,6 @@ body {
     flex-direction: column;
   }
 
-  .inventory-page .content-main .table-scroll-wrapper {
-    max-height: calc(100vh - 160px);
-    overflow: auto;
-  }
-
   .inventory-page .content-main .access-table th {
     position: sticky;
     top: 0;
@@ -2285,6 +2280,247 @@ td.smartpass-amount {
 
 .smartpass-excluded-table {
   min-width: 760px;
+}
+
+/* 在庫一覧: 表の中だけで上下左右に動かし、見出しと棚番・品番を固定する */
+html.inventory-scroll-lock,
+body.inventory-scroll-lock {
+  height: 100%;
+  overflow: hidden;
+}
+
+.app-layout.inventory-screen {
+  height: 100vh;
+  max-height: 100vh;
+  overflow: hidden;
+  padding: 8px;
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-orient: vertical;
+  -webkit-box-direction: normal;
+  -ms-flex-direction: column;
+  flex-direction: column;
+}
+
+@supports (height: 100dvh) {
+  .app-layout.inventory-screen {
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+}
+
+.app-layout.inventory-screen .app-layout-inner {
+  max-width: none;
+  width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+  -webkit-box-flex: 1;
+  -ms-flex: 1 1 auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: -webkit-box;
+  display: -ms-flexbox;
+  display: flex;
+  -webkit-box-orient: vertical;
+  -webkit-box-direction: normal;
+  -ms-flex-direction: column;
+  flex-direction: column;
+}
+
+.inventory-screen .page-header {
+  -ms-flex-negative: 0;
+  flex-shrink: 0;
+  margin-bottom: 8px;
+}
+
+.inventory-screen .inventory-page {
+  -webkit-box-flex: 1;
+  -ms-flex: 1 1 auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  -webkit-box-align: stretch;
+  -ms-flex-align: stretch;
+  align-items: stretch;
+}
+
+.inventory-screen .content-main {
+  min-width: 0;
+  min-height: 0;
+  -webkit-box-flex: 1;
+  -ms-flex: 1 1 auto;
+  flex: 1 1 auto;
+}
+
+.inventory-screen .content-sidebar-stack {
+  max-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.inventory-screen .inventory-page .content-main .inventory-table-scroll {
+  -webkit-box-flex: 1;
+  -ms-flex: 1 1 auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-x: scroll;
+  overflow-y: scroll;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.inventory-screen .inventory-table-scroll::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+}
+
+.inventory-screen .inventory-table-scroll::-webkit-scrollbar-track {
+  background: #e4e4e4;
+}
+
+.inventory-screen .inventory-table-scroll::-webkit-scrollbar-thumb {
+  background: #6a6a6a;
+  border: 3px solid #e4e4e4;
+}
+
+.inventory-screen .inventory-table-scroll::-webkit-scrollbar-corner {
+  background: #e4e4e4;
+}
+
+.inventory-screen .inventory-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.inventory-screen .inventory-table th,
+.inventory-screen .inventory-table td {
+  border-style: solid;
+  border-color: var(--border-dark);
+  border-width: 0 1px 1px 0;
+}
+
+.inventory-screen .inventory-table th:first-child,
+.inventory-screen .inventory-table td:first-child {
+  border-left-width: 1px;
+}
+
+.inventory-screen .inventory-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+
+.inventory-screen .inventory-table thead th {
+  border-top-width: 1px;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background-color: var(--table-header);
+}
+
+.inventory-screen .inventory-table .inventory-col-shelf,
+.inventory-screen .inventory-table .inventory-col-part {
+  position: -webkit-sticky;
+  position: sticky;
+}
+
+.inventory-screen .inventory-table .inventory-col-shelf {
+  left: 0;
+  z-index: 3;
+}
+
+.inventory-screen .inventory-table .inventory-col-part {
+  left: var(--inventory-shelf-width, 72px);
+  z-index: 3;
+}
+
+.inventory-screen .inventory-table thead .inventory-col-shelf,
+.inventory-screen .inventory-table thead .inventory-col-part {
+  z-index: 6;
+  background-color: var(--table-header);
+}
+
+.inventory-screen .inventory-table tbody tr:nth-child(odd) td.inventory-col-shelf,
+.inventory-screen .inventory-table tbody tr:nth-child(odd) td.inventory-col-part {
+  background-color: #ffffff;
+}
+
+.inventory-screen .inventory-table tbody tr:nth-child(even) td.inventory-col-shelf,
+.inventory-screen .inventory-table tbody tr:nth-child(even) td.inventory-col-part {
+  background-color: #ffffcc;
+}
+
+.inventory-screen .inventory-table tbody tr:hover td.inventory-col-shelf,
+.inventory-screen .inventory-table tbody tr:hover td.inventory-col-part {
+  background-color: #cce5ff;
+}
+
+.inventory-screen .inventory-table tbody tr.selected td.inventory-col-shelf,
+.inventory-screen .inventory-table tbody tr.selected td.inventory-col-part {
+  background-color: #3399ff;
+  color: #ffffff;
+}
+
+.inventory-screen .inventory-table tbody tr.row-low-stock td.inventory-col-shelf,
+.inventory-screen .inventory-table tbody tr.row-low-stock td.inventory-col-part {
+  background-color: #ffe8e8 !important;
+}
+
+.inventory-screen .inventory-table .inventory-virtual-spacer td {
+  border: 0;
+  background: transparent;
+}
+
+@media (max-width: 767px) {
+  .inventory-screen .content-sidebar-stack {
+    max-height: 32vh;
+    -ms-flex-negative: 0;
+    flex-shrink: 0;
+  }
+
+  .inventory-screen .inventory-table .inventory-col-shelf {
+    position: static;
+    left: auto;
+  }
+
+  .inventory-screen .inventory-table .inventory-col-part {
+    left: 0;
+  }
+}
+
+@media print {
+  html.inventory-scroll-lock,
+  body.inventory-scroll-lock {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .app-layout.inventory-screen,
+  .app-layout.inventory-screen .app-layout-inner,
+  .inventory-screen .inventory-page,
+  .inventory-screen .content-main,
+  .inventory-screen .inventory-table-scroll {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .inventory-screen .inventory-table th,
+  .inventory-screen .inventory-table td,
+  .inventory-screen .inventory-table .inventory-col-shelf,
+  .inventory-screen .inventory-table .inventory-col-part {
+    position: static !important;
+    left: auto !important;
+    max-width: none !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
 }
 
 @media (max-width: 1023px) {

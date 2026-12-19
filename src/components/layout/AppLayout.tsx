@@ -13,6 +13,8 @@ type AppLayoutProps = {
   backLabel?: string;
   /** false を返すと遷移しない */
   confirmLeave?: () => boolean;
+  /** 画面ごとのレイアウト。在庫リストの画面内スクロールに使う */
+  className?: string;
 };
 
 export function AppLayout({
@@ -21,6 +23,7 @@ export function AppLayout({
   backHref = "/menu",
   backLabel = "メインメニューへ",
   confirmLeave,
+  className,
 }: AppLayoutProps) {
   const handleBackClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (confirmLeave && !confirmLeave()) {
@@ -29,7 +32,7 @@ export function AppLayout({
   };
 
   return (
-    <div className="app-layout">
+    <div className={className ? `app-layout ${className}` : "app-layout"}>
       <div className="app-layout-inner">
         {showBackToMenu && (
           <div className="mb-2">

@@ -65,6 +65,46 @@ const SMARTPASS_HEADERS = ["親品番", "型式番号", "型式名称", "標準�
 const OVERSCAN = 10;
 const INITIAL_ROWS = 36;
 
+type ScrollAnchor = {
+  productId: string | null;
+  offset: number;
+  top: number;
+  left: number;
+};
+
+function wheelDelta(delta: number, deltaMode: number): number {
+  if (deltaMode === 1) return delta * 16;
+  if (deltaMode === 2) return delta * 320;
+  return delta;
+}
+
+function captureScrollAnchor(
+  wrap: HTMLDivElement,
+  anchorRef: { current: ScrollAnchor | null }
+) {
+  const header = wrap.querySelector("thead");
+  const headerBottom =
+    header instanceof HTMLElement ? header.getBoundingClientRect().bottom : wrap.getBoundingClientRect().top;
+  const rows = wrap.querySelectorAll("tr[data-product-id]");
+  let productId: string | null = null;
+  let offset = 0;
+  for (const row of rows) {
+    if (!(row instanceof HTMLElement)) continue;
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > headerBottom + 1) {
+      productId = row.getAttribute("data-product-id");
+      offset = rect.top - headerBottom;
+      break;
+    }
+  }
+  anchorRef.current = {
+    productId,
+    offset,
+    top: wrap.scrollTop,
+    left: wrap.scrollLeft,
+  };
+}
+
 function amountText(value: number | null): string {
   if (value === null) return "";
   return formatCurrency(value);
@@ -102,9 +142,10 @@ const InventoryRow = memo(function InventoryRow({
       }}
       style={{ cursor: onSelect ? "pointer" : "default" }}
       data-inventory-row="true"
+      data-product-id={product.id}
     >
-      <td>{product.shelf_code}</td>
-      <td>{product.part_number}</td>
+      <td className="inventory-col-shelf">{product.shelf_code}</td>
+      <td className="inventory-col-part">{product.part_number}</td>
       <td>{product.supplier}</td>
       <td>{product.department}</td>
       <td>{product.name}</td>
@@ -198,9 +239,16 @@ function SortHeader({
 }) {
   const active = sort?.key === column.key;
   const marker = active ? (sort?.direction === "desc" ? " ▼" : " ▲") : "";
+  const freezeClass =
+    column.key === "shelf_code"
+      ? "inventory-col-shelf"
+      : column.key === "part_number"
+        ? "inventory-col-part"
+        : "";
+  const className = [onSort ? "inventory-sort-header" : "", freezeClass].filter(Boolean).join(" ");
   return (
     <th
-      className={onSort ? "inventory-sort-header" : undefined}
+      className={className || undefined}
       aria-sort={active ? (sort?.direction === "desc" ? "descending" : "ascending") : "none"}
       onClick={() => onSort?.(column.key)}
     >
@@ -226,11 +274,16 @@ function InventoryTableInner({
 }: InventoryTableProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const rowHeightRef = useRef(28);
+  const anchorRef = useRef<ScrollAnchor | null>(null);
+  const restoreScrollRef = useRef(false);
+  const restorePassesRef = useRef(0);
+  const updateRangeRef = useRef<() => void>(() => {});
   const [range, setRange] = useState({ start: 0, end: INITIAL_ROWS });
   const [smartpassOpen, setSmartpassOpen] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [restoreChecked, setRestoreChecked] = useState<Set<string>>(() => new Set());
   const [showExcluded, setShowExcluded] = useState(false);
+  const [restoreTick, setRestoreTick] = useState(0);
 
   const index = useMemo(() => buildSmartpassIndex(smartpassItems), [smartpassItems]);
   const candidatesByProduct = useMemo(() => {
@@ -264,11 +317,23 @@ function InventoryTableInner({
   }, [smartpassExclusions]);
 
   useLayoutEffect(() => {
-    if (smartpassOpen) return;
     const wrap = wrapRef.current;
     if (!wrap) return;
 
+    const measureShelf = () => {
+      const shelf = wrap.querySelector("th.inventory-col-shelf");
+      if (shelf instanceof HTMLElement && shelf.offsetWidth > 0) {
+        wrap.style.setProperty(
+          "--inventory-shelf-width",
+          `${Math.ceil(shelf.getBoundingClientRect().width)}px`
+        );
+      }
+    };
+
     const update = () => {
+      measureShelf();
+      if (!restoreScrollRef.current) captureScrollAnchor(wrap, anchorRef);
+      if (smartpassOpen) return;
       const sample = wrap.querySelector("tr[data-inventory-row='true']");
       if (sample instanceof HTMLElement && sample.offsetHeight > 0) {
         rowHeightRef.current = sample.offsetHeight;
@@ -286,6 +351,7 @@ function InventoryTableInner({
       const end = Math.min(products.length, start + visibleCount);
       setRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
     };
+    updateRangeRef.current = update;
 
     update();
     let frame = 0;
@@ -296,16 +362,69 @@ function InventoryTableInner({
         update();
       });
     };
+    const onWheel = (event: WheelEvent) => {
+      if (!event.shiftKey) return;
+      const delta = wheelDelta(event.deltaY !== 0 ? event.deltaY : event.deltaX, event.deltaMode);
+      if (delta === 0) return;
+      event.preventDefault();
+      wrap.scrollLeft += delta;
+    };
     window.addEventListener("scroll", onScroll, { passive: true } as AddEventListenerOptions);
     window.addEventListener("resize", onScroll);
     wrap.addEventListener("scroll", onScroll, { passive: true } as AddEventListenerOptions);
+    wrap.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
       wrap.removeEventListener("scroll", onScroll);
+      wrap.removeEventListener("wheel", onWheel);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [products, smartpassOpen]);
+  }, [products, smartpassOpen, products.length]);
+
+  const exclusionsSeenRef = useRef(smartpassExclusions);
+  useLayoutEffect(() => {
+    if (exclusionsSeenRef.current !== smartpassExclusions) {
+      exclusionsSeenRef.current = smartpassExclusions;
+      restoreScrollRef.current = true;
+    }
+  }, [smartpassExclusions]);
+
+  useLayoutEffect(() => {
+    if (!restoreScrollRef.current) return;
+    const wrap = wrapRef.current;
+    const anchor = anchorRef.current;
+    if (!wrap || !anchor) {
+      restoreScrollRef.current = false;
+      restorePassesRef.current = 0;
+      return;
+    }
+    wrap.scrollLeft = anchor.left;
+    const row = anchor.productId
+      ? wrap.querySelector(`tr[data-product-id="${anchor.productId}"]`)
+      : null;
+    if (!(row instanceof HTMLElement) && anchor.productId && restorePassesRef.current < 2) {
+      const index = products.findIndex((product) => product.id === anchor.productId);
+      if (index >= 0) {
+        restorePassesRef.current += 1;
+        wrap.scrollTop = Math.max(0, index * (rowHeightRef.current || 28));
+        updateRangeRef.current();
+        setRestoreTick((tick) => tick + 1);
+        return;
+      }
+    }
+    restoreScrollRef.current = false;
+    restorePassesRef.current = 0;
+    if (row instanceof HTMLElement) {
+      const header = wrap.querySelector("thead");
+      const headerBottom =
+        header instanceof HTMLElement ? header.getBoundingClientRect().bottom : wrap.getBoundingClientRect().top;
+      wrap.scrollTop += row.getBoundingClientRect().top - headerBottom - anchor.offset;
+    } else {
+      wrap.scrollTop = anchor.top;
+    }
+    updateRangeRef.current();
+  }, [smartpassOpen, smartpassExclusions, showExcluded, products, range.start, range.end, restoreTick]);
 
   const toggleCandidate = (productId: string, itemId: string) => {
     const key = pairKey(productId, itemId);
@@ -368,7 +487,15 @@ function InventoryTableInner({
           >
             選択した候補を除外
           </AccessButton>
-          <AccessButton variant="blue" onClick={() => setShowExcluded((open) => !open)}>
+            <AccessButton
+              variant="blue"
+              onClick={() => {
+                const wrap = wrapRef.current;
+                if (wrap) captureScrollAnchor(wrap, anchorRef);
+                restoreScrollRef.current = true;
+                setShowExcluded((open) => !open);
+              }}
+            >
             除外済みを確認（{excludedRows.length}）
           </AccessButton>
         </div>
@@ -384,7 +511,15 @@ function InventoryTableInner({
             >
               選択した候補を復元
             </AccessButton>
-            <AccessButton variant="blue" onClick={() => setShowExcluded(false)}>
+            <AccessButton
+              variant="blue"
+              onClick={() => {
+                const wrap = wrapRef.current;
+                if (wrap) captureScrollAnchor(wrap, anchorRef);
+                restoreScrollRef.current = true;
+                setShowExcluded(false);
+              }}
+            >
               閉じる
             </AccessButton>
           </div>
@@ -447,7 +582,7 @@ function InventoryTableInner({
           )}
         </div>
       )}
-      <div ref={wrapRef} className="table-scroll-wrapper access-panel flex-1">
+      <div ref={wrapRef} className="table-scroll-wrapper inventory-table-scroll access-panel flex-1">
         <table className={`access-table inventory-table${smartpassOpen ? " smartpass-open" : ""}`}>
           <thead>
             <tr>
@@ -459,7 +594,12 @@ function InventoryTableInner({
                   type="button"
                   className="smartpass-toggle-button"
                   aria-expanded={smartpassOpen}
-                  onClick={() => setSmartpassOpen((open) => !open)}
+                  onClick={() => {
+                    const wrap = wrapRef.current;
+                    if (wrap) captureScrollAnchor(wrap, anchorRef);
+                    restoreScrollRef.current = true;
+                    setSmartpassOpen((open) => !open);
+                  }}
                 >
                   {smartpassOpen ? "SmartPass ▼" : "SmartPass ▶"}
                 </button>
