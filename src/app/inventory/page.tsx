@@ -23,6 +23,12 @@ import {
   ProcessStatusBanner,
 } from "@/components/ui/ProcessStatusBanner";
 import { fetchProducts, isSupabaseConfigured } from "@/lib/supabase/client";
+import {
+  fetchSmartpassBundle,
+  saveSmartpassExclusions,
+  type SmartpassPair,
+} from "@/lib/smartpass/client";
+import type { SmartpassExclusion, SmartpassItem } from "@/lib/smartpass/catalog";
 import { performStockMovement } from "@/lib/supabase/stock-movements";
 import {
   distinctShelfCodes,
@@ -55,6 +61,23 @@ export default function InventoryPage() {
   const [showLowStockOnly, setShowLowStockOnly] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [sort, setSort] = useState<InventorySort>(null);
+  const [smartpassItems, setSmartpassItems] = useState<SmartpassItem[]>([]);
+  const [smartpassExclusions, setSmartpassExclusions] = useState<SmartpassExclusion[]>([]);
+  const [smartpassNotice, setSmartpassNotice] = useState<string | null>(null);
+  const [smartpassBusy, setSmartpassBusy] = useState(false);
+
+  const loadSmartpass = useCallback(async () => {
+    try {
+      const bundle = await fetchSmartpassBundle();
+      setSmartpassItems(bundle.items);
+      setSmartpassExclusions(bundle.exclusions);
+      setSmartpassNotice(null);
+    } catch (err) {
+      setSmartpassItems([]);
+      setSmartpassExclusions([]);
+      setSmartpassNotice(formatSupabaseError(err));
+    }
+  }, []);
 
   const loadProducts = useCallback(async () => {
     if (!isSupabaseConfigured()) {
@@ -79,7 +102,8 @@ export default function InventoryPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+    await loadSmartpass();
+  }, [loadSmartpass]);
 
   useEffect(() => {
     loadProducts();
@@ -116,6 +140,40 @@ export default function InventoryPage() {
     () => products.find((p) => p.id === selectedId) ?? null,
     [products, selectedId]
   );
+
+  const changeSmartpassExclusions = async (
+    action: "exclude" | "restore",
+    pairs: SmartpassPair[],
+    confirmMessage: string
+  ) => {
+    if (pairs.length === 0 || smartpassBusy) return;
+    if (!window.confirm(confirmMessage)) return;
+    try {
+      setSmartpassBusy(true);
+      await saveSmartpassExclusions(action, pairs);
+      await loadSmartpass();
+    } catch (err) {
+      setSmartpassNotice(formatSupabaseError(err));
+    } finally {
+      setSmartpassBusy(false);
+    }
+  };
+
+  const handleExclude = (pairs: SmartpassPair[]) => {
+    void changeSmartpassExclusions(
+      "exclude",
+      pairs,
+      `選択した${pairs.length}件を、それぞれの製品の候補から外します。\nSmartPassの元データは削除しません。\n他の製品に同じ候補が付いている場合、その製品の表示は変わりません。`
+    );
+  };
+
+  const handleRestore = (pairs: SmartpassPair[]) => {
+    void changeSmartpassExclusions(
+      "restore",
+      pairs,
+      `選択した${pairs.length}件を候補に戻します。\n他の製品の除外状態は変わりません。`
+    );
+  };
 
   const handleMovement = async (quantity: number, memo: string) => {
     if (!selectedProduct || !movementType) return;
@@ -227,10 +285,17 @@ export default function InventoryPage() {
           ) : (
             <InventoryTable
               products={filteredProducts}
+              catalogProducts={products}
               selectedId={selectedId}
               onSelect={(p) => setSelectedId(p.id)}
               sort={sort}
               onSort={handleHeaderSort}
+              smartpassItems={smartpassItems}
+              smartpassExclusions={smartpassExclusions}
+              smartpassNotice={smartpassNotice}
+              smartpassBusy={smartpassBusy}
+              onExclude={handleExclude}
+              onRestore={handleRestore}
             />
           )}
         </div>

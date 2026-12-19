@@ -2180,3 +2180,127 @@ body {
     text-overflow: clip !important;
   }
 }
+
+/* SmartPass列。薄い青で揃え、在庫の数量列とは分ける。Edge 83 でも単色だけを使う。 */
+.smartpass-toggle-button {
+  background-color: #1d4f91;
+  color: #ffffff;
+  border: 1px solid #163e73;
+  font-weight: bold;
+  font-size: 12px;
+  line-height: 1.2;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.smartpass-toggle-col,
+.smartpass-toggle-cell {
+  padding: 2px 4px;
+  text-align: center;
+  width: 1%;
+}
+
+th.smartpass-head,
+td.smartpass-cell {
+  background-color: #d6e8f8 !important;
+  color: #1a365d !important;
+}
+
+td.smartpass-amount {
+  text-align: right;
+}
+
+.smartpass-line {
+  display: block;
+  min-height: 22px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.smartpass-line + .smartpass-line {
+  border-top: 1px solid #c5d9ee;
+}
+
+.smartpass-check {
+  width: 16px;
+  height: 16px;
+  margin: 0 4px 0 0;
+  vertical-align: middle;
+}
+
+.smartpass-candidate-mark {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 3px;
+  border: 1px solid #c2410c;
+  background-color: #fff7ed;
+  color: #c2410c !important;
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 1.3;
+  vertical-align: middle;
+}
+
+.smartpass-legend {
+  margin: 0 0 6px;
+  color: #9a3412;
+  font-size: 12px;
+}
+
+.smartpass-toolbar {
+  margin: 4px 0 6px;
+}
+
+.smartpass-toolbar .btn-access {
+  margin: 0 6px 4px 0;
+}
+
+.smartpass-notice {
+  margin: 0 0 6px;
+  color: #8a1c1c;
+  font-size: 13px;
+}
+
+.smartpass-excluded {
+  margin-bottom: 8px;
+  padding: 8px;
+}
+
+.smartpass-excluded-empty {
+  margin: 0;
+  font-size: 13px;
+}
+
+.table-scroll-wrapper .access-table.smartpass-open {
+  min-width: 1480px;
+}
+
+.smartpass-excluded-scroll {
+  overflow: auto;
+  max-width: 100%;
+  max-height: 240px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.smartpass-excluded-table {
+  min-width: 760px;
+}
+
+@media (max-width: 1023px) {
+  .smartpass-toggle-button {
+    min-height: 40px;
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+
+  .smartpass-check {
+    width: 22px;
+    height: 22px;
+  }
+
+  .smartpass-line {
+    min-height: 28px;
+    line-height: 28px;
+  }
+}

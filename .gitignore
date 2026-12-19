@@ -47,6 +47,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# SmartPassの受注CSV原本はリポジトリに置かない
+ZReceiveOrder*.csv
+
 # 社内データ（製品マスタ・テストログ・分析メモ等）は公開リポジトリに含めない
 /data/
 /analysis_queries.txt
