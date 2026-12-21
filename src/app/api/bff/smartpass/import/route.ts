@@ -6,6 +6,7 @@ import {
 } from "@/lib/smartpass/catalog-store";
 import {
   canStartSmartpassCsvImport,
+  orderAmountFromStandard,
   planSmartpassCsvImport,
   readSmartpassCsvImportCommit,
   SMARTPASS_CSV_MAX_PAYLOAD_BYTES,
@@ -81,6 +82,22 @@ export async function POST(request: Request) {
     extract: parsed.extract,
     catalog: catalog.rows,
   });
+  if (
+    parsed.extract.amountOrigin === "item-history" &&
+    plan.writeRows.some((row) => {
+      if (row.standard_amount === null || row.order_amount === null) return true;
+      const expected = orderAmountFromStandard(row.standard_amount);
+      return expected === null || Math.abs(expected - row.order_amount) >= 0.001;
+    })
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "発注金額が標準金額の75%と一致しないため、取り込みを止めています。在庫の品番・数量・金額は変更していません。",
+      },
+      { status: 409 }
+    );
+  }
   if (!canStartSmartpassCsvImport(plan)) {
     return NextResponse.json(
       {

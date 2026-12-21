@@ -18,10 +18,19 @@ export type SmartpassCsvPreview = {
   conflictCount: number;
   hasStandardAmountColumn: boolean;
   hasOrderAmountColumn: boolean;
+  amountOrigin: "columns" | "item-history";
+  unmatchedCount: number;
+  matchedParentCount: number;
+  unchangedCount: number;
+  missingAmountCount: number;
+  parentMatchCount: number;
+  partMatchCount: number;
   errors: SmartpassCsvIssue[];
   conflicts: SmartpassCsvExtractedRow[];
+  unmatched: SmartpassCsvExtractedRow[];
   preview: SmartpassCsvExtractedRow[];
   updates: SmartpassCsvAmountChange[];
+  unchanged: SmartpassCsvAmountChange[];
   catalogStamp: string;
 };
 

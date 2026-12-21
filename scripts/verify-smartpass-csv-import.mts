@@ -14,6 +14,7 @@ const {
   canStartSmartpassCsvImport,
   assertSmartpassCsvPayloadSize,
   readSmartpassCsvImportCommit,
+  readSmartpassCsvImportRequest,
 } = await import("../src/lib/smartpass/csv-import.ts");
 
 let failed = 0;
@@ -185,6 +186,242 @@ try {
   commitRejected = true;
 }
 assert(commitRejected, "エラー件数がある直接呼び出しを拒否する");
+
+const exactScale = extractSmartpassCsv(
+  csv([
+    "親品番,型式番号,型式名称,標準金額,発注金額",
+    "00123,AB-01,部品A,0.0000,0.00",
+    "00456,EF-03,部品C,1.2300,1.23",
+    "00789,GH-04,部品D,1.001,1.00",
+  ])
+);
+assert(exactScale.rows[0]?.standard_amounts[0] === 0, "0.0000は0円として受け付ける");
+assert(exactScale.rows[1]?.standard_amounts[0] === 1.23, "末尾の0を除いて小数第2位なら受け付ける");
+assert(exactScale.errorCount === 1, "小数第3位の有効数字はエラーにする");
+assert(
+  exactScale.errors[0]?.message.includes("小数第3位"),
+  "丸めない理由を表示する"
+);
+assert(exactScale.rows.length === 2, "桁数エラーの行は登録対象にしない");
+
+const history = extractSmartpassCsv(
+  csv([
+    "行番号,部品番号,部品名称,在庫数,標準単価,親品番",
+    '"#1","01013613#24","ﾊﾟｯｷﾝ","46","1,330","01013613#24"',
+    '"#2","01013613#24","別名","99","1,330","01013613#24"',
+    '"#3","NEW-1","M,新規","1","100","NEW-1"',
+    '"#4","P-1","部品","1","0.0000","P-1"',
+    '"#5","P-2","部品","1","0.01","P-2"',
+  ])
+);
+assert(history.amountOrigin === "item-history", "単価履歴を判別する");
+assert(history.rows[0]?.standard_amounts[0] === 1330, "標準単価のカンマを読む");
+assert(history.rows[0]?.order_amounts[0] === 997.5, "発注金額を標準単価の75%にする");
+assert(history.rows[0]?.model_number === "01013613#24", "部品番号の記号を残す");
+assert(history.rows[2]?.model_name === "M,新規", "部品名称のカンマを残す");
+assert(history.rows.some((row) => row.parent_part_number === "P-1" && row.standard_amounts[0] === 0), "単価履歴の0.0000を0円にする");
+assert(history.errorCount === 1, "75%が小数第2位に収まらない行はエラー");
+assert(!history.rows.some((row) => row.parent_part_number === "P-2"), "計算できない行は金額にしない");
+assert(!JSON.stringify(history).includes("46"), "在庫数は読み込まない");
+
+const historyPlan = planSmartpassCsvImport({
+  filename: "ItemHistory.csv",
+  extract: history,
+  catalog: [
+    {
+      parent_part_number: "01013613#24",
+      model_number: "01013613#24",
+      model_name: "ﾊﾟｯｷﾝ",
+      standard_amount: null,
+      order_amount: null,
+    },
+    {
+      parent_part_number: "01013613#24",
+      model_number: "OTHER",
+      model_name: "カタログ別名",
+      standard_amount: 100,
+      order_amount: 80,
+    },
+    {
+      parent_part_number: "P-1",
+      model_number: "別型式",
+      model_name: "既存名称",
+      standard_amount: 5,
+      order_amount: 4,
+    },
+  ],
+});
+assert(historyPlan.newCount === 0, "単価履歴は新規型式を登録しない");
+assert(historyPlan.amountUpdateCount === 3, "同じ親品番の既存型式を更新する");
+assert(historyPlan.updates[0]?.after_standard_amount === 1330, "変更後の標準金額を出す");
+assert(historyPlan.updates[0]?.after_order_amount === 997.5, "変更後の発注金額を出す");
+assert(historyPlan.updates[0]?.before_standard_amount === null, "変更前の標準金額を出す");
+assert(historyPlan.unmatchedCount === 1, "カタログに無い親品番を報告する");
+assert(historyPlan.unmatched[0]?.parent_part_number === "NEW-1", "未一致の親品番を残す");
+assert(
+  historyPlan.writeRows.every((row) => row.model_name !== "M,新規"),
+  "単価履歴の名称では新しい行を作らない"
+);
+assert(!canStartSmartpassCsvImport(historyPlan), "計算エラーがある単価履歴は開始しない");
+
+const historyConflict = planSmartpassCsvImport({
+  filename: "conflict-history.csv",
+  extract: extractSmartpassCsv(
+    csv([
+      "行番号,部品番号,部品名称,在庫数,標準単価,親品番",
+      "1,PART-A,名称A,1,100,PARENT",
+      "2,PART-B,名称B,1,200,PARENT",
+    ])
+  ),
+  catalog: [
+    {
+      parent_part_number: "PARENT",
+      model_number: "ALIAS",
+      model_name: "既存",
+      standard_amount: null,
+      order_amount: null,
+    },
+  ],
+});
+assert(historyConflict.conflictCount === 1, "親品番の中で単価が違うと競合にする");
+assert(historyConflict.writeRows.length === 0, "競合した親品番は更新しない");
+
+const sameHistory = planSmartpassCsvImport({
+  filename: "same.csv",
+  extract: extractSmartpassCsv(
+    csv([
+      "行番号,部品番号,部品名称,在庫数,標準単価,親品番",
+      "1,01013613#24,ﾊﾟｯｷﾝ,46,\"1,330\",01013613#24",
+    ])
+  ),
+  catalog: [
+    {
+      parent_part_number: "01013613#24",
+      model_number: "01013613#24",
+      model_name: "ﾊﾟｯｷﾝ",
+      standard_amount: 1330,
+      order_amount: 997.5,
+    },
+  ],
+});
+assert(sameHistory.amountUpdateCount === 0, "同じ金額は更新しない");
+assert(sameHistory.registeredCount === 1, "既存の親品番は登録済みとして数える");
+assert(sameHistory.newCount === 0, "一致した単価履歴も新規にしない");
+assert(sameHistory.unchangedCount === 1, "同じ金額は変更なしに数える");
+assert(sameHistory.matchedParentCount === 1, "該当親品番を数える");
+
+const partMatch = planSmartpassCsvImport({
+  filename: "part.csv",
+  extract: extractSmartpassCsv(
+    csv([
+      "行番号,部品番号,部品名称,在庫数,標準単価,親品番",
+      "1,P-EA05-518#02,部品,0,0.00,1000070556",
+    ])
+  ),
+  catalog: [
+    {
+      parent_part_number: "1000070556",
+      model_number: "1000070556",
+      model_name: "親の型式",
+      standard_amount: null,
+      order_amount: null,
+    },
+    {
+      parent_part_number: "P-EA05-518#02",
+      model_number: "P-EA05-518#02",
+      model_name: "ﾕﾒﾝｹｲ",
+      standard_amount: null,
+      order_amount: null,
+    },
+    {
+      parent_part_number: "P-EA05-518#02",
+      model_number: "PEA05518#02",
+      model_name: "ﾕﾒﾝｹｲ,P-EA05-518#02",
+      standard_amount: null,
+      order_amount: null,
+    },
+  ],
+});
+assert(partMatch.amountUpdateCount === 3, "親品番一致と部品番号一致の既存明細を更新する");
+assert(partMatch.parentMatchCount === 1, "親品番一致の明細を分ける");
+assert(partMatch.partMatchCount === 2, "部品番号一致の明細を分ける");
+assert(partMatch.updates.every((row) => row.after_standard_amount === 0), "0円を更新後に出す");
+assert(
+  partMatch.updates.filter((row) => row.match_kind === "part").length === 2,
+  "部品番号一致をプレビューで区別する"
+);
+assert(partMatch.newCount === 0, "部品番号一致でも新規登録しない");
+
+const priceClash = planSmartpassCsvImport({
+  filename: "clash.csv",
+  extract: extractSmartpassCsv(
+    csv([
+      "行番号,部品番号,部品名称,在庫数,標準単価,親品番",
+      "1,PARENT,親,1,100,PARENT",
+      "2,PARENT,別親の部品,1,200,OTHER",
+    ])
+  ),
+  catalog: [
+    {
+      parent_part_number: "PARENT",
+      model_number: "PARENT",
+      model_name: "既存",
+      standard_amount: 50,
+      order_amount: 40,
+    },
+  ],
+});
+assert(priceClash.conflictCount === 1, "親品番一致と部品番号一致の金額が違うと競合にする");
+assert(priceClash.writeRows.length === 0, "金額が食い違う親品番は更新しない");
+
+const blankPrice = planSmartpassCsvImport({
+  filename: "blank.csv",
+  extract: extractSmartpassCsv(
+    csv([
+      "行番号,部品番号,部品名称,在庫数,標準単価,親品番",
+      "1,01013613#24,ﾊﾟｯｷﾝ,46,,01013613#24",
+    ])
+  ),
+  catalog: [
+    {
+      parent_part_number: "01013613#24",
+      model_number: "01013613#24",
+      model_name: "ﾊﾟｯｷﾝ",
+      standard_amount: 1330,
+      order_amount: 997.5,
+    },
+  ],
+});
+assert(blankPrice.missingAmountCount === 1, "空欄の標準単価を金額未取得にする");
+assert(blankPrice.writeRows.length === 0, "空欄では既存金額を上書きしない");
+assert(blankPrice.errorCount === 0, "空欄だけでは読み込み全体をエラーにしない");
+
+let ratioRejected = false;
+try {
+  readSmartpassCsvImportRequest({
+    filename: "bad-ratio.csv",
+    sourceRows: 1,
+    skippedBlank: 0,
+    duplicateCount: 0,
+    errorCount: 0,
+    errors: [],
+    hasStandardAmountColumn: true,
+    hasOrderAmountColumn: true,
+    amountOrigin: "item-history",
+    rows: [
+      {
+        parent_part_number: "01013613#24",
+        model_number: "01013613#24",
+        model_name: "ﾊﾟｯｷﾝ",
+        standard_amounts: [1330],
+        order_amounts: [1000],
+      },
+    ],
+  });
+} catch {
+  ratioRejected = true;
+}
+assert(ratioRejected, "サーバーは75%でない発注金額を拒否する");
 
 const bom = new Uint8Array([
   0xef,
