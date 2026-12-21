@@ -47,13 +47,40 @@ type ChatDb = ReturnType<typeof createSupabaseAdmin>;
 const MESSAGE_SELECT =
   "id,body,image_path,sender_device_id,sender_name,sender_line,shared_device,quote_message_id,request_status,created_at";
 
+/** 対応状況が付いている投稿を、件数上限で落とさず読む。 */
+async function loadStatusRows(
+  supabase: ChatDb
+): Promise<{ id: string; request_status: string | null }[]> {
+  const pageSize = 1000;
+  const rows: { id: string; request_status: string | null }[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("support_chat_messages")
+      .select("id,request_status")
+      .is("deleted_at", null)
+      .not("request_status", "is", null)
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(error.message);
+    const page = data ?? [];
+    for (const row of page) {
+      rows.push({
+        id: String(row.id),
+        request_status: (row.request_status as string | null) ?? null,
+      });
+    }
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}
+
 /** 本文を読まずに変化の有無だけ見る。 */
 async function chatSignature(supabase: ChatDb): Promise<{
   sig: string;
   recent: { id: string }[];
   requests: { id: string; request_status: string | null }[];
 }> {
-  const [latestRes, deletedRes, reactionRes, recentRes, reactionCountRes, readRes, requestRes] = await Promise.all([
+  const [latestRes, deletedRes, reactionRes, recentRes, reactionCountRes, readRes, requests] = await Promise.all([
     supabase
       .from("support_chat_messages")
       .select("created_at")
@@ -87,19 +114,9 @@ async function chatSignature(supabase: ChatDb): Promise<{
       .order("last_read_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    supabase
-      .from("support_chat_messages")
-      .select("id,request_status")
-      .is("deleted_at", null)
-      .not("request_status", "is", null)
-      .order("id", { ascending: true })
-      .limit(1000),
+    loadStatusRows(supabase),
   ]);
   const recent = (recentRes.data ?? []).map((row) => ({ id: String(row.id) }));
-  const requests = (requestRes.data ?? []).map((row) => ({
-    id: String(row.id),
-    request_status: (row.request_status as string | null) ?? null,
-  }));
   const sig = [
     latestRes.data?.created_at ?? "",
     deletedRes.data?.deleted_at ?? "",
@@ -157,6 +174,7 @@ async function loadChanges(
     messages,
     removedIds: (removed ?? []).map((row) => String(row.id)),
     patches: requests,
+    statusSnapshot: true,
     reactionIds,
     reactions: reactions ?? [],
     quotes: quotes ?? [],
@@ -344,10 +362,21 @@ export async function POST(request: Request) {
         .select("device_id")
         .eq("device_id", device.id)
         .maybeSingle();
-      if (!op) return json(403, { error: "SE対応の切替権限がありません。" });
-      const status = String(body.status ?? "");
+      if (!op || device.status !== "active") {
+        return json(403, { error: "SE対応の切替権限がありません。" });
+      }
       const id = String(body.id ?? "");
-      if (!STATUSES.has(status) || !id) return json(400, { error: "状態を確認してください。" });
+      const status = body.status === null || body.status === "" ? null : String(body.status ?? "");
+      if (!id || (status !== null && !STATUSES.has(status))) {
+        return json(400, { error: "状態を確認してください。" });
+      }
+      const { data: row } = await supabase
+        .from("support_chat_messages")
+        .select("id")
+        .eq("id", id)
+        .is("deleted_at", null)
+        .maybeSingle();
+      if (!row) return json(404, { error: "投稿が見つかりません。" });
       const { error } = await supabase
         .from("support_chat_messages")
         .update({ request_status: status })

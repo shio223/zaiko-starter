@@ -22,6 +22,8 @@ export function mergeChatMessages<T extends MergeMessage>(
     messages?: T[];
     removedIds?: string[];
     patches?: { id: string; request_status: T["request_status"] }[];
+    /** 差分の patches が、いま付いている対応状況の全件なら、一覧に無い投稿は未設定へ戻す。 */
+    statusSnapshot?: boolean;
   }
 ): T[] {
   const removed = new Set(input.removedIds ?? []);
@@ -33,11 +35,17 @@ export function mergeChatMessages<T extends MergeMessage>(
     return false;
   });
   next = next.map((row) => {
-    if (!patches.has(row.id)) return row;
-    const status = patches.get(row.id) ?? null;
-    if (status === row.request_status) return row;
-    changed = true;
-    return { ...row, request_status: status };
+    if (patches.has(row.id)) {
+      const status = patches.get(row.id) ?? null;
+      if (status === row.request_status) return row;
+      changed = true;
+      return { ...row, request_status: status };
+    }
+    if (input.statusSnapshot && row.request_status != null) {
+      changed = true;
+      return { ...row, request_status: null };
+    }
+    return row;
   });
   const seen = new Set(next.map((row) => row.id));
   const added: T[] = [];

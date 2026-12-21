@@ -31,6 +31,18 @@ const UTIL_BTN =
 const TAB_BTN =
   "inline-flex min-h-8 min-w-0 flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-0.5 text-[10px] font-bold leading-tight sm:min-h-12 sm:rounded-xl sm:px-2 sm:text-sm md:min-h-16 md:px-4 md:text-2xl";
 
+/** 保留工事ボタンの左上に出す補足。ボタン本体の名称と配置は変えない */
+function HeldWorksReceivedLabel({ className = "" }: { className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute left-px top-0 text-[5px] font-bold leading-none sm:left-0.5 sm:top-px sm:text-[8px] md:left-1 md:top-0.5 md:text-[10px] ${className}`}
+    >
+      受注済み
+    </span>
+  );
+}
+
 function CameraNavIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 shrink-0 sm:h-5 sm:w-5 md:h-7 md:w-7">
@@ -123,7 +135,8 @@ function LockedDisplayShell({
             </Link>
           );
         })}
-          <button type="button" onClick={onOpenHeld} className={`${TAB_BTN} border-2 border-slate-400 bg-white text-slate-800`}>
+          <button type="button" onClick={onOpenHeld} className={`${TAB_BTN} relative border-2 border-slate-400 bg-white text-slate-800`}>
+            <HeldWorksReceivedLabel className="text-slate-600" />
             保留工事
           </button>
         </div>
@@ -213,8 +226,9 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={() => setHeldOpen(true)}
-            className="min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-800"
+            className="relative min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-800"
           >
+            <HeldWorksReceivedLabel className="text-slate-600" />
             保留工事
           </button>
         </div>
@@ -270,8 +284,9 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => setHeldOpen(true)}
-              className={`${UTIL_BTN} border-amber-700 bg-amber-50 text-amber-950 hover:bg-amber-100`}
+              className={`${UTIL_BTN} relative border-amber-700 bg-amber-50 text-amber-950 hover:bg-amber-100`}
             >
+              <HeldWorksReceivedLabel className="text-amber-800" />
               保留工事
             </button>
           </div>

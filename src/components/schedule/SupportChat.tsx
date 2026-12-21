@@ -30,12 +30,24 @@ const PRESENCE_POLL_MS = 30_000;
 const STATUS_LABEL: Record<"open" | "doing" | "done", string> = {
   open: "未対応",
   doing: "対応中",
-  done: "完了",
+  done: "対応完了",
 };
-const STATUS_TONE: Record<"open" | "doing" | "done", { on: string; off: string }> = {
-  open: { on: "border-red-700 bg-red-600 text-white", off: "border-red-600 bg-white text-red-700" },
-  doing: { on: "border-orange-600 bg-orange-500 text-white", off: "border-orange-500 bg-white text-orange-800" },
-  done: { on: "border-green-700 bg-green-600 text-white", off: "border-green-700 bg-white text-green-800" },
+const STATUS_TONE: Record<"open" | "doing" | "done", { on: string; off: string; label: string }> = {
+  open: {
+    on: "border-red-700 bg-red-600 text-white",
+    off: "border-red-600 bg-white text-red-700",
+    label: "border-red-700 bg-red-600 text-white",
+  },
+  doing: {
+    on: "border-orange-600 bg-orange-500 text-white",
+    off: "border-orange-500 bg-white text-orange-800",
+    label: "border-orange-600 bg-orange-500 text-white",
+  },
+  done: {
+    on: "border-green-700 bg-green-600 text-white",
+    off: "border-green-700 bg-white text-green-800",
+    label: "border-green-700 bg-green-600 text-white",
+  },
 };
 
 function ChatSpinner({ className }: { className: string }) {
@@ -211,6 +223,9 @@ function SupportChatPanel({
   const loadingOlder = useRef(false);
   const pollQueued = useRef(false);
   const sendingRef = useRef(false);
+  const statusScrollRef = useRef<number | null>(null);
+  const pendingStatusRef = useRef(new Map<string, ChatMessage["request_status"]>());
+  const statusGenRef = useRef(new Map<string, number>());
   const tail = useRef(Promise.resolve());
   const availableRef = useRef(initialAvailable);
   const confirmedRef = useRef(initialAvailable);
@@ -270,14 +285,26 @@ function SupportChatPanel({
     messages?: ChatMessage[];
     removedIds?: string[];
     patches?: { id: string; request_status: ChatMessage["request_status"] }[];
+    statusSnapshot?: boolean;
     reactionIds?: string[];
     reactions?: Reaction[];
     quotes?: QuoteRow[];
     reads?: ReadRow[];
   }) => {
     setMessages((current) => {
-      const next = mergeChatMessages(current, body);
-      if (next !== current) rememberCursor(next);
+      let next = mergeChatMessages(current, {
+        ...body,
+        statusSnapshot: body.statusSnapshot === true,
+      });
+      pendingStatusRef.current.forEach((status, id) => {
+        next = mergeChatMessages(next, { patches: [{ id, request_status: status }] });
+      });
+      if (next !== current) {
+        const sameOrder =
+          next.length === current.length && next.every((row, index) => row.id === current[index]?.id);
+        if (sameOrder) statusScrollRef.current = listRef.current?.scrollTop ?? 0;
+        else rememberCursor(next);
+      }
       return next;
     });
     if (body.reactionIds && body.reactionIds.length > 0) {
@@ -344,6 +371,7 @@ function SupportChatPanel({
       messages?: ChatMessage[];
       removedIds?: string[];
       patches?: { id: string; request_status: ChatMessage["request_status"] }[];
+      statusSnapshot?: boolean;
       reactionIds?: string[];
       reactions?: Reaction[];
       quotes?: QuoteRow[];
@@ -482,6 +510,11 @@ function SupportChatPanel({
       node.scrollTop = node.scrollHeight - anchor.height + anchor.top;
       return;
     }
+    if (statusScrollRef.current != null) {
+      node.scrollTop = statusScrollRef.current;
+      statusScrollRef.current = null;
+      return;
+    }
     if (stickRef.current) node.scrollTop = node.scrollHeight;
   }, [messages]);
 
@@ -572,22 +605,47 @@ function SupportChatPanel({
     });
   };
 
-  const changeStatus = (message: ChatMessage, status: "open" | "doing" | "done") => {
-    if (!isOperator || message.request_status === status) return;
+  const applyLocalStatus = (id: string, status: ChatMessage["request_status"]) => {
+    setMessages((current) => {
+      const next = mergeChatMessages(current, { patches: [{ id, request_status: status }] });
+      if (next !== current) statusScrollRef.current = listRef.current?.scrollTop ?? 0;
+      return next;
+    });
+  };
+
+  const changeStatus = (message: ChatMessage, status: ChatMessage["request_status"]) => {
+    if (!isOperator || !canPost || message.request_status === status) return;
+    const previous = message.request_status;
+    const gen = (statusGenRef.current.get(message.id) ?? 0) + 1;
+    statusGenRef.current.set(message.id, gen);
+    pendingStatusRef.current.set(message.id, status);
     setError(null);
+    applyLocalStatus(message.id, status);
     void enqueue(async () => {
-      const res = await authedFetch("/api/bff/support-chat", {
-        method: "POST",
-        body: JSON.stringify({ action: "status", id: message.id, status }),
-      });
-      const result = await readJson<{ error?: string }>(res);
-      if (!res.ok) {
-        setError(result.error || "対応状況を保存できません。");
-        return;
+      try {
+        const res = await authedFetch("/api/bff/support-chat", {
+          method: "POST",
+          body: JSON.stringify({ action: "status", id: message.id, status }),
+        });
+        const result = await readJson<{ error?: string }>(res);
+        if (!res.ok) {
+          if (statusGenRef.current.get(message.id) === gen) {
+            pendingStatusRef.current.delete(message.id);
+            applyLocalStatus(message.id, previous);
+            setError(result.error || "対応状況を保存できません。");
+          }
+          return;
+        }
+        if (statusGenRef.current.get(message.id) === gen) {
+          pendingStatusRef.current.delete(message.id);
+        }
+      } catch {
+        if (statusGenRef.current.get(message.id) === gen) {
+          pendingStatusRef.current.delete(message.id);
+          applyLocalStatus(message.id, previous);
+          setError("対応状況を保存できません。");
+        }
       }
-      setMessages((current) =>
-        mergeChatMessages(current, { patches: [{ id: message.id, request_status: status }] })
-      );
     });
   };
 
@@ -763,71 +821,69 @@ function SupportChatPanel({
                   </p>
                 )}
                 <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                  <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm ${mine ? "bg-[#95ec69]" : "bg-white"}`}>
-                    <p className="text-xs font-bold text-slate-700">
-                      {message.sender_name}
-                      {message.sender_line ? `（内線${message.sender_line}）` : ""}
-                      {message.shared_device ? " ・共用端末" : ""}
-                    </p>
-                    {quoted && (
-                      <p className="my-1 rounded bg-black/5 px-2 py-1 text-xs text-slate-600">
-                        {quoted.deleted_at ? "引用元は削除されました" : `${quoted.sender_name}: ${quoted.body}`}
+                  <div className={`flex max-w-[80%] flex-col ${mine ? "items-end" : "items-start"}`}>
+                    <div className={`w-full rounded-2xl px-3 py-2 text-sm ${mine ? "bg-[#95ec69]" : "bg-white"}`}>
+                      <p className="text-xs font-bold text-slate-700">
+                        {message.sender_name}
+                        {message.sender_line ? `（内線${message.sender_line}）` : ""}
+                        {message.shared_device ? " ・共用端末" : ""}
                       </p>
-                    )}
-                    {message.body && <p className="whitespace-pre-wrap break-words">{message.body}</p>}
-                    {message.image_path && <ChatPhoto path={message.image_path} onOpen={openPhoto} />}
+                      {quoted && (
+                        <p className="my-1 rounded bg-black/5 px-2 py-1 text-xs text-slate-600">
+                          {quoted.deleted_at ? "引用元は削除されました" : `${quoted.sender_name}: ${quoted.body}`}
+                        </p>
+                      )}
+                      {message.body && <p className="whitespace-pre-wrap break-words">{message.body}</p>}
+                      {message.image_path && <ChatPhoto path={message.image_path} onOpen={openPhoto} />}
+                      <p className="mt-1 text-right text-[11px] text-slate-600">
+                        {formatChatTime(message.created_at)}
+                        {readCount > 0 ? ` 既読${readCount}` : ""}
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {reactionCounts.map((row) => (
+                          <span key={row.emoji} className="rounded-full bg-black/5 px-1 text-xs">
+                            {row.emoji}
+                            {row.count}
+                          </span>
+                        ))}
+                        {canPost &&
+                          EMOJIS.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className="rounded bg-black/5 px-1 text-xs"
+                              onClick={() => toggleReaction(message.id, emoji)}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        {canPost && (
+                          <button type="button" className="text-xs font-bold text-slate-700" onClick={() => setQuote(message)}>
+                            引用
+                          </button>
+                        )}
+                        {(mine || canModerate) && canPost && (
+                          <button
+                            type="button"
+                            className="text-xs font-bold text-red-700"
+                            onClick={() => removeMessage(message.id)}
+                          >
+                            削除
+                          </button>
+                        )}
+                      </div>
+                    </div>
                     {message.request_status && (
                       <p
-                        className={`mt-1 text-xs font-bold ${
-                          message.request_status === "open"
-                            ? "text-red-700"
-                            : message.request_status === "doing"
-                              ? "text-orange-700"
-                              : "text-green-800"
+                        className={`mt-1 inline-block rounded-md border-2 px-2 py-0.5 text-xs font-bold ${
+                          STATUS_TONE[message.request_status].label
                         }`}
                       >
-                        修正依頼: {STATUS_LABEL[message.request_status]}
+                        {STATUS_LABEL[message.request_status]}
                       </p>
                     )}
-                    <p className="mt-1 text-right text-[11px] text-slate-600">
-                      {formatChatTime(message.created_at)}
-                      {readCount > 0 ? ` 既読${readCount}` : ""}
-                    </p>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {reactionCounts.map((row) => (
-                        <span key={row.emoji} className="rounded-full bg-black/5 px-1 text-xs">
-                          {row.emoji}
-                          {row.count}
-                        </span>
-                      ))}
-                      {canPost &&
-                        EMOJIS.map((emoji) => (
-                          <button
-                            key={emoji}
-                            type="button"
-                            className="rounded bg-black/5 px-1 text-xs"
-                            onClick={() => toggleReaction(message.id, emoji)}
-                          >
-                            {emoji}
-                          </button>
-                        ))}
-                      {canPost && (
-                        <button type="button" className="text-xs font-bold text-slate-700" onClick={() => setQuote(message)}>
-                          引用
-                        </button>
-                      )}
-                      {(mine || canModerate) && canPost && (
-                        <button
-                          type="button"
-                          className="text-xs font-bold text-red-700"
-                          onClick={() => removeMessage(message.id)}
-                        >
-                          削除
-                        </button>
-                      )}
-                    </div>
-                    {isOperator && message.request_status && (
-                      <div className="mt-2 flex flex-wrap gap-1">
+                    {isOperator && canPost && (
+                      <div className="mt-1 flex flex-wrap gap-1">
                         {(["open", "doing", "done"] as const).map((status) => {
                           const selected = message.request_status === status;
                           return (
@@ -836,7 +892,7 @@ function SupportChatPanel({
                               type="button"
                               aria-pressed={selected}
                               onClick={() => changeStatus(message, status)}
-                              className={`min-h-11 min-w-[4.5rem] rounded-lg border-2 px-3 py-1 text-sm font-bold ${
+                              className={`min-h-11 min-w-[4.5rem] rounded-lg border-2 px-2 py-1 text-xs font-bold sm:px-3 sm:text-sm ${
                                 selected ? STATUS_TONE[status].on : STATUS_TONE[status].off
                               }`}
                             >
@@ -845,6 +901,15 @@ function SupportChatPanel({
                             </button>
                           );
                         })}
+                        {message.request_status && (
+                          <button
+                            type="button"
+                            onClick={() => changeStatus(message, null)}
+                            className="min-h-11 rounded-lg border-2 border-slate-500 bg-white px-2 py-1 text-xs font-bold text-slate-800 sm:px-3 sm:text-sm"
+                          >
+                            解除
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
