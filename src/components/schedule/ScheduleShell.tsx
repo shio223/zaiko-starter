@@ -32,11 +32,20 @@ const TAB_BTN =
   "inline-flex min-h-8 min-w-0 flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-0.5 text-[10px] font-bold leading-tight sm:min-h-12 sm:rounded-xl sm:px-2 sm:text-sm md:min-h-16 md:px-4 md:text-2xl";
 
 /** 保留工事ボタンの左上に出す補足。ボタン本体の名称と配置は変えない */
-function HeldWorksReceivedLabel({ className = "" }: { className?: string }) {
+function HeldWorksReceivedLabel({
+  className = "",
+  compact = false,
+}: {
+  className?: string;
+  compact?: boolean;
+}) {
+  const size = compact
+    ? "left-0.5 top-0 text-[6px] sm:left-1 sm:top-0 sm:text-[11px] md:left-1.5 md:top-px md:text-[11px]"
+    : "left-0.5 top-0 text-[6px] sm:left-1 sm:top-0 sm:text-[11px] md:left-1.5 md:top-px md:text-[13px]";
   return (
     <span
       aria-hidden="true"
-      className={`pointer-events-none absolute left-px top-0 text-[5px] font-bold leading-none sm:left-0.5 sm:top-px sm:text-[8px] md:left-1 md:top-0.5 md:text-[10px] ${className}`}
+      className={`pointer-events-none absolute font-bold leading-none ${size} ${className}`}
     >
       受注済み
     </span>
@@ -228,7 +237,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             onClick={() => setHeldOpen(true)}
             className="relative min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-800"
           >
-            <HeldWorksReceivedLabel className="text-slate-600" />
+            <HeldWorksReceivedLabel compact className="text-slate-600" />
             保留工事
           </button>
         </div>
