@@ -821,6 +821,13 @@ function readExtractedRow(raw: unknown): SmartpassCsvExtractedRow {
   };
 }
 
+/** 手入力とCSVで同じ金額規則を使う。空欄、0円、小数第2位までを受け付ける。 */
+export function parseSmartpassAmountInput(
+  raw: string
+): { kind: "blank" } | { kind: "value"; value: number } | { kind: "error"; reason: "format" | "scale" } {
+  return readAmountCell(raw);
+}
+
 function readAmountCell(
   raw: string | null
 ):

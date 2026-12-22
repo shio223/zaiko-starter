@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Product } from "@/lib/types/product";
 import { isBelowReorderPoint } from "@/lib/types/product";
 import {
@@ -24,10 +24,17 @@ import {
   isSmartpassPrioritySupplier,
   smartpassCandidateTitle,
   smartpassCandidatesForPart,
+  withManualSmartpassLinks,
   type SmartpassCandidate,
   type SmartpassExclusion,
   type SmartpassItem,
+  type SmartpassManualLink,
 } from "@/lib/smartpass/catalog";
+import {
+  orderAmountFromStandard,
+  parseSmartpassAmountInput,
+} from "@/lib/smartpass/csv-import";
+import { SMARTPASS_MANUAL_CONFLICT } from "@/lib/smartpass/manual-edit";
 
 type InventoryTableProps = {
   products: Product[];
@@ -38,10 +45,76 @@ type InventoryTableProps = {
   onSort?: (key: InventorySortKey) => void;
   smartpassItems: SmartpassItem[];
   smartpassExclusions: SmartpassExclusion[];
+  smartpassManualLinks: SmartpassManualLink[];
   smartpassNotice: string | null;
   smartpassBusy?: boolean;
+  smartpassAdmin?: boolean;
   onExclude: (pairs: SmartpassPair[]) => void;
   onRestore: (pairs: SmartpassPair[]) => void;
+  onSaveSmartpass: (input: {
+    productId: string;
+    itemId: string | null;
+    parentPartNumber: string;
+    modelNumber: string;
+    modelName: string;
+    standardAmount: string;
+    expectedUpdatedAt: string | null;
+    expectedExistingItemId: string | null;
+    expectedParentPartNumber: string;
+    expectedModelNumber: string;
+    expectedModelName: string;
+    expectedStandardAmount: string;
+    expectedOrderAmount: string;
+    expectedSiblings: Array<{
+      id: string;
+      updatedAt: string;
+      standardAmount: string;
+      orderAmount: string;
+    }>;
+    expectedAmountItemCount: number;
+    expectedLinkedCount: number;
+    expectedManualLinkCount: number;
+  }) => Promise<void>;
+};
+
+type SmartpassBaselineItem = {
+  id: string;
+  parent: string;
+  model: string;
+  name: string;
+  updatedAt: string;
+  standard: string;
+  order: string;
+};
+
+type SmartpassDraft = {
+  productId: string;
+  itemId: string | null;
+  parent: string;
+  model: string;
+  name: string;
+  standard: string;
+  focus: "parent" | "model" | "name" | "standard";
+  expectedUpdatedAt: string | null;
+  expectedExistingItemId: string | null;
+  expectedParentPartNumber: string;
+  expectedModelNumber: string;
+  expectedModelName: string;
+  expectedStandardAmount: string;
+  expectedOrderAmount: string;
+  expectedSiblings: Array<{
+    id: string;
+    updatedAt: string;
+    standardAmount: string;
+    orderAmount: string;
+  }>;
+  expectedAmountItemCount: number;
+  expectedLinkedCount: number;
+  expectedManualLinkCount: number;
+  baselineItems: SmartpassBaselineItem[];
+  baselineLinks: SmartpassManualLink[];
+  baselineExclusions: SmartpassExclusion[];
+  conflict: boolean;
 };
 
 const LEAD_COLUMNS: Array<{ key: InventorySortKey; label: string }> = [
@@ -114,6 +187,138 @@ function pairKey(productId: string, itemId: string): string {
   return `${productId}:${itemId}`;
 }
 
+function amountScopeForDraft(draft: SmartpassDraft | null, items: SmartpassItem[]): number {
+  if (!draft) return 0;
+  const parsed = parseSmartpassAmountInput(draft.standard);
+  if (parsed.kind !== "value") return 0;
+  const current = draft.itemId ? items.find((item) => item.id === draft.itemId) : null;
+  const parent = current ? current.parent_part_number : draft.parent;
+  if (parent === "") return 1;
+  const count = items.filter((item) => item.parent_part_number === parent).length;
+  return count > 0 ? count : 1;
+}
+
+function linkedProductCount(
+  draft: SmartpassDraft | null,
+  products: Product[],
+  items: SmartpassItem[],
+  links: SmartpassManualLink[],
+  exclusions: SmartpassExclusion[]
+): number {
+  if (!draft) return 0;
+  if (!draft.itemId) return 1;
+  const index = buildSmartpassIndex(items);
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  let count = 0;
+  for (const product of products) {
+    if (!isSmartpassPrioritySupplier(product.supplier)) continue;
+    const matched = smartpassCandidatesForPart(product.part_number, index);
+    const linked = withManualSmartpassLinks(product.id, matched, links, itemsById);
+    const visible = hideExcludedCandidates(product.id, linked, exclusions);
+    if (visible.some((candidate) => candidate.item.id === draft.itemId)) count += 1;
+  }
+  return count;
+}
+
+function baselineItemsOf(items: SmartpassItem[]): SmartpassBaselineItem[] {
+  return items.map((item) => ({
+    id: item.id,
+    parent: item.parent_part_number,
+    model: item.model_number,
+    name: item.model_name,
+    updatedAt: item.updated_at,
+    standard: amountSnapshot(item.standard_amount),
+    order: amountSnapshot(item.order_amount),
+  }));
+}
+
+function amountSnapshot(value: number | null): string {
+  return value === null ? "" : value.toFixed(2);
+}
+
+function snapshotForItem(
+  item: SmartpassBaselineItem,
+  items: SmartpassBaselineItem[],
+  products: Product[],
+  liveItems: SmartpassItem[],
+  links: SmartpassManualLink[],
+  exclusions: SmartpassExclusion[]
+) {
+  const siblings = items
+    .filter((row) => row.parent === item.parent)
+    .map((row) => ({
+      id: row.id,
+      updatedAt: row.updatedAt,
+      standardAmount: row.standard,
+      orderAmount: row.order,
+    }));
+  return {
+    expectedUpdatedAt: item.updatedAt,
+    expectedExistingItemId: item.id,
+    expectedParentPartNumber: item.parent,
+    expectedModelNumber: item.model,
+    expectedModelName: item.name,
+    expectedStandardAmount: item.standard,
+    expectedOrderAmount: item.order,
+    expectedSiblings: siblings,
+    expectedAmountItemCount: siblings.length,
+    expectedLinkedCount: linkedProductCount(
+      {
+        productId: "",
+        itemId: item.id,
+        parent: item.parent,
+        model: item.model,
+        name: item.name,
+        standard: "",
+        focus: "parent",
+        expectedUpdatedAt: item.updatedAt,
+        expectedExistingItemId: item.id,
+        expectedParentPartNumber: item.parent,
+        expectedModelNumber: item.model,
+        expectedModelName: item.name,
+        expectedStandardAmount: item.standard,
+        expectedOrderAmount: item.order,
+        expectedSiblings: siblings,
+        expectedAmountItemCount: siblings.length,
+        expectedLinkedCount: 0,
+        expectedManualLinkCount: 0,
+        baselineItems: items,
+        baselineLinks: links,
+        baselineExclusions: exclusions,
+        conflict: false,
+      },
+      products,
+      liveItems,
+      links,
+      exclusions
+    ),
+    expectedManualLinkCount: links.filter((link) => link.smartpass_item_id === item.id).length,
+  };
+}
+
+function draftSaveError(draft: SmartpassDraft): string | null {
+  if (
+    draft.parent === "" ||
+    draft.model === "" ||
+    draft.name === "" ||
+    draft.parent !== draft.parent.trim() ||
+    draft.model !== draft.model.trim() ||
+    draft.name !== draft.name.trim()
+  ) {
+    return "親品番、型式番号、型式名称を入力してください。前後の空白は保存しません。";
+  }
+  const parsed = parseSmartpassAmountInput(draft.standard);
+  if (parsed.kind === "error") {
+    return parsed.reason === "scale"
+      ? "標準金額の小数第3位以下に数値があるため、丸めずに止めています。"
+      : "標準金額を数値として読めません。";
+  }
+  if (parsed.kind === "value" && orderAmountFromStandard(parsed.value) === null) {
+    return "発注金額を標準金額の75%として小数第2位まで正確に計算できないため、丸めずに止めています。";
+  }
+  return null;
+}
+
 const InventoryRow = memo(function InventoryRow({
   product,
   selected,
@@ -122,6 +327,18 @@ const InventoryRow = memo(function InventoryRow({
   candidates,
   checked,
   onToggleCandidate,
+  canEdit,
+  draft,
+  onStartEdit,
+  onStartCreate,
+  onDraftChange,
+  onCancelEdit,
+  onSaveEdit,
+  onRebaseEdit,
+  saving,
+  editError,
+  amountScope,
+  linkedCount,
 }: {
   product: Product;
   selected: boolean;
@@ -130,6 +347,18 @@ const InventoryRow = memo(function InventoryRow({
   candidates: SmartpassCandidate[];
   checked: Set<string>;
   onToggleCandidate: (productId: string, itemId: string) => void;
+  canEdit: boolean;
+  draft: SmartpassDraft | null;
+  onStartEdit: (productId: string, item: SmartpassItem, field: SmartpassDraft["focus"]) => void;
+  onStartCreate: (productId: string) => void;
+  onDraftChange: (draft: SmartpassDraft) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: () => void;
+  onRebaseEdit: () => void;
+  saving: boolean;
+  editError: string | null;
+  amountScope: number;
+  linkedCount: number;
 }) {
   const isLowStock = isBelowReorderPoint(product);
   return (
@@ -153,19 +382,19 @@ const InventoryRow = memo(function InventoryRow({
       {smartpassOpen && (
         <>
           <td className="smartpass-cell">
-            <CandidateLines candidates={candidates} field="parent" productId={product.id} checked={checked} onToggle={onToggleCandidate} />
+            <CandidateLines candidates={candidates} field="parent" productId={product.id} checked={checked} onToggle={onToggleCandidate} canEdit={canEdit} draft={draft} onStartEdit={onStartEdit} onStartCreate={onStartCreate} onDraftChange={onDraftChange} onCancelEdit={onCancelEdit} onSaveEdit={onSaveEdit} onRebaseEdit={onRebaseEdit} saving={saving} editError={editError} amountScope={amountScope} linkedCount={linkedCount} />
           </td>
           <td className="smartpass-cell">
-            <CandidateLines candidates={candidates} field="model" productId={product.id} checked={checked} onToggle={onToggleCandidate} />
+            <CandidateLines candidates={candidates} field="model" productId={product.id} checked={checked} onToggle={onToggleCandidate} canEdit={canEdit} draft={draft} onStartEdit={onStartEdit} onStartCreate={onStartCreate} onDraftChange={onDraftChange} onCancelEdit={onCancelEdit} onSaveEdit={onSaveEdit} onRebaseEdit={onRebaseEdit} saving={saving} editError={editError} amountScope={amountScope} linkedCount={linkedCount} />
           </td>
           <td className="smartpass-cell">
-            <CandidateLines candidates={candidates} field="name" productId={product.id} checked={checked} onToggle={onToggleCandidate} />
+            <CandidateLines candidates={candidates} field="name" productId={product.id} checked={checked} onToggle={onToggleCandidate} canEdit={canEdit} draft={draft} onStartEdit={onStartEdit} onStartCreate={onStartCreate} onDraftChange={onDraftChange} onCancelEdit={onCancelEdit} onSaveEdit={onSaveEdit} onRebaseEdit={onRebaseEdit} saving={saving} editError={editError} amountScope={amountScope} linkedCount={linkedCount} />
           </td>
           <td className="smartpass-cell smartpass-amount">
-            <CandidateLines candidates={candidates} field="standard" productId={product.id} checked={checked} onToggle={onToggleCandidate} />
+            <CandidateLines candidates={candidates} field="standard" productId={product.id} checked={checked} onToggle={onToggleCandidate} canEdit={canEdit} draft={draft} onStartEdit={onStartEdit} onStartCreate={onStartCreate} onDraftChange={onDraftChange} onCancelEdit={onCancelEdit} onSaveEdit={onSaveEdit} onRebaseEdit={onRebaseEdit} saving={saving} editError={editError} amountScope={amountScope} linkedCount={linkedCount} />
           </td>
           <td className="smartpass-cell smartpass-amount">
-            <CandidateLines candidates={candidates} field="order" productId={product.id} checked={checked} onToggle={onToggleCandidate} />
+            <CandidateLines candidates={candidates} field="order" productId={product.id} checked={checked} onToggle={onToggleCandidate} canEdit={canEdit} draft={draft} onStartEdit={onStartEdit} onStartCreate={onStartCreate} onDraftChange={onDraftChange} onCancelEdit={onCancelEdit} onSaveEdit={onSaveEdit} onRebaseEdit={onRebaseEdit} saving={saving} editError={editError} amountScope={amountScope} linkedCount={linkedCount} />
           </td>
         </>
       )}
@@ -184,20 +413,57 @@ function CandidateLines({
   productId,
   checked,
   onToggle,
+  canEdit,
+  draft,
+  onStartEdit,
+  onStartCreate,
+  onDraftChange,
+  onCancelEdit,
+  onSaveEdit,
+  onRebaseEdit,
+  saving,
+  editError,
+  amountScope,
+  linkedCount,
 }: {
   candidates: SmartpassCandidate[];
   field: "parent" | "model" | "name" | "standard" | "order";
   productId: string;
   checked: Set<string>;
   onToggle: (productId: string, itemId: string) => void;
+  canEdit: boolean;
+  draft: SmartpassDraft | null;
+  onStartEdit: (productId: string, item: SmartpassItem, field: SmartpassDraft["focus"]) => void;
+  onStartCreate: (productId: string) => void;
+  onDraftChange: (draft: SmartpassDraft) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: () => void;
+  onRebaseEdit: () => void;
+  saving: boolean;
+  editError: string | null;
+  amountScope: number;
+  linkedCount: number;
 }) {
-  if (candidates.length === 0) return null;
+  const editingHere = draft?.productId === productId;
+  if (candidates.length === 0 && !(canEdit && editingHere && draft?.itemId === null)) {
+    if (!canEdit || field === "order") return null;
+    return (
+      <button type="button" className="smartpass-edit-open" onClick={() => onStartCreate(productId)}>
+        入力
+      </button>
+    );
+  }
   return (
     <>
       {candidates.map((candidate) => {
         const key = pairKey(productId, candidate.item.id);
+        const editing = editingHere && draft?.itemId === candidate.item.id;
         return (
-          <div key={candidate.item.id} className="smartpass-line" title={smartpassCandidateTitle(candidate.relation)}>
+          <div
+            key={candidate.item.id}
+            className={`smartpass-line${editing ? " smartpass-line-editing" : ""}`}
+            title={smartpassCandidateTitle(candidate.relation)}
+          >
             {field === "parent" && (
               <input
                 type="checkbox"
@@ -211,20 +477,171 @@ function CandidateLines({
                 onChange={() => onToggle(productId, candidate.item.id)}
               />
             )}
-            <span>
-              {field === "parent" && candidate.item.parent_part_number}
-              {field === "model" && candidate.item.model_number}
-              {field === "name" && candidate.item.model_name}
-              {field === "standard" && amountText(candidate.item.standard_amount)}
-              {field === "order" && amountText(candidate.item.order_amount)}
-            </span>
+            {editing && draft ? (
+              <SmartpassEditor
+                draft={draft}
+                field={field}
+                onDraftChange={onDraftChange}
+                onCancelEdit={onCancelEdit}
+                onSaveEdit={onSaveEdit}
+                onRebaseEdit={onRebaseEdit}
+                saving={saving}
+                editError={editError}
+                amountScope={amountScope}
+                linkedCount={linkedCount}
+              />
+            ) : canEdit && field !== "order" ? (
+              <button
+                type="button"
+                className="smartpass-edit-open"
+                onClick={() => onStartEdit(productId, candidate.item, field)}
+              >
+                {field === "parent" && candidate.item.parent_part_number}
+                {field === "model" && candidate.item.model_number}
+                {field === "name" && candidate.item.model_name}
+                {field === "standard" && (amountText(candidate.item.standard_amount) || "　")}
+              </button>
+            ) : (
+              <span>
+                {field === "parent" && candidate.item.parent_part_number}
+                {field === "model" && candidate.item.model_number}
+                {field === "name" && candidate.item.model_name}
+                {field === "standard" && amountText(candidate.item.standard_amount)}
+                {field === "order" && amountText(candidate.item.order_amount)}
+              </span>
+            )}
             {field === "parent" && candidate.relation === "estimated" && (
               <span className="smartpass-candidate-mark">候補</span>
+            )}
+            {field === "parent" && candidate.relation === "manual" && (
+              <span className="smartpass-manual-mark">手動</span>
             )}
           </div>
         );
       })}
+      {canEdit && field === "parent" && !editingHere && (
+        <button type="button" className="smartpass-edit-open" onClick={() => onStartCreate(productId)}>
+          追加
+        </button>
+      )}
+      {editingHere && draft?.itemId === null && (
+        <div className="smartpass-line smartpass-line-editing">
+          <SmartpassEditor
+            draft={draft}
+            field={field}
+            onDraftChange={onDraftChange}
+            onCancelEdit={onCancelEdit}
+            onSaveEdit={onSaveEdit}
+            onRebaseEdit={onRebaseEdit}
+            saving={saving}
+            editError={editError}
+            amountScope={amountScope}
+            linkedCount={linkedCount}
+          />
+        </div>
+      )}
     </>
+  );
+}
+
+function SmartpassEditor({
+  draft,
+  field,
+  onDraftChange,
+  onCancelEdit,
+  onSaveEdit,
+  onRebaseEdit,
+  saving,
+  editError,
+  amountScope,
+  linkedCount,
+}: {
+  draft: SmartpassDraft;
+  field: "parent" | "model" | "name" | "standard" | "order";
+  onDraftChange: (draft: SmartpassDraft) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: () => void;
+  onRebaseEdit: () => void;
+  saving: boolean;
+  editError: string | null;
+  amountScope: number;
+  linkedCount: number;
+}) {
+  const parsed = parseSmartpassAmountInput(draft.standard);
+  const order =
+    parsed.kind === "value" ? orderAmountFromStandard(parsed.value) : null;
+  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!saving) onSaveEdit();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (!saving) onCancelEdit();
+    }
+  };
+  if (field === "order") {
+    return <span>{order === null ? "" : formatCurrency(order)}</span>;
+  }
+  const value =
+    field === "parent"
+      ? draft.parent
+      : field === "model"
+        ? draft.model
+        : field === "name"
+          ? draft.name
+          : draft.standard;
+  return (
+    <span className="smartpass-editor">
+      <input
+        className="smartpass-edit-input"
+        value={value}
+        autoFocus={draft.focus === field}
+        disabled={saving}
+        aria-label={
+          field === "parent"
+            ? "親品番"
+            : field === "model"
+              ? "型式番号"
+              : field === "name"
+                ? "型式名称"
+                : "標準金額"
+        }
+        onChange={(event) => {
+          const next = event.target.value;
+          onDraftChange({
+            ...draft,
+            parent: field === "parent" ? next : draft.parent,
+            model: field === "model" ? next : draft.model,
+            name: field === "name" ? next : draft.name,
+            standard: field === "standard" ? next : draft.standard,
+          });
+        }}
+        onKeyDown={onKey}
+      />
+      {field === draft.focus && (
+        <span className="smartpass-edit-actions">
+          <button type="button" disabled={saving} onClick={onSaveEdit}>
+            確定
+          </button>
+          <button type="button" disabled={saving} onClick={onCancelEdit}>
+            キャンセル
+          </button>
+          {draft.conflict && (
+            <button type="button" disabled={saving} onClick={onRebaseEdit}>
+              最新情報を確認して再編集
+            </button>
+          )}
+          <span className="smartpass-edit-scope">
+            {amountScope > 0
+              ? `同じ親品番 ${amountScope} 件の金額を更新`
+              : "金額は変更しません"}
+            {`、表示中の在庫 ${linkedCount} 件`}
+          </span>
+          {editError && <span className="smartpass-edit-error">{editError}</span>}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -267,10 +684,13 @@ function InventoryTableInner({
   onSort,
   smartpassItems,
   smartpassExclusions,
+  smartpassManualLinks,
   smartpassNotice,
   smartpassBusy = false,
+  smartpassAdmin = false,
   onExclude,
   onRestore,
+  onSaveSmartpass,
 }: InventoryTableProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const rowHeightRef = useRef(28);
@@ -284,6 +704,9 @@ function InventoryTableInner({
   const [restoreChecked, setRestoreChecked] = useState<Set<string>>(() => new Set());
   const [showExcluded, setShowExcluded] = useState(false);
   const [restoreTick, setRestoreTick] = useState(0);
+  const [draft, setDraft] = useState<SmartpassDraft | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const index = useMemo(() => buildSmartpassIndex(smartpassItems), [smartpassItems]);
   const candidatesByProduct = useMemo(() => {
@@ -294,10 +717,33 @@ function InventoryTableInner({
         continue;
       }
       const matched = smartpassCandidatesForPart(product.part_number, index);
-      map.set(product.id, hideExcludedCandidates(product.id, matched, smartpassExclusions));
+      const itemsById = new Map(smartpassItems.map((item) => [item.id, item]));
+      const linked = withManualSmartpassLinks(
+        product.id,
+        matched,
+        smartpassManualLinks,
+        itemsById
+      );
+      map.set(product.id, hideExcludedCandidates(product.id, linked, smartpassExclusions));
     }
     return map;
-  }, [products, index, smartpassExclusions]);
+  }, [products, index, smartpassExclusions, smartpassManualLinks, smartpassItems]);
+
+  const amountScope = useMemo(
+    () => amountScopeForDraft(draft, smartpassItems),
+    [draft, smartpassItems]
+  );
+  const linkedCount = useMemo(
+    () =>
+      linkedProductCount(
+        draft,
+        catalogProducts,
+        smartpassItems,
+        smartpassManualLinks,
+        smartpassExclusions
+      ),
+    [draft, catalogProducts, smartpassItems, smartpassManualLinks, smartpassExclusions]
+  );
 
   const excludedRows = useMemo(() => {
     const itemsById = new Map(smartpassItems.map((item) => [item.id, item]));
@@ -389,6 +835,150 @@ function InventoryTableInner({
       restoreScrollRef.current = true;
     }
   }, [smartpassExclusions]);
+
+  const itemsSeenRef = useRef(smartpassItems);
+  useLayoutEffect(() => {
+    if (itemsSeenRef.current !== smartpassItems) {
+      itemsSeenRef.current = smartpassItems;
+      restoreScrollRef.current = true;
+    }
+  }, [smartpassItems]);
+
+  const saveDraft = async () => {
+    if (!draft || savingEdit || smartpassBusy) return;
+    const invalid = draftSaveError(draft);
+    if (invalid) {
+      setEditError(invalid);
+      return;
+    }
+    const parsed = parseSmartpassAmountInput(draft.standard);
+    const existing =
+      draft.itemId === null
+        ? draft.baselineItems.find(
+            (item) =>
+              item.parent === draft.parent &&
+              item.model === draft.model &&
+              item.name === draft.name
+          ) ?? null
+        : null;
+    const createSnapshot = existing
+      ? snapshotForItem(
+          existing,
+          draft.baselineItems,
+          catalogProducts,
+          draft.baselineItems.map((item) => ({
+            id: item.id,
+            parent_part_number: item.parent,
+            model_number: item.model,
+            model_name: item.name,
+            updated_at: item.updatedAt,
+            standard_amount: item.standard === "" ? null : Number(item.standard),
+            order_amount: item.order === "" ? null : Number(item.order),
+          })),
+          draft.baselineLinks,
+          draft.baselineExclusions
+        )
+      : null;
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      await onSaveSmartpass({
+        productId: draft.productId,
+        itemId: draft.itemId,
+        parentPartNumber: draft.parent,
+        modelNumber: draft.model,
+        modelName: draft.name,
+        standardAmount: parsed.kind === "value" ? parsed.value.toFixed(2) : "",
+        expectedUpdatedAt: draft.itemId
+          ? draft.expectedUpdatedAt
+          : createSnapshot?.expectedUpdatedAt ?? null,
+        expectedExistingItemId: draft.itemId ? null : createSnapshot?.expectedExistingItemId ?? null,
+        expectedParentPartNumber: draft.itemId
+          ? draft.expectedParentPartNumber
+          : createSnapshot?.expectedParentPartNumber ?? "",
+        expectedModelNumber: draft.itemId
+          ? draft.expectedModelNumber
+          : createSnapshot?.expectedModelNumber ?? "",
+        expectedModelName: draft.itemId
+          ? draft.expectedModelName
+          : createSnapshot?.expectedModelName ?? "",
+        expectedStandardAmount: draft.itemId
+          ? draft.expectedStandardAmount
+          : createSnapshot?.expectedStandardAmount ?? "",
+        expectedOrderAmount: draft.itemId
+          ? draft.expectedOrderAmount
+          : createSnapshot?.expectedOrderAmount ?? "",
+        expectedSiblings: draft.itemId
+          ? draft.expectedSiblings
+          : createSnapshot?.expectedSiblings ?? [],
+        expectedAmountItemCount: draft.itemId
+          ? draft.expectedAmountItemCount
+          : createSnapshot?.expectedAmountItemCount ?? 0,
+        expectedLinkedCount: draft.itemId
+          ? draft.expectedLinkedCount
+          : createSnapshot?.expectedLinkedCount ?? 0,
+        expectedManualLinkCount: draft.itemId
+          ? draft.expectedManualLinkCount
+          : createSnapshot?.expectedManualLinkCount ?? 0,
+      });
+      setDraft(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "保存に失敗しました。";
+      setEditError(message);
+      if (message === SMARTPASS_MANUAL_CONFLICT) {
+        setDraft((current) => (current ? { ...current, conflict: true } : current));
+      }
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const rebaseDraft = () => {
+    if (!draft || savingEdit) return;
+    const baseline = baselineItemsOf(smartpassItems);
+    if (draft.itemId) {
+      const current = baseline.find((item) => item.id === draft.itemId);
+      if (!current) {
+        setEditError(SMARTPASS_MANUAL_CONFLICT);
+        return;
+      }
+      setDraft({
+        ...draft,
+        ...snapshotForItem(
+          current,
+          baseline,
+          catalogProducts,
+          smartpassItems,
+          smartpassManualLinks,
+          smartpassExclusions
+        ),
+        baselineItems: baseline,
+        baselineLinks: smartpassManualLinks,
+        baselineExclusions: smartpassExclusions,
+        conflict: false,
+      });
+    } else {
+      setDraft({
+        ...draft,
+        expectedUpdatedAt: null,
+        expectedExistingItemId: null,
+        expectedParentPartNumber: "",
+        expectedModelNumber: "",
+        expectedModelName: "",
+        expectedStandardAmount: "",
+        expectedOrderAmount: "",
+        expectedSiblings: [],
+        expectedAmountItemCount: 0,
+        expectedLinkedCount: 0,
+        expectedManualLinkCount: 0,
+        baselineItems: baseline,
+        baselineLinks: smartpassManualLinks,
+        baselineExclusions: smartpassExclusions,
+        conflict: false,
+      });
+    }
+    setEditError("最新情報を確認しました。内容を確認してから保存してください。");
+  };
 
   useLayoutEffect(() => {
     if (!restoreScrollRef.current) return;
@@ -630,8 +1220,81 @@ function InventoryTableInner({
                 smartpassOpen={smartpassOpen}
                 candidates={candidatesByProduct.get(product.id) ?? []}
                 checked={checked}
-                onToggleCandidate={toggleCandidate}
-              />
+              onToggleCandidate={toggleCandidate}
+              canEdit={smartpassAdmin}
+              draft={draft}
+              onStartEdit={(productId, item, field) => {
+                setEditError(null);
+                const baseline = baselineItemsOf(smartpassItems);
+                const current = baseline.find((row) => row.id === item.id);
+                if (!current || current.updatedAt === "") {
+                  setEditError("編集開始時点の更新情報がありません。");
+                  return;
+                }
+                setDraft({
+                  productId,
+                  itemId: item.id,
+                  parent: item.parent_part_number,
+                  model: item.model_number,
+                  name: item.model_name,
+                  standard: item.standard_amount === null ? "" : String(item.standard_amount),
+                  focus: field,
+                  ...snapshotForItem(
+                    current,
+                    baseline,
+                    catalogProducts,
+                    smartpassItems,
+                    smartpassManualLinks,
+                    smartpassExclusions
+                  ),
+                  baselineItems: baseline,
+                  baselineLinks: smartpassManualLinks,
+                  baselineExclusions: smartpassExclusions,
+                  conflict: false,
+                });
+              }}
+              onStartCreate={(productId) => {
+                setEditError(null);
+                setDraft({
+                  productId,
+                  itemId: null,
+                  parent: "",
+                  model: "",
+                  name: "",
+                  standard: "",
+                  focus: "parent",
+                  expectedUpdatedAt: null,
+                  expectedExistingItemId: null,
+                  expectedParentPartNumber: "",
+                  expectedModelNumber: "",
+                  expectedModelName: "",
+                  expectedStandardAmount: "",
+                  expectedOrderAmount: "",
+                  expectedSiblings: [],
+                  expectedAmountItemCount: 0,
+                  expectedLinkedCount: 0,
+                  expectedManualLinkCount: 0,
+                  baselineItems: baselineItemsOf(smartpassItems),
+                  baselineLinks: smartpassManualLinks,
+                  baselineExclusions: smartpassExclusions,
+                  conflict: false,
+                });
+              }}
+              onDraftChange={setDraft}
+              onCancelEdit={() => {
+                if (savingEdit) return;
+                setDraft(null);
+                setEditError(null);
+              }}
+              onSaveEdit={() => {
+                void saveDraft();
+              }}
+              onRebaseEdit={rebaseDraft}
+              saving={savingEdit || smartpassBusy}
+              editError={editError}
+              amountScope={amountScope}
+              linkedCount={linkedCount}
+            />
             ))}
             {bottomPad > 0 && (
               <tr className="inventory-virtual-spacer" aria-hidden="true">

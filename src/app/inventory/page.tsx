@@ -26,9 +26,14 @@ import { fetchProducts, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
   fetchSmartpassBundle,
   saveSmartpassExclusions,
+  saveSmartpassManualEdit,
   type SmartpassPair,
 } from "@/lib/smartpass/client";
-import type { SmartpassExclusion, SmartpassItem } from "@/lib/smartpass/catalog";
+import type {
+  SmartpassExclusion,
+  SmartpassItem,
+  SmartpassManualLink,
+} from "@/lib/smartpass/catalog";
 import { performStockMovement } from "@/lib/supabase/stock-movements";
 import {
   distinctShelfCodes,
@@ -63,18 +68,22 @@ export default function InventoryPage() {
   const [sort, setSort] = useState<InventorySort>(null);
   const [smartpassItems, setSmartpassItems] = useState<SmartpassItem[]>([]);
   const [smartpassExclusions, setSmartpassExclusions] = useState<SmartpassExclusion[]>([]);
+  const [smartpassManualLinks, setSmartpassManualLinks] = useState<SmartpassManualLink[]>([]);
   const [smartpassNotice, setSmartpassNotice] = useState<string | null>(null);
   const [smartpassBusy, setSmartpassBusy] = useState(false);
+  const [smartpassAdmin, setSmartpassAdmin] = useState(false);
 
   const loadSmartpass = useCallback(async () => {
     try {
       const bundle = await fetchSmartpassBundle();
       setSmartpassItems(bundle.items);
       setSmartpassExclusions(bundle.exclusions);
+      setSmartpassManualLinks(bundle.manualLinks);
       setSmartpassNotice(null);
     } catch (err) {
       setSmartpassItems([]);
       setSmartpassExclusions([]);
+      setSmartpassManualLinks([]);
       setSmartpassNotice(formatSupabaseError(err));
     }
   }, []);
@@ -108,6 +117,20 @@ export default function InventoryPage() {
   useEffect(() => {
     loadProducts();
   }, [loadProducts]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/admin/session", { credentials: "include", cache: "no-store" })
+      .then((res) => {
+        if (!cancelled) setSmartpassAdmin(res.ok);
+      })
+      .catch(() => {
+        if (!cancelled) setSmartpassAdmin(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.add("inventory-scroll-lock");
@@ -149,6 +172,49 @@ export default function InventoryPage() {
     () => products.find((p) => p.id === selectedId) ?? null,
     [products, selectedId]
   );
+
+  const handleSaveSmartpass = async (input: {
+    productId: string;
+    itemId: string | null;
+    parentPartNumber: string;
+    modelNumber: string;
+    modelName: string;
+    standardAmount: string;
+    expectedUpdatedAt: string | null;
+    expectedExistingItemId: string | null;
+    expectedParentPartNumber: string;
+    expectedModelNumber: string;
+    expectedModelName: string;
+    expectedStandardAmount: string;
+    expectedOrderAmount: string;
+    expectedSiblings: Array<{
+      id: string;
+      updatedAt: string;
+      standardAmount: string;
+      orderAmount: string;
+    }>;
+    expectedAmountItemCount: number;
+    expectedLinkedCount: number;
+    expectedManualLinkCount: number;
+  }) => {
+    if (smartpassBusy) {
+      throw new Error("保存中です。完了するまで待ってください。");
+    }
+    try {
+      setSmartpassBusy(true);
+      await saveSmartpassManualEdit(input);
+      await loadSmartpass();
+    } catch (err) {
+      const message = formatSupabaseError(err);
+      setSmartpassNotice(message);
+      if (message.includes("他の端末またはCSV取込によってデータが更新されました")) {
+        await loadSmartpass();
+      }
+      throw err;
+    } finally {
+      setSmartpassBusy(false);
+    }
+  };
 
   const changeSmartpassExclusions = async (
     action: "exclude" | "restore",
@@ -301,10 +367,13 @@ export default function InventoryPage() {
               onSort={handleHeaderSort}
               smartpassItems={smartpassItems}
               smartpassExclusions={smartpassExclusions}
+              smartpassManualLinks={smartpassManualLinks}
               smartpassNotice={smartpassNotice}
               smartpassBusy={smartpassBusy}
+              smartpassAdmin={smartpassAdmin}
               onExclude={handleExclude}
               onRestore={handleRestore}
+              onSaveSmartpass={handleSaveSmartpass}
             />
           )}
         </div>

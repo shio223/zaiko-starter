@@ -48,6 +48,7 @@ function item(
     model_name: name,
     standard_amount: null,
     order_amount: null,
+    updated_at: "",
   };
 }
 
@@ -226,6 +227,7 @@ function survey(csvPath: string, productsPath: string | null) {
     model_name: row.model_name,
     standard_amount: null,
     order_amount: null,
+    updated_at: "",
   }));
   const index = buildSmartpassIndex(items);
   const priority = products.filter((product) => isSmartpassPrioritySupplier(product.supplier));

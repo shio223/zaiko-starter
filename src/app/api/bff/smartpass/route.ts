@@ -4,7 +4,7 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
-import type { SmartpassItem } from "@/lib/smartpass/catalog";
+import type { SmartpassItem, SmartpassManualLink } from "@/lib/smartpass/catalog";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 const NOT_READY = {
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
   const itemsResult = await fetchAllRows(
     supabase,
     "smartpass_items",
-    "id,parent_part_number,model_number,model_name,standard_amount,order_amount",
+    "id,parent_part_number,model_number,model_name,standard_amount,order_amount,updated_at",
     ["parent_part_number", "model_number", "id"]
   );
   if ("error" in itemsResult) return tableError(itemsResult.error);
@@ -43,15 +43,40 @@ export async function GET(request: Request) {
     model_name: String(row.model_name ?? ""),
     standard_amount: readAmount(row.standard_amount),
     order_amount: readAmount(row.order_amount),
+    updated_at: String(row.updated_at ?? ""),
   }));
   const exclusions = exclusionsResult.rows.map((row) => ({
     product_id: String(row.product_id ?? ""),
     smartpass_item_id: String(row.smartpass_item_id ?? ""),
   }));
 
+  const linksResult = await fetchAllRows(
+    supabase,
+    "smartpass_manual_links",
+    "product_id,smartpass_item_id",
+    ["product_id", "smartpass_item_id"]
+  );
+  const manualLinks: SmartpassManualLink[] =
+    "error" in linksResult
+      ? []
+      : linksResult.rows.map((row) => ({
+          product_id: String(row.product_id ?? ""),
+          smartpass_item_id: String(row.smartpass_item_id ?? ""),
+        }));
+  if ("error" in linksResult && !isMissingManualTable(linksResult.error)) {
+    return tableError(linksResult.error);
+  }
+
   return NextResponse.json(
-    { items, exclusions },
+    { items, exclusions, manualLinks },
     { headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+function isMissingManualTable(message: string): boolean {
+  return (
+    /smartpass_manual_links/i.test(message) &&
+    /schema cache|does not exist|relation/i.test(message)
   );
 }
 
@@ -77,7 +102,7 @@ function readAmount(value: unknown): number | null {
 
 async function fetchAllRows(
   supabase: SupabaseClient,
-  table: "smartpass_items" | "smartpass_exclusions",
+  table: "smartpass_items" | "smartpass_exclusions" | "smartpass_manual_links",
   columns: string,
   orders: string[]
 ): Promise<{ rows: Record<string, unknown>[] } | { error: string }> {

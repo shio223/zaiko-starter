@@ -1,9 +1,14 @@
 import { authedFetch } from "@/lib/api/authed-fetch";
-import type { SmartpassExclusion, SmartpassItem } from "@/lib/smartpass/catalog";
+import type {
+  SmartpassExclusion,
+  SmartpassItem,
+  SmartpassManualLink,
+} from "@/lib/smartpass/catalog";
 
 export type SmartpassBundle = {
   items: SmartpassItem[];
   exclusions: SmartpassExclusion[];
+  manualLinks: SmartpassManualLink[];
 };
 
 export type SmartpassPair = {
@@ -32,7 +37,45 @@ export async function fetchSmartpassBundle(): Promise<SmartpassBundle> {
   return {
     items: body.items ?? [],
     exclusions: body.exclusions ?? [],
+    manualLinks: body.manualLinks ?? [],
   };
+}
+
+export async function saveSmartpassManualEdit(input: {
+  productId: string;
+  itemId: string | null;
+  parentPartNumber: string;
+  modelNumber: string;
+  modelName: string;
+  standardAmount: string;
+  expectedUpdatedAt: string | null;
+  expectedExistingItemId: string | null;
+  expectedParentPartNumber: string;
+  expectedModelNumber: string;
+  expectedModelName: string;
+  expectedStandardAmount: string;
+  expectedOrderAmount: string;
+  expectedSiblings: Array<{
+    id: string;
+    updatedAt: string;
+    standardAmount: string;
+    orderAmount: string;
+  }>;
+  expectedAmountItemCount: number;
+  expectedLinkedCount: number;
+  expectedManualLinkCount: number;
+}): Promise<void> {
+  const res = await authedFetch("/api/bff/smartpass/manual", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json()) as { error?: string; code?: string };
+  if (!res.ok) {
+    throw new SmartpassRequestError(
+      typeof body.error === "string" ? body.error : `HTTP ${res.status}`,
+      body.code
+    );
+  }
 }
 
 export async function saveSmartpassExclusions(

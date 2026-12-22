@@ -12,6 +12,7 @@ export type SmartpassItem = {
   model_name: string;
   standard_amount: number | null;
   order_amount: number | null;
+  updated_at: string;
 };
 
 export type SmartpassExclusion = {
@@ -20,7 +21,12 @@ export type SmartpassExclusion = {
 };
 
 /** 表示順は両方、型式番号、親品番、ハイフン違いの推定。 */
-export type SmartpassRelation = "both" | "parent" | "model" | "estimated";
+export type SmartpassRelation = "both" | "parent" | "model" | "estimated" | "manual";
+
+export type SmartpassManualLink = {
+  product_id: string;
+  smartpass_item_id: string;
+};
 
 export type SmartpassCandidate = {
   item: SmartpassItem;
@@ -36,6 +42,7 @@ const RELATION_RANK: Record<SmartpassRelation, number> = {
   model: 1,
   parent: 2,
   estimated: 3,
+  manual: 4,
 };
 
 export function isSmartpassPrioritySupplier(supplier: string): boolean {
@@ -363,7 +370,28 @@ export function smartpassCandidateTitle(relation: SmartpassRelation): string {
   if (relation === "both") return "親品番と型式番号が一致";
   if (relation === "model") return "型式番号が一致";
   if (relation === "parent") return "親品番が一致";
+  if (relation === "manual") return "手動で紐付けた明細";
   return "ハイフンの有無だけが違う候補。正しい部品としては確定していません。";
+}
+
+/** 自動照合に無い手動の組だけを足す。除外は呼び出し側で従来どおり隠す。 */
+export function withManualSmartpassLinks(
+  productId: string,
+  candidates: SmartpassCandidate[],
+  links: SmartpassManualLink[],
+  itemsById: Map<string, SmartpassItem>
+): SmartpassCandidate[] {
+  const seen = new Set(candidates.map((candidate) => candidate.item.id));
+  const extra: SmartpassCandidate[] = [];
+  for (const link of links) {
+    if (link.product_id !== productId || seen.has(link.smartpass_item_id)) continue;
+    const item = itemsById.get(link.smartpass_item_id);
+    if (!item) continue;
+    seen.add(item.id);
+    extra.push({ item, relation: "manual" });
+  }
+  if (extra.length === 0) return candidates;
+  return [...candidates, ...extra];
 }
 
 const PRODUCTION_IMPORT_MARKERS = ["qpnbgxglazsrovsgemqi", "pooler.supabase.com"];
