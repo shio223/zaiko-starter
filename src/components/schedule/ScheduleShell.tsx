@@ -111,21 +111,27 @@ function LockedDisplayShell({
   pathname,
   tabHref,
   display,
+  monthPage,
   onOpenHeld,
 }: {
   children: ReactNode;
   pathname: string;
   tabHref: (href: string) => string;
   display: DisplayState;
+  monthPage: boolean;
   onOpenHeld: () => void;
 }) {
   const { deviceLabel } = useAuthLock();
   return (
     <div
-      className="fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
+      className={
+        monthPage
+          ? "month-page-shell z-40 bg-slate-50 text-slate-900"
+          : "fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
+      }
       style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
     >
-      <div className="border-b border-sky-200 bg-white px-1 py-1 sm:px-3 sm:py-2">
+      <div className={`border-b border-sky-200 bg-white px-1 py-1 sm:px-3 sm:py-2${monthPage ? " month-page-chrome" : ""}`}>
         <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:gap-2" aria-label="閲覧画面">
           {MAIN_TABS.map((tab) => {
             const active = tab.match(pathname);
@@ -161,7 +167,9 @@ function LockedDisplayShell({
           <StatusLine lastUpdatedAt={display.lastUpdatedAt} connection={display.connection} />
         </div>
       </div>
-      <main className="px-1 py-1 sm:px-4 sm:py-2">{children}</main>
+      <main className={monthPage ? "month-page-main px-1 py-1 sm:px-4 sm:py-2" : "px-1 py-1 sm:px-4 sm:py-2"}>
+        {children}
+      </main>
     </div>
   );
 }
@@ -195,6 +203,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
   const onBusinessDays = pathname === "/schedule/business-days";
   const paperScanAvailable =
     !display.readOnly && (pathname === "/schedule" || pathname === "/schedule/month");
+  const monthPage = pathname === "/schedule/month";
 
   const lockedQuery = display.lockedDisplay ? "display=always" : "";
   const tabHref = (href: string) => {
@@ -206,7 +215,13 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
   if (display.lockedDisplay) {
     return (
       <>
-      <LockedDisplayShell pathname={pathname} tabHref={tabHref} display={display} onOpenHeld={() => setHeldOpen(true)}>
+      <LockedDisplayShell
+        pathname={pathname}
+        tabHref={tabHref}
+        display={display}
+        monthPage={monthPage}
+        onOpenHeld={() => setHeldOpen(true)}
+      >
         {children}
       </LockedDisplayShell>
       {heldPanel}
@@ -218,10 +233,18 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
   if (display.alwaysOn) {
     return (
       <div
-        className="fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
+        className={
+          monthPage
+            ? "month-page-shell z-40 bg-slate-50 text-slate-900"
+            : "fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
+        }
         style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
       >
-        <div className="flex flex-wrap items-center gap-2 border-b border-sky-200 bg-white px-3 py-2">
+        <div
+          className={`flex flex-wrap items-center gap-2 border-b border-sky-200 bg-white px-3 py-2${
+            monthPage ? " month-page-chrome" : ""
+          }`}
+        >
           <span className="text-lg font-bold text-slate-800">今日の配置</span>
           <span className="text-base text-slate-700">最終更新 {formatUpdatedAt(display.lastUpdatedAt)}</span>
           <span className="text-base font-bold text-slate-800">{connectionLabel(display.connection)}</span>
@@ -241,7 +264,9 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             保留工事
           </button>
         </div>
-        <main className="px-1 py-1 sm:px-4 sm:py-2">{children}</main>
+        <main className={monthPage ? "month-page-main px-1 py-1 sm:px-4 sm:py-2" : "px-1 py-1 sm:px-4 sm:py-2"}>
+          {children}
+        </main>
         {heldPanel}
       </div>
     );
@@ -249,10 +274,20 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
 
   return (
     <div
-      className="min-h-screen bg-slate-50 text-slate-900"
+      className={
+        monthPage
+          ? "month-page-shell bg-slate-50 text-slate-900"
+          : "min-h-screen bg-slate-50 text-slate-900"
+      }
       style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
     >
-      <header className="sticky top-0 z-30 border-b-2 border-sky-200 bg-white shadow-sm print:static">
+      <header
+        className={
+          monthPage
+            ? "month-page-chrome border-b-2 border-sky-200 bg-white shadow-sm print:static"
+            : "sticky top-0 z-30 border-b-2 border-sky-200 bg-white shadow-sm print:static"
+        }
+      >
         <div className="mx-auto max-w-[1600px] px-1 py-1 sm:px-3 sm:py-2 md:px-5 md:py-3">
           <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:gap-2" role="navigation" aria-label="スケジュール共通">
             <Link
@@ -342,7 +377,15 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1600px] px-1 py-2 sm:px-5 sm:py-4">{children}</main>
+      <main
+        className={
+          monthPage
+            ? "month-page-main mx-auto max-w-[1600px] px-1 py-2 sm:px-5 sm:py-4"
+            : "mx-auto max-w-[1600px] px-1 py-2 sm:px-5 sm:py-4"
+        }
+      >
+        {children}
+      </main>
       {heldPanel}
     </div>
   );

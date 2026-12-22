@@ -248,20 +248,6 @@ export function MonthBoard() {
   const dates = useMemo(() => datesOfMonth(monthKey), [monthKey]);
   const display = useScheduleDisplay();
   const readOnly = display.readOnly;
-  const [monthTitleTop, setMonthTitleTop] = useState(0);
-  useEffect(() => {
-    const measure = () => {
-      if (display.alwaysOn || display.lockedDisplay) {
-        setMonthTitleTop(0);
-        return;
-      }
-      const header = document.querySelector("header");
-      setMonthTitleTop(header ? Math.round(header.getBoundingClientRect().height) : 0);
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [display.alwaysOn, display.lockedDisplay]);
   const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
     useScheduleData(dates[0], dates[dates.length - 1]);
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
@@ -340,6 +326,8 @@ export function MonthBoard() {
   }, [reloadDayInfo]);
   /** 横スクロール枠の幅（カード幅の計算用） */
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  /** 予定表だけを縦に動かす枠 */
+  const boardScrollRef = useRef<HTMLDivElement | null>(null);
   const [availableWidth, setAvailableWidth] = useState<number | null>(null);
   const [density, setDensity] = useState<MonthDensity>("standard");
   useEffect(() => {
@@ -425,29 +413,23 @@ export function MonthBoard() {
     const place = () => {
       if (cancelled) return;
       const board = scrollerRef.current;
-      const shell = board?.closest("main")?.parentElement;
+      const viewport = boardScrollRef.current;
       const inThisMonth = action === "today";
       const anchorDate = monthScrollAnchorDate(today, monthKey);
       const row = inThisMonth
         ? board?.querySelector<HTMLElement>(`[data-date="${anchorDate}"]`) ?? null
         : null;
-      if (!board || !shell || (inThisMonth && !row)) {
+      if (!board || !viewport || (inThisMonth && !row)) {
         if (attempts < 8) {
           attempts += 1;
           timer = window.setTimeout(place, 50);
         }
         return;
       }
-      const viewport =
-        getComputedStyle(shell).position === "fixed"
-          ? shell
-          : document.scrollingElement;
-      if (!viewport) return;
       board.style.marginBottom = "";
       board.scrollLeft = 0;
       if (row) {
-        const header = shell.querySelector("header");
-        const top = header ? header.getBoundingClientRect().height : 0;
+        const top = viewport.getBoundingClientRect().top;
         const target = viewport.scrollTop + row.getBoundingClientRect().top - top;
         const extra = target + viewport.clientHeight - viewport.scrollHeight;
         if (extra > 0) board.style.marginBottom = `${Math.ceil(extra)}px`;
@@ -941,10 +923,8 @@ export function MonthBoard() {
   );
   return (
     <div className={`month-board${dragView ? " month-board-dragging" : ""}`}>
-      <div
-        className="month-title-bar sticky z-20 flex w-full flex-nowrap items-center gap-0.5 py-0.5 sm:gap-2"
-        style={{ top: monthTitleTop }}
-      >
+      <div className="month-ops">
+      <div className="month-title-bar flex w-full flex-nowrap items-center gap-0.5 py-0.5 sm:gap-2">
           <button
             type="button"
             onClick={() => goToMonth(addMonths(monthKey, -1))}
@@ -1046,10 +1026,13 @@ export function MonthBoard() {
       )}
 
       <p className="mb-1 text-sm text-slate-500">収まりきらない日は、左右にスクロールして見られます。</p>
+      </div>
       {/*
         1日分の予定は、件数にかかわらず横一列（縦には折り返さない）。
         画面幅を超えるときは、この枠の中で横にスクロールする。日付欄は一緒に動く。
+        縦スクロールは操作エリアの下の予定表だけが行う。
       */}
+      <div ref={boardScrollRef} className="month-board-scroll">
       <div
         ref={scrollerRef}
         className="overflow-x-auto overscroll-x-contain rounded-2xl border-2 border-slate-300 bg-white"
@@ -1091,6 +1074,7 @@ export function MonthBoard() {
             />
           ))}
         </div>
+      </div>
       </div>
 
       {monthPickerOpen && (
