@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireSmartpassImportAdmin } from "@/lib/smartpass/import-auth";
+import { requireSmartpassManualEditor } from "@/lib/smartpass/manual-auth";
 import {
   readSmartpassManualEdit,
   SMARTPASS_MANUAL_CONFLICT,
@@ -15,9 +15,24 @@ const NOT_READY = {
   code: "smartpass_manual_not_ready",
 };
 
-/** 管理者だけが、SmartPassの手入力と手動紐付けを保存する。 */
+/** 画面の編集可否。端末区分はサーバーの登録情報で判定する。 */
+export async function GET(request: Request) {
+  const auth = await requireSmartpassManualEditor(request);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { canEdit: false },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  return NextResponse.json(
+    { canEdit: true },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+/** 共用端末または管理者の通常端末だけが、SmartPassの手入力と手動紐付けを保存する。 */
 export async function POST(request: Request) {
-  const auth = await requireSmartpassImportAdmin(request);
+  const auth = await requireSmartpassManualEditor(request);
   if (!auth.ok) return auth.response;
   if (!isSupabaseAdminConfigured()) {
     return NextResponse.json({ error: "サーバー設定が完了していません。" }, { status: 503 });

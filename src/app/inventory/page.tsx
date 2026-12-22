@@ -71,7 +71,7 @@ export default function InventoryPage() {
   const [smartpassManualLinks, setSmartpassManualLinks] = useState<SmartpassManualLink[]>([]);
   const [smartpassNotice, setSmartpassNotice] = useState<string | null>(null);
   const [smartpassBusy, setSmartpassBusy] = useState(false);
-  const [smartpassAdmin, setSmartpassAdmin] = useState(false);
+  const [smartpassCanEdit, setSmartpassCanEdit] = useState(false);
 
   const loadSmartpass = useCallback(async () => {
     try {
@@ -120,12 +120,13 @@ export default function InventoryPage() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/admin/session", { credentials: "include", cache: "no-store" })
-      .then((res) => {
-        if (!cancelled) setSmartpassAdmin(res.ok);
+    fetch("/api/bff/smartpass/manual", { credentials: "include", cache: "no-store" })
+      .then(async (res) => {
+        const body = (await res.json().catch(() => ({}))) as { canEdit?: boolean };
+        if (!cancelled) setSmartpassCanEdit(res.ok && body.canEdit === true);
       })
       .catch(() => {
-        if (!cancelled) setSmartpassAdmin(false);
+        if (!cancelled) setSmartpassCanEdit(false);
       });
     return () => {
       cancelled = true;
@@ -370,7 +371,7 @@ export default function InventoryPage() {
               smartpassManualLinks={smartpassManualLinks}
               smartpassNotice={smartpassNotice}
               smartpassBusy={smartpassBusy}
-              smartpassAdmin={smartpassAdmin}
+              smartpassAdmin={smartpassCanEdit}
               onExclude={handleExclude}
               onRestore={handleRestore}
               onSaveSmartpass={handleSaveSmartpass}
