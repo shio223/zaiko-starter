@@ -712,15 +712,17 @@ export function TodayBoard() {
           </div>
         </div>
         {showDateNav && (
-        <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => goToDate(addDays(date, -1))}
-            className={NAV_BUTTON_CLASS_TODAY}
-          >
-            ◀ 前
-          </button>
-          <label className="relative flex min-w-0 flex-1 cursor-pointer items-baseline justify-center gap-1 sm:gap-3">
+        <div className="today-date-nav">
+          <div className="today-date-nav-start">
+            <button
+              type="button"
+              onClick={() => goToDate(addDays(date, -1))}
+              className={NAV_BUTTON_CLASS_TODAY}
+            >
+              ◀ 前
+            </button>
+          </div>
+          <label className="today-date-nav-center relative flex min-w-0 cursor-pointer items-baseline justify-center gap-1 sm:gap-3">
             <h1
               className={`truncate text-base font-bold leading-tight sm:text-2xl lg:text-4xl ${weekdayTextClass(date)}`}
             >
@@ -742,23 +744,25 @@ export function TodayBoard() {
               className="absolute inset-0 cursor-pointer opacity-0"
             />
           </label>
-          <button
-            type="button"
-            onClick={() => goToDate(addDays(date, 1))}
-            className={NAV_BUTTON_CLASS_TODAY}
-          >
-            次 ▶
-          </button>
-          {!isToday && (
-            <button type="button" onClick={() => goToDate(today)} className={NAV_BUTTON_CLASS_TODAY}>
-              {display.lockedDisplay ? "今日に戻る" : "今日"}
+          <div className="today-date-nav-end">
+            <button
+              type="button"
+              onClick={() => goToDate(addDays(date, 1))}
+              className={NAV_BUTTON_CLASS_TODAY}
+            >
+              次 ▶
             </button>
-          )}
+            {!isToday && (
+              <button type="button" onClick={() => goToDate(today)} className={NAV_BUTTON_CLASS_TODAY}>
+                {display.lockedDisplay ? "今日に戻る" : "今日"}
+              </button>
+            )}
+          </div>
         </div>
         )}
 
         {!showDateNav && (
-          <div className="flex min-w-0 items-baseline justify-center gap-2">
+          <div className="today-date-nav-center flex min-w-0 items-baseline justify-center gap-2">
             <h1 className={`text-2xl font-bold sm:text-4xl ${weekdayTextClass(date)}`}>
               {formatMonthDayWithWeekday(date)}
             </h1>

@@ -27,7 +27,7 @@ function GlassGlyph({ char, colon }: { char: string; colon: boolean }) {
       <text
         className="today-clock-glyph-shadow"
         x={colon ? 9 : 18}
-        y="43"
+        y="42.6"
         textAnchor="middle"
       >
         {char}
@@ -95,20 +95,20 @@ export function TodayClock({ alwaysOn }: { alwaysOn: boolean }) {
         <svg className="today-clock-defs" aria-hidden="true" focusable="false">
           <defs>
             <linearGradient id="todayClockFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#f4fbff" />
-              <stop offset="0.22" stopColor="#8ec4e4" />
-              <stop offset="0.58" stopColor="#2f6f98" />
-              <stop offset="1" stopColor="#c5d9e6" />
+              <stop offset="0" stopColor="#eef4f7" />
+              <stop offset="0.24" stopColor="#7f97a6" />
+              <stop offset="0.58" stopColor="#3d5566" />
+              <stop offset="1" stopColor="#c3ced6" />
             </linearGradient>
             <linearGradient id="todayClockEdge" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" stopColor="#ffffff" />
-              <stop offset="0.38" stopColor="#6aa3c6" />
-              <stop offset="1" stopColor="#1f4f70" />
+              <stop offset="0.4" stopColor="#6d8494" />
+              <stop offset="1" stopColor="#243744" />
             </linearGradient>
-            <filter id="todayClockSoft" x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur in="SourceAlpha" stdDeviation="1.3" result="blur" />
-              <feOffset in="blur" dx="0" dy="1.6" result="offset" />
-              <feFlood floodColor="#6f9fbe" floodOpacity="0.42" result="flood" />
+            <filter id="todayClockSoft" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur in="SourceAlpha" stdDeviation="0.45" result="blur" />
+              <feOffset in="blur" dx="0" dy="0.6" result="offset" />
+              <feFlood floodColor="#4d6474" floodOpacity="0.22" result="flood" />
               <feComposite in="flood" in2="offset" operator="in" result="shadow" />
               <feMerge>
                 <feMergeNode in="shadow" />
