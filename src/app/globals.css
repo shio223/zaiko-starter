@@ -2630,3 +2630,40 @@ body.inventory-scroll-lock {
     height: 28px;
   }
 }
+
+/* 月間予定：年月の行だけを縦スクロール中も残す。 */
+.month-title-bar {
+  position: -webkit-sticky;
+  position: sticky;
+}
+
+.month-lane-drop {
+  outline: 3px solid #0369a1;
+  outline-offset: -3px;
+  background-color: #e0f2fe;
+}
+
+.month-lane-drop-blocked {
+  outline: 3px solid #be123c;
+  outline-offset: -3px;
+  background-color: #ffe4e6;
+}
+
+.month-ticket-lift {
+  opacity: 0.35;
+}
+
+.month-drag-ghost {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  max-width: 180px;
+  padding: 6px 8px;
+  border: 2px solid #0c4a6e;
+  border-radius: 6px;
+  background-color: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.28);
+}

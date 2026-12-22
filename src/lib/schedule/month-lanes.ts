@@ -16,17 +16,56 @@ export type MonthLaneDay = {
   cells: (MonthLaneCell | undefined)[];
 };
 
+export type MonthLaneAssignment = {
+  schedule_id: string | null;
+  series_id: string | null;
+  lane: number;
+};
+
+export type MonthLaneUnit = {
+  key: string;
+  scheduleId: string | null;
+  seriesId: string | null;
+  /** チケットがある日。連続工事は休日を挟んでも開始から終了まで列を確保する */
+  start: number;
+  end: number;
+  lane: number;
+};
+
+export function monthLaneUnitKey(schedule: Pick<Schedule, "id" | "series_id" | "series_length">): string {
+  if (schedule.series_id && (schedule.series_length ?? 1) > 1) {
+    return `series:${schedule.series_id}`;
+  }
+  return `schedule:${schedule.id}`;
+}
+
+function storedLaneMap(assignments: MonthLaneAssignment[] | undefined): {
+  bySchedule: Map<string, number>;
+  bySeries: Map<string, number>;
+} {
+  const bySchedule = new Map<string, number>();
+  const bySeries = new Map<string, number>();
+  for (const row of assignments ?? []) {
+    if (!Number.isInteger(row.lane) || row.lane < 0) continue;
+    if (row.series_id) bySeries.set(row.series_id, row.lane);
+    else if (row.schedule_id) bySchedule.set(row.schedule_id, row.lane);
+  }
+  return { bySchedule, bySeries };
+}
+
 /**
  * 月間予定の列を決める。
+ * 保存済みの列があればそれを優先し、無い予定だけ従来どおり空いている列へ置く。
  * 同一 series_id の複数日予定は同じレーンに置き、重なる案件は隣の列へずらす。
  * 休日を挟んでもレーンは確保したまま（休日行にはチケットを置かない）。
  * 縦のつながり（span / bridge）は、隣の暦日に同じ series があるときだけ続ける。
  */
 export function buildMonthLaneDays(
   dates: string[],
-  schedulesByDate: Map<string, Schedule[]>
-): { days: MonthLaneDay[]; laneCount: number } {
-  if (dates.length === 0) return { days: [], laneCount: 1 };
+  schedulesByDate: Map<string, Schedule[]>,
+  assignments?: MonthLaneAssignment[]
+): { days: MonthLaneDay[]; laneCount: number; units: MonthLaneUnit[] } {
+  if (dates.length === 0) return { days: [], laneCount: 1, units: [] };
 
   const dateIndex = new Map(dates.map((date, index) => [date, index]));
   type SeriesBlock = {
@@ -71,44 +110,98 @@ export function buildMonthLaneDays(
     return a.key.localeCompare(b.key);
   });
 
-  const laneBySeries = new Map<string, number>();
+  const stored = storedLaneMap(assignments);
   const occupied: number[][] = dates.map(() => []);
+
+  const laneFree = (start: number, end: number, lane: number): boolean => {
+    for (let day = start; day <= end; day++) {
+      if (occupied[day]?.includes(lane)) return false;
+    }
+    return true;
+  };
 
   const findLane = (start: number, end: number): number => {
     let lane = 0;
     for (;;) {
-      let free = true;
-      for (let day = start; day <= end; day++) {
-        if (occupied[day]?.includes(lane)) {
-          free = false;
-          break;
-        }
-      }
-      if (free) return lane;
+      if (laneFree(start, end, lane)) return lane;
       lane += 1;
     }
   };
 
-  for (const block of blocks) {
-    const lane = findLane(block.start, block.end);
-    laneBySeries.set(block.key, lane);
-    for (let day = block.start; day <= block.end; day++) {
+  const occupy = (start: number, end: number, lane: number) => {
+    for (let day = start; day <= end; day++) {
       occupied[day]?.push(lane);
     }
+  };
+
+  const laneBySeries = new Map<string, number>();
+  const pendingBlocks: SeriesBlock[] = [];
+  for (const block of blocks) {
+    const preferred = stored.bySeries.get(block.key);
+    if (preferred !== undefined && laneFree(block.start, block.end, preferred)) {
+      laneBySeries.set(block.key, preferred);
+      occupy(block.start, block.end, preferred);
+    } else {
+      pendingBlocks.push(block);
+    }
+  }
+  for (const block of pendingBlocks) {
+    const lane = findLane(block.start, block.end);
+    laneBySeries.set(block.key, lane);
+    occupy(block.start, block.end, lane);
   }
 
   const singleLaneById = new Map<string, number>();
+  const pendingSingles: { date: string; schedule: Schedule }[] = [];
   for (const item of singles) {
+    const day = dateIndex.get(item.date);
+    if (day === undefined) continue;
+    const preferred = stored.bySchedule.get(item.schedule.id);
+    if (preferred !== undefined && laneFree(day, day, preferred)) {
+      singleLaneById.set(item.schedule.id, preferred);
+      occupy(day, day, preferred);
+    } else {
+      pendingSingles.push(item);
+    }
+  }
+  for (const item of pendingSingles) {
     const day = dateIndex.get(item.date);
     if (day === undefined) continue;
     const lane = findLane(day, day);
     singleLaneById.set(item.schedule.id, lane);
-    occupied[day]?.push(lane);
+    occupy(day, day, lane);
   }
 
   let laneCount = 1;
   for (const lanes of occupied) {
     for (const lane of lanes) laneCount = Math.max(laneCount, lane + 1);
+  }
+
+  const units: MonthLaneUnit[] = [];
+  for (const block of blocks) {
+    const lane = laneBySeries.get(block.key);
+    if (lane === undefined) continue;
+    units.push({
+      key: `series:${block.key}`,
+      scheduleId: null,
+      seriesId: block.key,
+      start: block.start,
+      end: block.end,
+      lane,
+    });
+  }
+  for (const item of singles) {
+    const day = dateIndex.get(item.date);
+    const lane = singleLaneById.get(item.schedule.id);
+    if (day === undefined || lane === undefined) continue;
+    units.push({
+      key: `schedule:${item.schedule.id}`,
+      scheduleId: item.schedule.id,
+      seriesId: null,
+      start: day,
+      end: day,
+      lane,
+    });
   }
 
   const days: MonthLaneDay[] = dates.map((date, dayIndex) => {
@@ -138,5 +231,13 @@ export function buildMonthLaneDays(
     return { date, cells };
   });
 
-  return { days, laneCount };
+  return { days, laneCount, units };
+}
+
+export function assignmentsFromUnits(units: MonthLaneUnit[]): MonthLaneAssignment[] {
+  return units.map((unit) => ({
+    schedule_id: unit.scheduleId,
+    series_id: unit.seriesId,
+    lane: unit.lane,
+  }));
 }

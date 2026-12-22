@@ -4,6 +4,7 @@ const DISPLAY_READ_PATHS = new Set([
   "/api/bff/schedule-day-info",
   "/api/bff/schedule-emergencies",
   "/api/bff/schedules/revision",
+  "/api/bff/schedules/month-lanes",
   "/api/bff/schedules/capabilities",
   "/api/bff/schedule-business-days",
   "/api/bff/held-works",

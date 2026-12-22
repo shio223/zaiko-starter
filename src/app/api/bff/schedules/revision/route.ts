@@ -185,6 +185,11 @@ export async function GET(request: Request) {
     }
   }
 
+  const lanes = await guard.supabase
+    .from("schedule_month_lanes")
+    .select("schedule_id,series_id,lane,updated_at")
+    .order("id", { ascending: true });
+
   const optionalError = [
     members.error,
     offs.error,
@@ -193,6 +198,7 @@ export async function GET(request: Request) {
     emergenciesBoard.error && !isMissingDbObject(emergenciesBoard.error)
       ? emergenciesBoard.error
       : null,
+    lanes.error && !isMissingDbObject(lanes.error) ? lanes.error : null,
   ].find((error) => error && !isMissingDbObject(error));
   if (optionalError) {
     return bffError(optionalError.message, 500, { code: optionalError.code });
@@ -217,6 +223,7 @@ export async function GET(request: Request) {
     members: members.error ? [] : members.data ?? [],
     offs: offs.error ? [] : offs.data ?? [],
     notes: notes.error ? [] : notes.data ?? [],
+    lanes: lanes.error ? [] : lanes.data ?? [],
     emergencies: emergencyRows.map((row) => ({
       id: row.id,
       schedule_id: row.schedule_id,

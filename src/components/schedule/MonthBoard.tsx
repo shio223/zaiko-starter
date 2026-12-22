@@ -1,6 +1,14 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -9,6 +17,7 @@ const ScheduleFormDialog = dynamic(
   () => import("@/components/schedule/ScheduleFormDialog").then((mod) => mod.ScheduleFormDialog),
   { ssr: false }
 );
+import { MonthPickerDialog } from "@/components/schedule/MonthPickerDialog";
 import { DayNoteDialog } from "@/components/schedule/DayNoteDialog";
 import { DayOffDialog } from "@/components/schedule/DayOffDialog";
 const PaperScanDialog = dynamic(
@@ -30,7 +39,13 @@ import { publishCopiedTicket, readCopiedTicket, subscribeCopiedTicket } from "@/
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
 import { compareMembers, groupSchedulesByDate, membersOfSchedule } from "@/lib/utils/schedule";
 import { formatDayOffName } from "@/lib/schedule/day-off-period";
-import { buildMonthLaneDays, type MonthLaneCell } from "@/lib/schedule/month-lanes";
+import {
+  buildMonthLaneDays,
+  type MonthLaneAssignment,
+  type MonthLaneCell,
+} from "@/lib/schedule/month-lanes";
+import { monthScheduleStamp, planMonthLaneMove } from "@/lib/schedule/month-lane-move";
+import { scheduleTitle } from "@/lib/types/schedule";
 import { monthAutoScrollAction, monthScrollAnchorDate } from "@/lib/schedule/month-scroll";
 import {
   addDays,
@@ -130,6 +145,7 @@ function dayRowColors(
 ): {
   row: string;
   dateCell: string;
+  dateCellBg: string;
   linkChip: string;
   holidayName: string | null;
 } {
@@ -138,22 +154,27 @@ function dayRowColors(
   const weekday = weekdayOf(date);
   let row = "bg-slate-50";
   let dateCell = `bg-sky-50 ${text}`;
+  let dateCellBg = "#f0f9ff";
   let linkChip = "bg-sky-100/80";
   if (weekday === 0) {
     row = "bg-sky-50/70";
     dateCell = `bg-sky-100 ${text}`;
+    dateCellBg = "#e0f2fe";
   } else if (holidayName) {
     row = "bg-sky-50/70";
     dateCell = `bg-sky-100 ${text}`;
+    dateCellBg = "#e0f2fe";
     linkChip = "bg-rose-50/90";
   } else if (weekday === 6) {
     row = "bg-sky-50/60";
     dateCell = `bg-sky-100 ${text}`;
+    dateCellBg = "#e0f2fe";
   }
   if (date < today) {
     return {
       row: "bg-[#E5E7EB]",
       dateCell: `bg-[#D1D5DB] ${text}`,
+      dateCellBg: "#D1D5DB",
       linkChip: "bg-transparent",
       holidayName,
     };
@@ -162,11 +183,12 @@ function dayRowColors(
     return {
       row,
       dateCell: `bg-yellow-200 ${text}`,
+      dateCellBg: "#fef08a",
       linkChip: "bg-yellow-100/90",
       holidayName,
     };
   }
-  return { row, dateCell, linkChip, holidayName };
+  return { row, dateCell, dateCellBg, linkChip, holidayName };
 }
 
 /** 日本時間の午前0時を越えたら「今日」を更新する */
@@ -221,6 +243,20 @@ export function MonthBoard() {
   const dates = useMemo(() => datesOfMonth(monthKey), [monthKey]);
   const display = useScheduleDisplay();
   const readOnly = display.readOnly;
+  const [monthTitleTop, setMonthTitleTop] = useState(0);
+  useEffect(() => {
+    const measure = () => {
+      if (display.alwaysOn || display.lockedDisplay) {
+        setMonthTitleTop(0);
+        return;
+      }
+      const header = document.querySelector("header");
+      setMonthTitleTop(header ? Math.round(header.getBoundingClientRect().height) : 0);
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [display.alwaysOn, display.lockedDisplay]);
   const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
     useScheduleData(dates[0], dates[dates.length - 1]);
   const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
@@ -233,9 +269,14 @@ export function MonthBoard() {
     }
     return ids;
   }, [emergencies]);
+  const [laneAssignments, setLaneAssignments] = useState<MonthLaneAssignment[]>([]);
+  const [laneRevision, setLaneRevision] = useState("0:");
+  const [laneSupported, setLaneSupported] = useState(false);
+  const laneBusyRef = useRef(false);
+  const pendingLaneRefreshRef = useRef(false);
   const monthLanes = useMemo(
-    () => buildMonthLaneDays(dates, schedulesByDate),
-    [dates, schedulesByDate]
+    () => buildMonthLaneDays(dates, schedulesByDate, laneAssignments),
+    [dates, schedulesByDate, laneAssignments]
   );
   const laneDayByDate = useMemo(() => {
     const map = new Map<string, (MonthLaneCell | undefined)[]>();
@@ -250,9 +291,33 @@ export function MonthBoard() {
     error: dayInfoError,
     reload: reloadDayInfo,
   } = useScheduleDayInfo(dates[0], dates[dates.length - 1]);
+  const loadMonthLanes = useCallback(async () => {
+    const res = await authedFetch("/api/bff/schedules/month-lanes");
+    const body = (await res.json().catch(() => ({}))) as {
+      lanes?: MonthLaneAssignment[];
+      revision?: string;
+      supported?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(body.error || "予定の並びを読み込めませんでした。");
+    }
+    setLaneAssignments(body.lanes ?? []);
+    setLaneRevision(body.revision ?? "0:");
+    setLaneSupported(Boolean(body.supported));
+  }, []);
+  useEffect(() => {
+    void loadMonthLanes().catch(() => {
+      setLaneSupported(false);
+    });
+  }, [loadMonthLanes, monthKey]);
   const refreshLive = useCallback(async () => {
-    await Promise.all([reload({ silent: true }), reloadDayInfo()]);
-  }, [reload, reloadDayInfo]);
+    if (laneBusyRef.current) {
+      pendingLaneRefreshRef.current = true;
+      return;
+    }
+    await Promise.all([reload({ silent: true }), reloadDayInfo(), loadMonthLanes()]);
+  }, [reload, reloadDayInfo, loadMonthLanes]);
   useScheduleLiveSync(dates[0], dates[dates.length - 1], refreshLive);
   const markUpdated = display.markUpdated;
   useEffect(() => {
@@ -296,12 +361,35 @@ export function MonthBoard() {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
   const [dialog, setDialog] = useState<ScheduleDialogTarget | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copiedSchedule, setCopiedSchedule] = useState<Schedule | null>(() => readCopiedTicket());
   const [pasteDate, setPasteDate] = useState<string | null>(null);
   const [copyToast, setCopyToast] = useState(false);
+  const dragRef = useRef<{
+    scheduleId: string;
+    seriesId: string | null;
+    date: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    touch: boolean;
+    active: boolean;
+    timer: number;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+  const [dragView, setDragView] = useState<{
+    scheduleId: string;
+    seriesId: string | null;
+    x: number;
+    y: number;
+    title: string;
+    date: string;
+    lane: number | null;
+    valid: boolean;
+  } | null>(null);
 
   const goToMonth = (nextMonth: string) => {
     setHeldMonth(nextMonth);
@@ -465,6 +553,235 @@ export function MonthBoard() {
   // 共通ナビ「紙スキャン」から開く
   useEffect(() => subscribePaperScan(() => setScanOpen(true)), []);
 
+  const finishLaneRefresh = useCallback(() => {
+    laneBusyRef.current = false;
+    if (!pendingLaneRefreshRef.current) return;
+    pendingLaneRefreshRef.current = false;
+    void refreshLive();
+  }, [refreshLive]);
+
+  const commitLaneMove = useCallback(
+    async (scheduleId: string, targetLane: number) => {
+      const previous = laneAssignments;
+      const planned = planMonthLaneMove({
+        dates,
+        schedulesByDate,
+        assignments: previous,
+        scheduleId,
+        targetLane,
+      });
+      if (!planned.ok) {
+        window.alert(planned.error);
+        return;
+      }
+      if (!planned.changed) return;
+      setLaneAssignments(planned.assignments);
+      laneBusyRef.current = true;
+      try {
+        if (!laneSupported) {
+          throw new Error(
+            "予定の並び順を保存する準備がまだできていません。supabase/migrations/052_schedule_month_lanes.sql を適用してください。"
+          );
+        }
+        const res = await authedFetch("/api/bff/schedules/month-lanes", {
+          method: "POST",
+          body: JSON.stringify({
+            scheduleId,
+            targetLane,
+            month: monthKey,
+            expectedRevision: laneRevision,
+            scheduleStamp: monthScheduleStamp(schedules),
+          }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          lanes?: MonthLaneAssignment[];
+          revision?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(body.error || "並び順を保存できませんでした。");
+        }
+        if (body.lanes) setLaneAssignments(body.lanes);
+        if (body.revision) setLaneRevision(body.revision);
+      } catch (error) {
+        setLaneAssignments(previous);
+        window.alert(error instanceof Error ? error.message : "並び順を保存できませんでした。");
+        void loadMonthLanes().catch(() => undefined);
+      } finally {
+        finishLaneRefresh();
+      }
+    },
+    [
+      dates,
+      finishLaneRefresh,
+      laneAssignments,
+      laneRevision,
+      laneSupported,
+      loadMonthLanes,
+      monthKey,
+      schedules,
+      schedulesByDate,
+    ]
+  );
+
+  const laneAtPoint = useCallback((x: number, y: number) => {
+    const node = document.elementFromPoint(x, y);
+    if (!(node instanceof Element)) return null;
+    const slot = node.closest("[data-month-lane]");
+    if (!(slot instanceof HTMLElement)) return null;
+    const date = slot.dataset.date;
+    const lane = Number(slot.dataset.monthLane);
+    if (!date || !Number.isInteger(lane)) return null;
+    return { date, lane };
+  }, []);
+
+  const updateDragTarget = useCallback(
+    (x: number, y: number) => {
+      const drag = dragRef.current;
+      if (!drag?.active) return;
+      const hit = laneAtPoint(x, y);
+      const sameDate = hit?.date === drag.date;
+      const planned =
+        sameDate && hit
+          ? planMonthLaneMove({
+              dates,
+              schedulesByDate,
+              assignments: laneAssignments,
+              scheduleId: drag.scheduleId,
+              targetLane: hit.lane,
+            })
+          : null;
+      setDragView((current) =>
+        current
+          ? {
+              ...current,
+              x,
+              y,
+              date: drag.date,
+              lane: sameDate && hit ? hit.lane : null,
+              valid: Boolean(planned?.ok),
+            }
+          : current
+      );
+    },
+    [dates, laneAssignments, laneAtPoint, schedulesByDate]
+  );
+
+  useEffect(() => {
+    const clearDrag = () => {
+      const drag = dragRef.current;
+      if (drag?.timer) window.clearTimeout(drag.timer);
+      dragRef.current = null;
+      setDragView(null);
+      if (!laneBusyRef.current) return;
+      finishLaneRefresh();
+    };
+
+    const onMove = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      if (!drag.active) {
+        if (drag.touch) {
+          if (distance > 12) {
+            window.clearTimeout(drag.timer);
+            dragRef.current = null;
+          }
+          return;
+        }
+        if (distance < 6) return;
+        drag.active = true;
+        laneBusyRef.current = true;
+        suppressClickRef.current = true;
+        const schedule = schedules.find((item) => item.id === drag.scheduleId);
+        setDragView({
+          scheduleId: drag.scheduleId,
+          seriesId: drag.seriesId,
+          x: event.clientX,
+          y: event.clientY,
+          title: schedule ? scheduleTitle(schedule) : "予定",
+          date: drag.date,
+          lane: null,
+          valid: false,
+        });
+      }
+      if (drag.touch) event.preventDefault();
+      updateDragTarget(event.clientX, event.clientY);
+    };
+
+    const onUp = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      window.clearTimeout(drag.timer);
+      const active = drag.active;
+      const hit = active ? laneAtPoint(event.clientX, event.clientY) : null;
+      dragRef.current = null;
+      setDragView(null);
+      if (!active) return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+      if (!hit || hit.date !== drag.date) {
+        finishLaneRefresh();
+        return;
+      }
+      void commitLaneMove(drag.scheduleId, hit.lane);
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", clearDrag);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", clearDrag);
+    };
+  }, [commitLaneMove, finishLaneRefresh, laneAtPoint, schedules, updateDragTarget]);
+
+  const onLanePointerDown = useCallback(
+    (event: ReactPointerEvent, date: string, schedule: Schedule) => {
+      if (readOnly || event.button !== 0) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("[aria-label='この予定をコピー']")) return;
+      const touch = event.pointerType !== "mouse";
+      const drag = {
+        scheduleId: schedule.id,
+        seriesId:
+          schedule.series_id && (schedule.series_length ?? 1) > 1 ? schedule.series_id : null,
+        date,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        touch,
+        active: false,
+        timer: 0,
+      };
+      dragRef.current = drag;
+      if (!touch) return;
+      drag.timer = window.setTimeout(() => {
+        const current = dragRef.current;
+        if (!current || current.pointerId !== drag.pointerId || current.active) return;
+        current.active = true;
+        laneBusyRef.current = true;
+        suppressClickRef.current = true;
+        setDragView({
+          scheduleId: current.scheduleId,
+          seriesId: current.seriesId,
+          x: current.startX,
+          y: current.startY,
+          title: scheduleTitle(schedule),
+          date: current.date,
+          lane: null,
+          valid: false,
+        });
+      }, 420);
+    },
+    [readOnly]
+  );
+
   const defaultNewDate = monthKey === currentMonth ? today : dates[0];
   const defaultYear = Number(monthKey.slice(0, 4));
 
@@ -483,7 +800,10 @@ export function MonthBoard() {
   return (
     <div>
       <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
-        <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
+        <div
+          className="month-title-bar sticky z-20 flex w-full flex-nowrap items-center gap-0.5 bg-slate-50 py-0.5 sm:gap-2"
+          style={{ top: monthTitleTop }}
+        >
           <button
             type="button"
             onClick={() => goToMonth(addMonths(monthKey, -1))}
@@ -491,9 +811,15 @@ export function MonthBoard() {
           >
             ◀ 前
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-center text-base font-bold sm:text-3xl md:text-4xl">
+          <button
+            type="button"
+            onClick={() => setMonthPickerOpen(true)}
+            aria-haspopup="dialog"
+            aria-label={`${formatMonthKey(monthKey)}。月を選択`}
+            className="min-w-0 flex-1 truncate rounded-md px-1 text-center text-base font-bold hover:bg-sky-50 sm:text-3xl md:text-4xl"
+          >
             {formatMonthKey(monthKey)}
-          </h1>
+          </button>
           <button
             type="button"
             onClick={() => goToMonth(addMonths(monthKey, 1))}
@@ -577,10 +903,10 @@ export function MonthBoard() {
         </p>
       )}
 
-      <p className="mb-1 text-sm text-slate-500">収まりきらない日は、左右にスクロールして見られます（日付と休み希望は左に固定）。</p>
+      <p className="mb-1 text-sm text-slate-500">収まりきらない日は、左右にスクロールして見られます。</p>
       {/*
         1日分の予定は、件数にかかわらず横一列（縦には折り返さない）。
-        画面幅を超えるときは、この枠の中で横にスクロールする（日付は左に固定）。
+        画面幅を超えるときは、この枠の中で横にスクロールする。日付欄は一緒に動く。
       */}
       <div
         ref={scrollerRef}
@@ -593,7 +919,7 @@ export function MonthBoard() {
               date={date}
               isToday={date === today}
               laneCells={laneDayByDate.get(date) ?? []}
-              laneCount={monthLanes.laneCount}
+              laneCount={monthLanes.laneCount + (readOnly ? 0 : 1)}
               memberById={memberById}
               dayOffIds={dayOffByDate.get(date) ?? []}
               dayOffPeriods={dayOffPeriodByDate.get(date) ?? {}}
@@ -602,7 +928,10 @@ export function MonthBoard() {
               densityLayout={densityLayout}
               readOnly={readOnly}
               lockedDisplay={display.lockedDisplay}
+              dragView={dragView}
+              onLanePointerDown={readOnly ? undefined : onLanePointerDown}
               onOpen={(schedule) => {
+                if (suppressClickRef.current) return;
                 if (schedule.entry_type === "visit") setSelectedId(schedule.id);
                 setDialog({ schedule, date });
               }}
@@ -621,6 +950,26 @@ export function MonthBoard() {
           ))}
         </div>
       </div>
+
+      {monthPickerOpen && (
+        <MonthPickerDialog
+          monthKey={monthKey}
+          onClose={() => setMonthPickerOpen(false)}
+          onSelect={(nextMonth) => {
+            setMonthPickerOpen(false);
+            goToMonth(nextMonth);
+          }}
+        />
+      )}
+
+      {dragView && (
+        <div
+          className="month-drag-ghost"
+          style={{ left: dragView.x + 12, top: dragView.y + 12 }}
+        >
+          {dragView.title}
+        </div>
+      )}
 
       {dialog && (
         <ScheduleFormDialog
@@ -698,6 +1047,18 @@ type DayRowProps = {
   densityLayout: MonthDensityLayout;
   readOnly?: boolean;
   lockedDisplay?: boolean;
+  dragView?: {
+    scheduleId: string;
+    seriesId: string | null;
+    date: string;
+    lane: number | null;
+    valid: boolean;
+  } | null;
+  onLanePointerDown?: (
+    event: ReactPointerEvent,
+    date: string,
+    schedule: Schedule
+  ) => void;
   onOpen: (schedule: Schedule) => void;
   onAdd: () => void;
   onCopy?: (schedule: Schedule) => void;
@@ -723,6 +1084,8 @@ const DayRow = memo(function DayRow({
   densityLayout,
   readOnly = false,
   lockedDisplay = false,
+  dragView = null,
+  onLanePointerDown,
   onOpen,
   onAdd,
   onCopy,
@@ -753,10 +1116,9 @@ const DayRow = memo(function DayRow({
         isToday ? "relative outline outline-4 -outline-offset-4 outline-amber-400" : ""
       }`}
     >
-      {/* 日付・曜日・休み希望は左に固定（横スクロールしても見える）。背景は不透明にして、下の予定が透けないようにする */}
       <div
         style={{ width: layout.dateColWidth }}
-        className={`sticky left-0 z-20 flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1 ${colors.dateCell}`}
+        className={`flex shrink-0 flex-col items-center border-r border-slate-200 px-0.5 py-1 ${colors.dateCell}`}
       >
         <Link
           href={
@@ -850,31 +1212,56 @@ const DayRow = memo(function DayRow({
           }}
         >
           <div className="flex min-h-full flex-1 flex-nowrap items-stretch" style={{ gap: layout.gap }}>
-            {slots.map((cell, lane) =>
-              cell ? (
-                <ScheduleTicket
+            {slots.map((cell, lane) => {
+              const dropHere =
+                dragView?.date === date && dragView.lane === lane
+                  ? dragView.valid
+                    ? "month-lane-drop"
+                    : "month-lane-drop-blocked"
+                  : "";
+              const lifted = Boolean(
+                cell &&
+                  dragView &&
+                  (cell.schedule.id === dragView.scheduleId ||
+                    (dragView.seriesId && cell.schedule.series_id === dragView.seriesId))
+              );
+              return cell ? (
+                <div
                   key={`${cell.schedule.id}-${lane}`}
-                  schedule={cell.schedule}
-                  members={membersOfSchedule(cell.schedule, memberById)}
-                  onOpen={() => onOpen(cell.schedule)}
-                  onCopy={
-                    onCopy && cell.schedule.entry_type === "visit"
-                      ? () => onCopy(cell.schedule)
+                  data-date={date}
+                  data-month-lane={lane}
+                  className={`flex shrink-0 self-stretch ${dropHere} ${lifted ? "month-ticket-lift" : ""}`}
+                  onPointerDown={
+                    onLanePointerDown
+                      ? (event) => onLanePointerDown(event, date, cell.schedule)
                       : undefined
                   }
-                  selected={cell.schedule.id === selectedId}
-                  width={layout.cardWidth}
-                  span={cell.span}
-                  showHeader={cell.showHeader}
-                  rowPad={layout.pad}
-                  boardWidth={availableWidth}
-                  variant="month"
-                  fullSizeWidth={layout.ticketFullSizeWidth}
-                  standaloneEmergency={standaloneEmergencyIds.has(cell.schedule.id)}
-                />
+                >
+                  <ScheduleTicket
+                    schedule={cell.schedule}
+                    members={membersOfSchedule(cell.schedule, memberById)}
+                    onOpen={() => onOpen(cell.schedule)}
+                    onCopy={
+                      onCopy && cell.schedule.entry_type === "visit"
+                        ? () => onCopy(cell.schedule)
+                        : undefined
+                    }
+                    selected={cell.schedule.id === selectedId}
+                    width={layout.cardWidth}
+                    span={cell.span}
+                    showHeader={cell.showHeader}
+                    rowPad={layout.pad}
+                    boardWidth={availableWidth}
+                    variant="month"
+                    fullSizeWidth={layout.ticketFullSizeWidth}
+                    standaloneEmergency={standaloneEmergencyIds.has(cell.schedule.id)}
+                  />
+                </div>
               ) : (
                 <div
                   key={`empty-${date}-${lane}`}
+                  data-date={date}
+                  data-month-lane={lane}
                   role={onSelectPaste ? "button" : undefined}
                   tabIndex={onSelectPaste ? 0 : undefined}
                   aria-label={onSelectPaste ? `${dayOfMonth(date)}日を貼り付け先にする` : undefined}
@@ -890,12 +1277,12 @@ const DayRow = memo(function DayRow({
                       : undefined
                   }
                   style={{ width: layout.cardWidth }}
-                  className={`min-h-[2.5rem] shrink-0 ${
+                  className={`min-h-[2.5rem] shrink-0 ${dropHere} ${
                     pasteSelected ? "rounded-md outline outline-2 outline-blue-600" : ""
                   }`}
                 />
-              )
-            )}
+              );
+            })}
           </div>
           {!readOnly && (
           <div className={`flex shrink-0 flex-col ${layout.compact ? "gap-0.5" : "gap-1"}`} style={{ width: layout.addWidth }}>
