@@ -2807,3 +2807,97 @@ body.inventory-scroll-lock {
   font-weight: 700;
   box-shadow: 0 8px 18px rgba(15, 23, 42, 0.28);
 }
+
+/* 今日の配置の現在時刻。日付の真上・中央。枠と背景は付けない */
+.today-clock-row {
+  position: relative;
+  display: -webkit-flex;
+  display: flex;
+  align-items: center;
+  -webkit-align-items: center;
+  justify-content: center;
+  -webkit-justify-content: center;
+  min-height: 36px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.today-clock-row-always {
+  min-height: 44px;
+}
+
+.today-clock-se {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  -webkit-transform: translateY(-50%);
+  transform: translateY(-50%);
+}
+
+.today-clock {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0b1f3a;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.today-clock-always {
+  font-size: 40px;
+}
+
+.today-clock-digit,
+.today-clock-colon {
+  display: inline-block;
+  text-align: center;
+}
+
+.today-clock-digit {
+  width: 0.68em;
+}
+
+.today-clock-colon {
+  width: 0.36em;
+}
+
+@media (min-width: 640px) {
+  .today-clock-row {
+    min-height: 44px;
+  }
+
+  .today-clock-row-always {
+    min-height: 60px;
+  }
+
+  .today-clock {
+    font-size: 40px;
+  }
+
+  .today-clock-always {
+    font-size: 56px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .today-clock-row {
+    min-height: 52px;
+  }
+
+  .today-clock-row-always {
+    min-height: 68px;
+  }
+
+  .today-clock {
+    font-size: 48px;
+  }
+
+  .today-clock-always {
+    font-size: 64px;
+  }
+}

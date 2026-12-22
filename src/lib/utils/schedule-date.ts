@@ -33,6 +33,21 @@ export function todayDateKey(): string {
   }).format(new Date());
 }
 
+/** 日本時間の現在時刻。秒は含めず HH:mm で返す。 */
+export function formatJstHm(date: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Tokyo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const hourRaw = parts.find((part) => part.type === "hour")?.value ?? "00";
+  const minuteRaw = parts.find((part) => part.type === "minute")?.value ?? "00";
+  const hour = hourRaw === "24" ? "00" : hourRaw.padStart(2, "0");
+  const minute = minuteRaw.padStart(2, "0");
+  return `${hour}:${minute}`;
+}
+
 export function isValidDateKey(value: string | null | undefined): value is string {
   if (!value || !DATE_KEY_PATTERN.test(value)) {
     return false;

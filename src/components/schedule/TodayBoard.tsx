@@ -17,6 +17,7 @@ const PaperScanDialog = dynamic(
 import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
 import type { ScheduleDialogTarget } from "@/components/schedule/ScheduleFormDialog";
 import { SupportChatButton } from "@/components/schedule/SupportChat";
+import { TodayClock } from "@/components/schedule/TodayClock";
 const ScheduleFormDialog = dynamic(
   () => import("@/components/schedule/ScheduleFormDialog").then((mod) => mod.ScheduleFormDialog),
   { ssr: false }
@@ -704,8 +705,11 @@ export function TodayBoard() {
   return (
     <div className="overflow-x-hidden">
       <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
-        <div className="flex justify-end">
-          <SupportChatButton readOnly={readOnly} />
+        <div className={`today-clock-row${display.alwaysOn ? " today-clock-row-always" : ""}`}>
+          <TodayClock alwaysOn={display.alwaysOn} />
+          <div className="today-clock-se">
+            <SupportChatButton readOnly={readOnly} />
+          </div>
         </div>
         {showDateNav && (
         <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
