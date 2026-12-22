@@ -45,6 +45,11 @@ import {
   type MonthLaneCell,
 } from "@/lib/schedule/month-lanes";
 import { monthScheduleStamp, planMonthLaneMove } from "@/lib/schedule/month-lane-move";
+import {
+  reduceLaneDrag,
+  TOUCH_HOLD_MS,
+  type LaneDragSession,
+} from "@/lib/schedule/month-lane-pointer";
 import { scheduleTitle } from "@/lib/types/schedule";
 import { monthAutoScrollAction, monthScrollAnchorDate } from "@/lib/schedule/month-scroll";
 import {
@@ -368,23 +373,18 @@ export function MonthBoard() {
   const [copiedSchedule, setCopiedSchedule] = useState<Schedule | null>(() => readCopiedTicket());
   const [pasteDate, setPasteDate] = useState<string | null>(null);
   const [copyToast, setCopyToast] = useState(false);
-  const dragRef = useRef<{
-    scheduleId: string;
-    seriesId: string | null;
-    date: string;
-    pointerId: number;
-    startX: number;
-    startY: number;
-    touch: boolean;
-    active: boolean;
-    timer: number;
-  } | null>(null);
+  const dragRef = useRef<(LaneDragSession & { timer: number; slot: HTMLElement | null }) | null>(
+    null
+  );
+  const edgeScrollRef = useRef(0);
   const suppressClickRef = useRef(false);
   const [dragView, setDragView] = useState<{
     scheduleId: string;
     seriesId: string | null;
     x: number;
     y: number;
+    startX: number;
+    startY: number;
     title: string;
     date: string;
     lane: number | null;
@@ -560,6 +560,30 @@ export function MonthBoard() {
     void refreshLive();
   }, [refreshLive]);
 
+  const stopEdgeScroll = useCallback(() => {
+    if (!edgeScrollRef.current) return;
+    window.cancelAnimationFrame(edgeScrollRef.current);
+    edgeScrollRef.current = 0;
+  }, []);
+
+  const startEdgeScroll = useCallback(() => {
+    if (edgeScrollRef.current) return;
+    const tick = () => {
+      const drag = dragRef.current;
+      const scroller = scrollerRef.current;
+      if (!drag?.active || !scroller) {
+        edgeScrollRef.current = 0;
+        return;
+      }
+      const rect = scroller.getBoundingClientRect();
+      const zone = 44;
+      if (drag.lastX <= rect.left + zone) scroller.scrollLeft -= 18;
+      else if (drag.lastX >= rect.right - zone) scroller.scrollLeft += 18;
+      edgeScrollRef.current = window.requestAnimationFrame(tick);
+    };
+    edgeScrollRef.current = window.requestAnimationFrame(tick);
+  }, []);
+
   const commitLaneMove = useCallback(
     async (scheduleId: string, targetLane: number) => {
       const previous = laneAssignments;
@@ -668,78 +692,166 @@ export function MonthBoard() {
   );
 
   useEffect(() => {
+    const releaseClickSoon = () => {
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 400);
+    };
+
+    const showDrag = (session: LaneDragSession) => {
+      const schedule = schedules.find((item) => item.id === session.scheduleId);
+      laneBusyRef.current = true;
+      suppressClickRef.current = true;
+      setDragView({
+        scheduleId: session.scheduleId,
+        seriesId: session.seriesId,
+        x: session.lastX,
+        y: session.lastY,
+        startX: session.startX,
+        startY: session.startY,
+        title: schedule ? scheduleTitle(schedule) : "予定",
+        date: session.date,
+        lane: null,
+        valid: false,
+      });
+      startEdgeScroll();
+    };
+
     const clearDrag = () => {
       const drag = dragRef.current;
       if (drag?.timer) window.clearTimeout(drag.timer);
+      const wasActive = Boolean(drag?.active);
       dragRef.current = null;
+      stopEdgeScroll();
       setDragView(null);
+      if (wasActive) {
+        suppressClickRef.current = true;
+        releaseClickSoon();
+      }
       if (!laneBusyRef.current) return;
       finishLaneRefresh();
     };
 
-    const onMove = (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || event.pointerId !== drag.pointerId) return;
-      const dx = event.clientX - drag.startX;
-      const dy = event.clientY - drag.startY;
-      const distance = Math.sqrt(dx * dx + dy * dy);
-      if (!drag.active) {
-        if (drag.touch) {
-          if (distance > 12) {
-            window.clearTimeout(drag.timer);
-            dragRef.current = null;
-          }
-          return;
-        }
-        if (distance < 6) return;
-        drag.active = true;
-        laneBusyRef.current = true;
-        suppressClickRef.current = true;
-        const schedule = schedules.find((item) => item.id === drag.scheduleId);
-        setDragView({
-          scheduleId: drag.scheduleId,
-          seriesId: drag.seriesId,
-          x: event.clientX,
-          y: event.clientY,
-          title: schedule ? scheduleTitle(schedule) : "予定",
-          date: drag.date,
-          lane: null,
-          valid: false,
-        });
+    const apply = (
+      event: Parameters<typeof reduceLaneDrag>[1],
+      native?: Event
+    ) => {
+      const current = dragRef.current;
+      const reduced = reduceLaneDrag(current, event);
+      if (reduced.session && current) {
+        dragRef.current = { ...current, ...reduced.session };
+      } else {
+        dragRef.current = null;
       }
-      if (drag.touch) event.preventDefault();
-      updateDragTarget(event.clientX, event.clientY);
-    };
-
-    const onUp = (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || event.pointerId !== drag.pointerId) return;
-      window.clearTimeout(drag.timer);
-      const active = drag.active;
-      const hit = active ? laneAtPoint(event.clientX, event.clientY) : null;
-      dragRef.current = null;
-      setDragView(null);
-      if (!active) return;
-      suppressClickRef.current = true;
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 0);
-      if (!hit || hit.date !== drag.date) {
-        finishLaneRefresh();
+      const effect = reduced.effect;
+      if (effect.type === "scroll") {
+        if (current?.timer) window.clearTimeout(current.timer);
         return;
       }
-      void commitLaneMove(drag.scheduleId, hit.lane);
+      if (effect.type === "activate") {
+        showDrag(effect.session);
+        return;
+      }
+      if (effect.type === "move") {
+        if (effect.preventScroll && native?.cancelable && native.type.startsWith("touch")) {
+          native.preventDefault();
+        }
+        updateDragTarget(effect.session.lastX, effect.session.lastY);
+        return;
+      }
+      if (effect.type === "cancel") {
+        clearDrag();
+        return;
+      }
+      if (effect.type === "finish") {
+        if (current?.timer) window.clearTimeout(current.timer);
+        stopEdgeScroll();
+        setDragView(null);
+        suppressClickRef.current = true;
+        releaseClickSoon();
+        const hit = laneAtPoint(effect.x, effect.y);
+        if (!hit || hit.date !== effect.session.date) {
+          finishLaneRefresh();
+          return;
+        }
+        void commitLaneMove(effect.session.scheduleId, hit.lane);
+      }
     };
 
-    window.addEventListener("pointermove", onMove, { passive: false });
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", clearDrag);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", clearDrag);
+    const onMove = (event: PointerEvent) => {
+      apply(
+        { type: "pointermove", pointerId: event.pointerId, x: event.clientX, y: event.clientY },
+        event
+      );
     };
-  }, [commitLaneMove, finishLaneRefresh, laneAtPoint, schedules, updateDragTarget]);
+    const onUp = (event: PointerEvent) => {
+      apply(
+        { type: "pointerup", pointerId: event.pointerId, x: event.clientX, y: event.clientY },
+        event
+      );
+    };
+    const onPointerCancel = (event: PointerEvent) => {
+      apply({ type: "pointercancel", pointerId: event.pointerId }, event);
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (!touch) return;
+      apply({ type: "touchmove", x: touch.clientX, y: touch.clientY }, event);
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      const drag = dragRef.current;
+      apply(
+        {
+          type: "touchend",
+          x: touch ? touch.clientX : drag?.lastX ?? 0,
+          y: touch ? touch.clientY : drag?.lastY ?? 0,
+        },
+        event
+      );
+    };
+    const onTouchCancel = (event: TouchEvent) => {
+      apply({ type: "touchcancel" }, event);
+    };
+    const onContextMenu = (event: Event) => {
+      if (!dragRef.current?.touch) return;
+      event.preventDefault();
+    };
+
+    const listen = (target: Window | Document) => {
+      target.addEventListener("pointermove", onMove as EventListener, { passive: false });
+      target.addEventListener("pointerup", onUp as EventListener);
+      target.addEventListener("pointercancel", onPointerCancel as EventListener);
+      target.addEventListener("touchmove", onTouchMove as EventListener, { passive: false });
+      target.addEventListener("touchend", onTouchEnd as EventListener);
+      target.addEventListener("touchcancel", onTouchCancel as EventListener);
+    };
+    const unlisten = (target: Window | Document) => {
+      target.removeEventListener("pointermove", onMove as EventListener);
+      target.removeEventListener("pointerup", onUp as EventListener);
+      target.removeEventListener("pointercancel", onPointerCancel as EventListener);
+      target.removeEventListener("touchmove", onTouchMove as EventListener);
+      target.removeEventListener("touchend", onTouchEnd as EventListener);
+      target.removeEventListener("touchcancel", onTouchCancel as EventListener);
+    };
+    listen(window);
+    listen(document);
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => {
+      unlisten(window);
+      unlisten(document);
+      window.removeEventListener("contextmenu", onContextMenu);
+      stopEdgeScroll();
+    };
+  }, [
+    commitLaneMove,
+    finishLaneRefresh,
+    laneAtPoint,
+    schedules,
+    startEdgeScroll,
+    stopEdgeScroll,
+    updateDragTarget,
+  ]);
 
   const onLanePointerDown = useCallback(
     (event: ReactPointerEvent, date: string, schedule: Schedule) => {
@@ -747,6 +859,19 @@ export function MonthBoard() {
       const target = event.target;
       if (target instanceof Element && target.closest("[aria-label='この予定をコピー']")) return;
       const touch = event.pointerType !== "mouse";
+      const slot =
+        event.currentTarget instanceof HTMLElement
+          ? event.currentTarget
+          : target instanceof Element
+            ? target.closest("[data-month-lane]")
+            : null;
+      if (slot instanceof HTMLElement) {
+        try {
+          slot.setPointerCapture(event.pointerId);
+        } catch {
+          // 捕捉できない端末でも、画面と文書の移動監視で並び替えを続ける
+        }
+      }
       const drag = {
         scheduleId: schedule.id,
         seriesId:
@@ -755,31 +880,48 @@ export function MonthBoard() {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
         touch,
         active: false,
         timer: 0,
+        slot: slot instanceof HTMLElement ? slot : null,
       };
       dragRef.current = drag;
       if (!touch) return;
       drag.timer = window.setTimeout(() => {
         const current = dragRef.current;
         if (!current || current.pointerId !== drag.pointerId || current.active) return;
-        current.active = true;
+        const reduced = reduceLaneDrag(current, { type: "hold" });
+        if (reduced.session) dragRef.current = { ...current, ...reduced.session };
+        if (reduced.effect.type !== "activate") return;
+        const scheduleTitleText = scheduleTitle(schedule);
         laneBusyRef.current = true;
         suppressClickRef.current = true;
         setDragView({
-          scheduleId: current.scheduleId,
-          seriesId: current.seriesId,
-          x: current.startX,
-          y: current.startY,
-          title: scheduleTitle(schedule),
-          date: current.date,
+          scheduleId: reduced.effect.session.scheduleId,
+          seriesId: reduced.effect.session.seriesId,
+          x: reduced.effect.session.lastX,
+          y: reduced.effect.session.lastY,
+          startX: reduced.effect.session.startX,
+          startY: reduced.effect.session.startY,
+          title: scheduleTitleText,
+          date: reduced.effect.session.date,
           lane: null,
           valid: false,
         });
-      }, 420);
+        startEdgeScroll();
+        const captured = dragRef.current?.slot;
+        if (captured) {
+          try {
+            captured.setPointerCapture(drag.pointerId);
+          } catch {
+            // 長押し後に捕捉し直す。失敗しても touchmove で追従する
+          }
+        }
+      }, TOUCH_HOLD_MS);
     },
-    [readOnly]
+    [readOnly, startEdgeScroll]
   );
 
   const defaultNewDate = monthKey === currentMonth ? today : dates[0];
@@ -798,12 +940,11 @@ export function MonthBoard() {
     [defaultNewDate]
   );
   return (
-    <div>
-      <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
-        <div
-          className="month-title-bar sticky z-20 flex w-full flex-nowrap items-center gap-0.5 bg-slate-50 py-0.5 sm:gap-2"
-          style={{ top: monthTitleTop }}
-        >
+    <div className={`month-board${dragView ? " month-board-dragging" : ""}`}>
+      <div
+        className="month-title-bar sticky z-20 flex w-full flex-nowrap items-center gap-0.5 py-0.5 sm:gap-2"
+        style={{ top: monthTitleTop }}
+      >
           <button
             type="button"
             onClick={() => goToMonth(addMonths(monthKey, -1))}
@@ -835,8 +976,9 @@ export function MonthBoard() {
             今日
           </button>
           {loading && <span className="hidden text-xl text-slate-500 sm:inline">読み込み中…</span>}
-        </div>
+      </div>
 
+      <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
         <div className="flex w-full flex-nowrap items-center gap-0.5 sm:gap-2">
           <div
             className="flex min-w-0 flex-1 items-center gap-0.5 rounded-md border border-slate-300 bg-white p-0.5 sm:flex-none sm:gap-1 sm:rounded-xl sm:border-2 sm:p-1"
@@ -1053,6 +1195,10 @@ type DayRowProps = {
     date: string;
     lane: number | null;
     valid: boolean;
+    x: number;
+    y: number;
+    startX: number;
+    startY: number;
   } | null;
   onLanePointerDown?: (
     event: ReactPointerEvent,
@@ -1230,7 +1376,16 @@ const DayRow = memo(function DayRow({
                   key={`${cell.schedule.id}-${lane}`}
                   data-date={date}
                   data-month-lane={lane}
-                  className={`flex shrink-0 self-stretch ${dropHere} ${lifted ? "month-ticket-lift" : ""}`}
+                  className={`month-lane-hit flex shrink-0 self-stretch ${dropHere} ${lifted ? "month-ticket-lift" : ""}`}
+                  style={
+                    lifted && dragView
+                      ? {
+                          transform: `translate(${dragView.x - dragView.startX}px, ${
+                            dragView.y - dragView.startY - 6
+                          }px)`,
+                        }
+                      : undefined
+                  }
                   onPointerDown={
                     onLanePointerDown
                       ? (event) => onLanePointerDown(event, date, cell.schedule)
