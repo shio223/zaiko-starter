@@ -1,11 +1,21 @@
-import { requireAppApiUser } from "@/lib/auth/api-auth";
-import { requireAdmin } from "@/lib/device-auth/api-guard";
+import { NextResponse } from "next/server";
+import { requireSmartpassManualEditor } from "@/lib/smartpass/manual-auth";
 
-/** CSV取り込みは、端末認証済みのBFFかつ管理者だけ許可する。 */
+/**
+ * CSV読み込みは、SmartPass手入力と同じ端末条件。
+ * 登録済みの共用端末、または管理者の通常端末。SE権限だけでは許可しない。
+ */
 export async function requireSmartpassImportAdmin(request: Request) {
-  const device = await requireAppApiUser(request);
-  if (!device.ok) return device;
-  const admin = await requireAdmin(request);
-  if (!admin.ok) return admin;
-  return { ok: true as const };
+  const auth = await requireSmartpassManualEditor(request);
+  if (auth.ok) return auth;
+  if (auth.response.status === 403) {
+    return {
+      ok: false as const,
+      response: NextResponse.json(
+        { error: "この端末ではCSVを読み込めません。" },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      ),
+    };
+  }
+  return auth;
 }

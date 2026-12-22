@@ -2271,21 +2271,26 @@ td.smartpass-amount {
 
 .smartpass-line-editing {
   background-color: #b9d7f2;
+  outline: 2px solid #1d4f91;
+  outline-offset: -2px;
+  white-space: normal;
 }
 
 .smartpass-editor {
-  display: inline-block;
+  display: block;
   vertical-align: middle;
+  width: 100%;
   max-width: 100%;
 }
 
 .smartpass-edit-input {
-  width: 7.5em;
+  display: block;
+  width: 100%;
   max-width: 100%;
-  height: 22px;
+  height: 28px;
   margin: 0;
-  padding: 0 3px;
-  border: 1px solid #1d4f91;
+  padding: 2px 4px;
+  border: 2px solid #1d4f91;
   background-color: #ffffff;
   color: #1a365d;
   font: inherit;
@@ -2300,14 +2305,29 @@ td.smartpass-amount {
   display: block;
   white-space: normal;
   line-height: 1.3;
-  padding: 2px 0 4px;
+  padding: 4px 0;
 }
 
 .smartpass-edit-actions button {
-  margin: 0 4px 0 0;
-  padding: 1px 6px;
-  font-size: 12px;
+  margin: 0 6px 4px 0;
+  padding: 6px 12px;
+  min-height: 32px;
+  font-size: 13px;
+  font-weight: bold;
   line-height: 1.3;
+  cursor: pointer;
+}
+
+.smartpass-edit-confirm {
+  background-color: #1d4f91;
+  color: #ffffff;
+  border: 1px solid #163e73;
+}
+
+.smartpass-edit-cancel {
+  background-color: #ffffff;
+  color: #1a365d;
+  border: 1px solid #1d4f91;
 }
 
 .smartpass-edit-scope,
@@ -2628,6 +2648,12 @@ body.inventory-scroll-lock {
   .smartpass-edit-input {
     min-height: 28px;
     height: 28px;
+  }
+
+  .smartpass-edit-actions button {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 14px;
   }
 }
 

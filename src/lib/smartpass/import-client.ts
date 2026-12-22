@@ -53,12 +53,13 @@ export class SmartpassCsvImportError extends Error {
   }
 }
 
-export async function fetchAdminSession(): Promise<boolean> {
-  const res = await fetch("/api/admin/session", {
+export async function fetchSmartpassImportAccess(): Promise<boolean> {
+  const res = await fetch("/api/bff/smartpass/import", {
     credentials: "include",
     cache: "no-store",
   });
-  return res.ok;
+  const body = (await res.json().catch(() => ({}))) as { canImport?: boolean };
+  return res.ok && body.canImport === true;
 }
 
 export async function previewSmartpassCsvImport(

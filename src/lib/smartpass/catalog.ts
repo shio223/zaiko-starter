@@ -61,6 +61,19 @@ export function isRegisterableSmartpassItem(item: {
   );
 }
 
+/** 手入力の明細。親品番・型式番号・型式名称のいずれかがあれば一覧に出せる。 */
+export function isManualSmartpassItem(item: {
+  parent_part_number: string;
+  model_number: string;
+  model_name: string;
+}): boolean {
+  return (
+    item.parent_part_number !== "" ||
+    item.model_number !== "" ||
+    item.model_name !== ""
+  );
+}
+
 export type SmartpassCsvParse = {
   sourceRows: number;
   skippedBlank: number;
@@ -226,7 +239,7 @@ export function buildSmartpassIndex(items: SmartpassItem[]): SmartpassIndex {
   const byHyphenParent = new Map<string, SmartpassItem[]>();
   const byHyphenModel = new Map<string, SmartpassItem[]>();
   for (const item of items) {
-    if (!isRegisterableSmartpassItem(item)) continue;
+    if (!isManualSmartpassItem(item)) continue;
     pushItem(byParent, item.parent_part_number, item);
     pushItem(byModel, item.model_number, item);
     pushItem(byHyphenParent, stripSmartpassHyphens(item.parent_part_number), item);
@@ -343,7 +356,7 @@ export function estimatedSmartpassCandidates(
   if (partNumber === "" || stripSmartpassHyphens(partNumber) === "") return [];
   const out: SmartpassCandidate[] = [];
   for (const item of items) {
-    if (!isRegisterableSmartpassItem(item)) continue;
+    if (!isManualSmartpassItem(item)) continue;
     if (item.parent_part_number === partNumber || item.model_number === partNumber) continue;
     const parentEst = isHyphenOnlyDifference(partNumber, item.parent_part_number);
     const modelEst = isHyphenOnlyDifference(partNumber, item.model_number);

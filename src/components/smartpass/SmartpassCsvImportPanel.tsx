@@ -15,7 +15,7 @@ import {
 } from "@/lib/smartpass/csv-import";
 import {
   createSmartpassImportRequestId,
-  fetchAdminSession,
+  fetchSmartpassImportAccess,
   previewSmartpassCsvImport,
   startSmartpassCsvImport,
   SmartpassCsvImportError,
@@ -26,7 +26,7 @@ type Phase = "idle" | "checking" | "reading" | "importing" | "done" | "error";
 
 export function SmartpassCsvImportPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [adminReady, setAdminReady] = useState<boolean | null>(null);
+  const [canImportCsv, setCanImportCsv] = useState<boolean | null>(null);
   const [phase, setPhase] = useState<Phase>("checking");
   const [error, setError] = useState<string | null>(null);
   const [filename, setFilename] = useState<string | null>(null);
@@ -37,15 +37,15 @@ export function SmartpassCsvImportPanel() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchAdminSession()
+    fetchSmartpassImportAccess()
       .then((ok) => {
         if (cancelled) return;
-        setAdminReady(ok);
+        setCanImportCsv(ok);
         setPhase("idle");
       })
       .catch(() => {
         if (cancelled) return;
-        setAdminReady(false);
+        setCanImportCsv(false);
         setPhase("idle");
       });
     return () => {
@@ -116,20 +116,15 @@ export function SmartpassCsvImportPanel() {
     }
   };
 
-  if (adminReady === false) {
+  if (canImportCsv === false) {
     return (
       <AccessPanel title="CSV読み込み">
         <ProcessStatusBanner tone="error">
-          取り込みは管理者だけが実行できます。
+          この端末ではCSVを読み込めません。
         </ProcessStatusBanner>
         <p className="text-sm mt-2">
-          管理者ログインのあと、メインメニューの「CSV読み込み」へ戻ってください。
+          登録済みの共用端末、または管理者の通常端末で実行できます。
         </p>
-        <div className="mt-3">
-          <AccessButton href="/admin/login" variant="blue">
-            管理者ログイン
-          </AccessButton>
-        </div>
       </AccessPanel>
     );
   }
@@ -146,7 +141,7 @@ export function SmartpassCsvImportPanel() {
           <AccessButton
             variant="orange"
             onClick={() => fileInputRef.current?.click()}
-            disabled={busy || adminReady !== true}
+            disabled={busy || canImportCsv !== true}
           >
             CSVファイルを選択
           </AccessButton>

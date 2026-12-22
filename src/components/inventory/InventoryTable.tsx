@@ -245,7 +245,7 @@ function snapshotForItem(
   exclusions: SmartpassExclusion[]
 ) {
   const siblings = items
-    .filter((row) => row.parent === item.parent)
+    .filter((row) => (item.parent === "" ? row.id === item.id : row.parent === item.parent))
     .map((row) => ({
       id: row.id,
       updatedAt: row.updatedAt,
@@ -297,15 +297,15 @@ function snapshotForItem(
 }
 
 function draftSaveError(draft: SmartpassDraft): string | null {
+  if (draft.parent === "" && draft.model === "" && draft.name === "") {
+    return "親品番、型式番号、型式名称のいずれかを入力してください。";
+  }
   if (
-    draft.parent === "" ||
-    draft.model === "" ||
-    draft.name === "" ||
     draft.parent !== draft.parent.trim() ||
     draft.model !== draft.model.trim() ||
     draft.name !== draft.name.trim()
   ) {
-    return "親品番、型式番号、型式名称を入力してください。前後の空白は保存しません。";
+    return "前後の空白は保存しません。";
   }
   const parsed = parseSmartpassAmountInput(draft.standard);
   if (parsed.kind === "error") {
@@ -350,7 +350,7 @@ const InventoryRow = memo(function InventoryRow({
   canEdit: boolean;
   draft: SmartpassDraft | null;
   onStartEdit: (productId: string, item: SmartpassItem, field: SmartpassDraft["focus"]) => void;
-  onStartCreate: (productId: string) => void;
+  onStartCreate: (productId: string, field: SmartpassDraft["focus"]) => void;
   onDraftChange: (draft: SmartpassDraft) => void;
   onCancelEdit: () => void;
   onSaveEdit: () => void;
@@ -434,7 +434,7 @@ function CandidateLines({
   canEdit: boolean;
   draft: SmartpassDraft | null;
   onStartEdit: (productId: string, item: SmartpassItem, field: SmartpassDraft["focus"]) => void;
-  onStartCreate: (productId: string) => void;
+  onStartCreate: (productId: string, field: SmartpassDraft["focus"]) => void;
   onDraftChange: (draft: SmartpassDraft) => void;
   onCancelEdit: () => void;
   onSaveEdit: () => void;
@@ -448,7 +448,11 @@ function CandidateLines({
   if (candidates.length === 0 && !(canEdit && editingHere && draft?.itemId === null)) {
     if (!canEdit || field === "order") return null;
     return (
-      <button type="button" className="smartpass-edit-open" onClick={() => onStartCreate(productId)}>
+      <button
+        type="button"
+        className="smartpass-edit-open"
+        onClick={() => onStartCreate(productId, field)}
+      >
         入力
       </button>
     );
@@ -457,7 +461,7 @@ function CandidateLines({
     <>
       {candidates.map((candidate) => {
         const key = pairKey(productId, candidate.item.id);
-        const editing = editingHere && draft?.itemId === candidate.item.id;
+        const editing = editingHere && draft?.itemId === candidate.item.id && draft.focus === field;
         return (
           <div
             key={candidate.item.id}
@@ -496,10 +500,10 @@ function CandidateLines({
                 className="smartpass-edit-open"
                 onClick={() => onStartEdit(productId, candidate.item, field)}
               >
-                {field === "parent" && candidate.item.parent_part_number}
-                {field === "model" && candidate.item.model_number}
-                {field === "name" && candidate.item.model_name}
-                {field === "standard" && (amountText(candidate.item.standard_amount) || "　")}
+                {field === "parent" && (candidate.item.parent_part_number || "入力")}
+                {field === "model" && (candidate.item.model_number || "入力")}
+                {field === "name" && (candidate.item.model_name || "入力")}
+                {field === "standard" && (amountText(candidate.item.standard_amount) || "入力")}
               </button>
             ) : (
               <span>
@@ -520,11 +524,11 @@ function CandidateLines({
         );
       })}
       {canEdit && field === "parent" && !editingHere && (
-        <button type="button" className="smartpass-edit-open" onClick={() => onStartCreate(productId)}>
+        <button type="button" className="smartpass-edit-open" onClick={() => onStartCreate(productId, "parent")}>
           追加
         </button>
       )}
-      {editingHere && draft?.itemId === null && (
+      {editingHere && draft?.itemId === null && draft.focus === field && (
         <div className="smartpass-line smartpass-line-editing">
           <SmartpassEditor
             draft={draft}
@@ -539,6 +543,20 @@ function CandidateLines({
             linkedCount={linkedCount}
           />
         </div>
+      )}
+      {candidates.length === 0 &&
+        editingHere &&
+        draft?.itemId === null &&
+        draft.focus !== field &&
+        canEdit &&
+        field !== "order" && (
+        <button
+          type="button"
+          className="smartpass-edit-open"
+          onClick={() => onStartCreate(productId, field)}
+        >
+          入力
+        </button>
       )}
     </>
   );
@@ -621,10 +639,20 @@ function SmartpassEditor({
       />
       {field === draft.focus && (
         <span className="smartpass-edit-actions">
-          <button type="button" disabled={saving} onClick={onSaveEdit}>
-            確定
+          <button
+            type="button"
+            className="smartpass-edit-confirm"
+            disabled={saving}
+            onClick={onSaveEdit}
+          >
+            {saving ? "保存中…" : "確定"}
           </button>
-          <button type="button" disabled={saving} onClick={onCancelEdit}>
+          <button
+            type="button"
+            className="smartpass-edit-cancel"
+            disabled={saving}
+            onClick={onCancelEdit}
+          >
             キャンセル
           </button>
           {draft.conflict && (
@@ -1253,31 +1281,36 @@ function InventoryTableInner({
                   conflict: false,
                 });
               }}
-              onStartCreate={(productId) => {
+              onStartCreate={(productId, field) => {
                 setEditError(null);
-                setDraft({
-                  productId,
-                  itemId: null,
-                  parent: "",
-                  model: "",
-                  name: "",
-                  standard: "",
-                  focus: "parent",
-                  expectedUpdatedAt: null,
-                  expectedExistingItemId: null,
-                  expectedParentPartNumber: "",
-                  expectedModelNumber: "",
-                  expectedModelName: "",
-                  expectedStandardAmount: "",
-                  expectedOrderAmount: "",
-                  expectedSiblings: [],
-                  expectedAmountItemCount: 0,
-                  expectedLinkedCount: 0,
-                  expectedManualLinkCount: 0,
-                  baselineItems: baselineItemsOf(smartpassItems),
-                  baselineLinks: smartpassManualLinks,
-                  baselineExclusions: smartpassExclusions,
-                  conflict: false,
+                setDraft((current) => {
+                  if (current && current.productId === productId && current.itemId === null) {
+                    return { ...current, focus: field };
+                  }
+                  return {
+                    productId,
+                    itemId: null,
+                    parent: "",
+                    model: "",
+                    name: "",
+                    standard: "",
+                    focus: field,
+                    expectedUpdatedAt: null,
+                    expectedExistingItemId: null,
+                    expectedParentPartNumber: "",
+                    expectedModelNumber: "",
+                    expectedModelName: "",
+                    expectedStandardAmount: "",
+                    expectedOrderAmount: "",
+                    expectedSiblings: [],
+                    expectedAmountItemCount: 0,
+                    expectedLinkedCount: 0,
+                    expectedManualLinkCount: 0,
+                    baselineItems: baselineItemsOf(smartpassItems),
+                    baselineLinks: smartpassManualLinks,
+                    baselineExclusions: smartpassExclusions,
+                    conflict: false,
+                  };
                 });
               }}
               onDraftChange={setDraft}

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { requireUnlockedDevice, resolveAdmin, resolveScheduleDisplayDevice } from "@/lib/device-auth/api-guard";
 import type { RegisteredDevice } from "@/lib/device-auth/types";
+import { supportChatOperatorAllowed } from "@/lib/smartpass/manual-permission";
 import { jstDateKey } from "@/lib/support-chat/time";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
 
@@ -241,7 +242,12 @@ export async function GET(request: Request) {
     const base = {
       ready: true,
       available: light.available,
-      isOperator: Boolean(opRow) && gate.actor.device.status === "active",
+      isOperator: supportChatOperatorAllowed({
+        operator: Boolean(opRow),
+        status: gate.actor.device.status,
+        accessMode: gate.actor.device.access_mode ?? "standard",
+        admin: Boolean(admin),
+      }),
       canPost: !gate.actor.readOnly,
       canModerate: Boolean(admin),
       me,
@@ -341,7 +347,17 @@ export async function POST(request: Request) {
         .select("device_id")
         .eq("device_id", device.id)
         .maybeSingle();
-      if (!op) return json(403, { error: "SE対応の切替権限がありません。" });
+      const admin = await resolveAdmin(request);
+      if (
+        !supportChatOperatorAllowed({
+          operator: Boolean(op),
+          status: device.status,
+          accessMode: device.access_mode ?? "standard",
+          admin: Boolean(admin),
+        })
+      ) {
+        return json(403, { error: "SE対応の切替権限がありません。" });
+      }
       const available = body.available === true;
       const { error } = await supabase
         .from("support_chat_presence")
@@ -362,7 +378,15 @@ export async function POST(request: Request) {
         .select("device_id")
         .eq("device_id", device.id)
         .maybeSingle();
-      if (!op || device.status !== "active") {
+      const admin = await resolveAdmin(request);
+      if (
+        !supportChatOperatorAllowed({
+          operator: Boolean(op),
+          status: device.status,
+          accessMode: device.access_mode ?? "standard",
+          admin: Boolean(admin),
+        })
+      ) {
         return json(403, { error: "SE対応の切替権限がありません。" });
       }
       const id = String(body.id ?? "");

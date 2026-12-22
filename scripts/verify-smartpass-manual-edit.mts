@@ -101,6 +101,60 @@ try {
 }
 
 try {
+  const parentOnly = readSmartpassManualEdit({
+    productId,
+    itemId: null,
+    parentPartNumber: "PARENT-ONLY",
+    modelNumber: "",
+    modelName: "",
+    standardAmount: "",
+    expectedUpdatedAt: null,
+    expectedExistingItemId: null,
+    expectedParentPartNumber: "",
+    expectedModelNumber: "",
+    expectedModelName: "",
+    expectedStandardAmount: "",
+    expectedOrderAmount: "",
+    expectedSiblings: [],
+    expectedAmountItemCount: 0,
+    expectedLinkedCount: 0,
+    expectedManualLinkCount: 0,
+  });
+  assert(parentOnly.parentPartNumber === "PARENT-ONLY", "親品番だけの新規入力を受け付ける");
+  assert(parentOnly.modelNumber === "" && parentOnly.modelName === "", "型式番号と型式名称は空のまま渡す");
+} catch (error) {
+  assert(false, `親品番だけの新規入力を受け付ける: ${error instanceof Error ? error.message : error}`);
+}
+
+try {
+  readSmartpassManualEdit({
+    productId,
+    itemId: null,
+    parentPartNumber: "",
+    modelNumber: "",
+    modelName: "",
+    standardAmount: "100",
+    expectedUpdatedAt: null,
+    expectedExistingItemId: null,
+    expectedParentPartNumber: "",
+    expectedModelNumber: "",
+    expectedModelName: "",
+    expectedStandardAmount: "",
+    expectedOrderAmount: "",
+    expectedSiblings: [],
+    expectedAmountItemCount: 0,
+    expectedLinkedCount: 0,
+    expectedManualLinkCount: 0,
+  });
+  assert(false, "3項目が空の新規入力を拒否する");
+} catch (error) {
+  assert(
+    error instanceof Error && error.message.includes("いずれかを入力"),
+    "3項目が空の新規入力を拒否する"
+  );
+}
+
+try {
   readSmartpassManualEdit({
     productId,
     itemId,
@@ -226,6 +280,10 @@ const hidden = hideExcludedCandidates(productId, kept, [
 assert(hidden.length === 0, "個別除外は手動紐付けにも効く");
 
 const sql = fs.readFileSync("supabase/migrations/051_smartpass_manual_edit.sql", "utf8");
+const partialSql = fs.readFileSync("supabase/migrations/053_smartpass_manual_partial_fields.sql", "utf8");
+assert(partialSql.includes("parent_part_number <> ''"), "部分入力用の制約を用意している");
+assert(partialSql.includes("v_parent = '' AND v_model = '' AND v_name = ''"), "保存関数は3項目のどれかがあれば受け付ける");
+assert(partialSql.includes("v_existing.parent_part_number = ''"), "空の親品番では金額を他行へ広げない");
 assert(sql.includes("smartpass_manual_links"), "手動紐付け表を用意している");
 assert(sql.includes("smartpass_manual_changes"), "手入力履歴表を用意している");
 assert(sql.includes("apply_smartpass_manual_edit"), "手入力RPCを用意している");

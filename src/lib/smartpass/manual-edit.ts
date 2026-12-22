@@ -3,7 +3,7 @@
  * 金額規則はCSV取込と同じ。発注金額は標準金額の75%だけを使う。
  */
 
-import { isRegisterableSmartpassItem } from "@/lib/smartpass/catalog";
+import { isManualSmartpassItem } from "@/lib/smartpass/catalog";
 import {
   orderAmountFromStandard,
   parseSmartpassAmountInput,
@@ -57,13 +57,13 @@ export function readSmartpassManualEdit(body: unknown): SmartpassManualEditInput
   const modelNumber = readField(input.modelNumber, "型式番号");
   const modelName = readField(input.modelName, "型式名称");
   if (
-    !isRegisterableSmartpassItem({
+    !isManualSmartpassItem({
       parent_part_number: parentPartNumber,
       model_number: modelNumber,
       model_name: modelName,
     })
   ) {
-    throw new Error("親品番、型式番号、型式名称を入力してください。");
+    throw new Error("親品番、型式番号、型式名称のいずれかを入力してください。");
   }
   if (
     parentPartNumber !== parentPartNumber.trim() ||

@@ -30,6 +30,21 @@ const STALE = {
   code: "smartpass_catalog_changed",
 };
 
+/** 画面のCSV利用可否。端末区分はサーバーの登録情報で判定する。 */
+export async function GET(request: Request) {
+  const auth = await requireSmartpassImportAdmin(request);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { canImport: false },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  return NextResponse.json(
+    { canImport: true },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+}
+
 /** 確認後の取り込み。1つのRPCで追加・金額更新・履歴保存を行い、失敗時は全体を戻す。 */
 export async function POST(request: Request) {
   const auth = await requireSmartpassImportAdmin(request);

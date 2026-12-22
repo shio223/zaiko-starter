@@ -91,12 +91,14 @@ export async function POST(request: Request) {
         { status: 409 }
       );
     }
+    const reason = smartpassManualSaveReason(rpc.error.message);
     return NextResponse.json(
       {
-        error:
-          "保存に失敗したため、変更は取り消しました。在庫の品番・数量・金額は変更していません。",
+        error: reason
+          ? `${reason} 在庫の品番・数量・金額は変更していません。`
+          : "保存に失敗したため、変更は取り消しました。在庫の品番・数量・金額は変更していません。",
       },
-      { status: 500 }
+      { status: reason ? 400 : 500 }
     );
   }
 
@@ -120,4 +122,28 @@ function isMissingManualSupport(message: string): boolean {
     /smartpass_manual|apply_smartpass_manual_edit/i.test(message) &&
     /schema cache|does not exist|could not find|relation|function/i.test(message)
   );
+}
+
+function smartpassManualSaveReason(message: string): string | null {
+  const known = [
+    "親品番、型式番号、型式名称のいずれかを入力してください",
+    "親品番、型式番号、型式名称が不正です",
+    "前後に空白があるため保存しません",
+    "標準金額が不正です",
+    "発注金額を標準金額の75%として小数第2位まで正確に計算できません",
+    "在庫商品が不正です",
+    "在庫商品がありません",
+    "SmartPass明細が不正です",
+    "SmartPass明細がありません",
+    "手入力の内容が不正です",
+    "手入力の確認情報が不正です",
+    "在庫の件数・数量・単価・在庫金額が変化したため手入力を取り消します",
+  ];
+  for (const reason of known) {
+    if (message.includes(reason)) return `${reason}。`;
+  }
+  if (/smartpass_items_fields_present/i.test(message)) {
+    return "親品番、型式番号、型式名称のいずれかを入力してください。";
+  }
+  return null;
 }

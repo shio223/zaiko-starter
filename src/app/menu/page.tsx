@@ -4,8 +4,10 @@
  */
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { MainMenuHeader } from "@/components/menu/MainMenuHeader";
+import { fetchSmartpassImportAccess } from "@/lib/smartpass/import-client";
 import { MenuButton } from "@/components/menu/MenuButton";
 import {
   BarcodeIcon,
@@ -112,6 +114,22 @@ const column3 = [
 ];
 
 export default function MainMenuPage() {
+  const [canImportCsv, setCanImportCsv] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchSmartpassImportAccess()
+      .then((ok) => {
+        if (!cancelled) setCanImportCsv(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setCanImportCsv(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <div className="menu-screen">
       <div className="flex w-full flex-col items-center gap-2">
@@ -152,16 +170,19 @@ export default function MainMenuPage() {
               </div>
 
               <div className="menu-column menu-column-right">
-                {column3.map((item) => (
-                  <MenuButton
-                    key={item.number}
-                    number={item.number}
-                    label={item.label}
-                    href={item.href}
-                    variant={item.variant}
-                    icon={<item.Icon className="menu-icon-svg" />}
-                  />
-                ))}
+                {column3.map((item) => {
+                  if (item.href === "/csv-import" && !canImportCsv) return null;
+                  return (
+                    <MenuButton
+                      key={item.number}
+                      number={item.number}
+                      label={item.label}
+                      href={item.href}
+                      variant={item.variant}
+                      icon={<item.Icon className="menu-icon-svg" />}
+                    />
+                  );
+                })}
 
                 {/* 終了ボタンを右列の下に配置（Access版と同じ） */}
                 <div className="menu-spacer" aria-hidden="true" />
