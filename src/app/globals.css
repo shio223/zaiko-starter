@@ -2817,13 +2817,13 @@ body.inventory-scroll-lock {
   -webkit-align-items: center;
   justify-content: center;
   -webkit-justify-content: center;
-  min-height: 36px;
+  min-height: 42px;
   padding-top: 0;
   padding-bottom: 0;
 }
 
 .today-clock-row-always {
-  min-height: 44px;
+  min-height: 52px;
 }
 
 .today-clock-se {
@@ -2839,8 +2839,9 @@ body.inventory-scroll-lock {
   padding: 0;
   border: 0;
   background: transparent;
-  color: #0b1f3a;
-  font-size: 32px;
+  color: #1d5278;
+  font-family: "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", "Hiragino Sans", Meiryo, sans-serif;
+  font-size: 36px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0;
@@ -2849,42 +2850,82 @@ body.inventory-scroll-lock {
 }
 
 .today-clock-always {
-  font-size: 40px;
+  font-size: 46px;
 }
 
 .today-clock-digit,
 .today-clock-colon {
+  position: relative;
   display: inline-block;
   text-align: center;
+  vertical-align: middle;
 }
 
 .today-clock-digit {
-  width: 0.68em;
+  width: 0.74em;
 }
 
 .today-clock-colon {
-  width: 0.36em;
+  width: 0.38em;
+}
+
+.today-clock-fallback {
+  display: inline-block;
+  color: #1d5278;
+  font-weight: 700;
+  text-shadow: 0 1px 0 #ffffff, 0 2px 3px rgba(61, 110, 145, 0.35);
+}
+
+.today-clock-glass .today-clock-fallback {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: transparent;
+  text-shadow: none;
+}
+
+.today-clock-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.today-clock-glyph {
+  display: block;
+  width: 0.74em;
+  height: 1.08em;
+  overflow: visible;
+}
+
+.today-clock-glyph-colon {
+  width: 0.38em;
+}
+
+.today-clock-glyph-shadow,
+.today-clock-glyph-face {
+  font-family: "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", "Hiragino Sans", Meiryo, sans-serif;
+  font-size: 46px;
+  font-weight: 700;
+}
+
+.today-clock-glyph-shadow {
+  fill: #6f9fbe;
+  opacity: 0.5;
+}
+
+.today-clock-glyph-face {
+  fill: url(#todayClockFill);
+  stroke: url(#todayClockEdge);
+  stroke-width: 1.7;
+  paint-order: stroke fill;
+  filter: url(#todayClockSoft);
 }
 
 @media (min-width: 640px) {
-  .today-clock-row {
-    min-height: 44px;
-  }
-
-  .today-clock-row-always {
-    min-height: 60px;
-  }
-
-  .today-clock {
-    font-size: 40px;
-  }
-
-  .today-clock-always {
-    font-size: 56px;
-  }
-}
-
-@media (min-width: 1024px) {
   .today-clock-row {
     min-height: 52px;
   }
@@ -2894,10 +2935,28 @@ body.inventory-scroll-lock {
   }
 
   .today-clock {
-    font-size: 48px;
+    font-size: 46px;
   }
 
   .today-clock-always {
-    font-size: 64px;
+    font-size: 62px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .today-clock-row {
+    min-height: 62px;
+  }
+
+  .today-clock-row-always {
+    min-height: 82px;
+  }
+
+  .today-clock {
+    font-size: 56px;
+  }
+
+  .today-clock-always {
+    font-size: 76px;
   }
 }

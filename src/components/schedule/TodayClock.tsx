@@ -7,9 +7,51 @@ function msUntilNextMinute(now: Date): number {
   return 60000 - (now.getSeconds() * 1000 + now.getMilliseconds());
 }
 
+function canUseGlassClock(): boolean {
+  if (typeof document === "undefined") return false;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  if (!svg || typeof svg.createSVGRect !== "function") return false;
+  const probe = document.createElement("span");
+  probe.style.cssText = "background-clip:text;-webkit-background-clip:text;";
+  return probe.style.webkitBackgroundClip === "text" || probe.style.backgroundClip === "text";
+}
+
+function GlassGlyph({ char, colon }: { char: string; colon: boolean }) {
+  return (
+    <svg
+      className={colon ? "today-clock-glyph today-clock-glyph-colon" : "today-clock-glyph"}
+      viewBox={colon ? "0 0 18 56" : "0 0 36 56"}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <text
+        className="today-clock-glyph-shadow"
+        x={colon ? 9 : 18}
+        y="43"
+        textAnchor="middle"
+      >
+        {char}
+      </text>
+      <text
+        className="today-clock-glyph-face"
+        x={colon ? 9 : 18}
+        y="42"
+        textAnchor="middle"
+      >
+        {char}
+      </text>
+    </svg>
+  );
+}
+
 /** 今日の配置の現在時刻。通信せず、端末の時計だけで毎分更新する。 */
 export function TodayClock({ alwaysOn }: { alwaysOn: boolean }) {
   const [hm, setHm] = useState<string | null>(null);
+  const [glass, setGlass] = useState(false);
+
+  useEffect(() => {
+    setGlass(canUseGlassClock());
+  }, []);
 
   useEffect(() => {
     let timer = 0;
@@ -45,18 +87,51 @@ export function TodayClock({ alwaysOn }: { alwaysOn: boolean }) {
   const text = hm ?? "--:--";
   return (
     <p
-      className={`today-clock${alwaysOn ? " today-clock-always" : ""}`}
+      className={`today-clock${alwaysOn ? " today-clock-always" : ""}${glass ? " today-clock-glass" : ""}`}
       aria-live="off"
       aria-label={`現在時刻 ${text}`}
     >
-      {text.split("").map((char, index) => (
-        <span
-          key={`${char}-${index}`}
-          className={char === ":" ? "today-clock-colon" : "today-clock-digit"}
-        >
-          {char}
-        </span>
-      ))}
+      {glass ? (
+        <svg className="today-clock-defs" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="todayClockFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#f4fbff" />
+              <stop offset="0.22" stopColor="#8ec4e4" />
+              <stop offset="0.58" stopColor="#2f6f98" />
+              <stop offset="1" stopColor="#c5d9e6" />
+            </linearGradient>
+            <linearGradient id="todayClockEdge" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#ffffff" />
+              <stop offset="0.38" stopColor="#6aa3c6" />
+              <stop offset="1" stopColor="#1f4f70" />
+            </linearGradient>
+            <filter id="todayClockSoft" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur in="SourceAlpha" stdDeviation="1.3" result="blur" />
+              <feOffset in="blur" dx="0" dy="1.6" result="offset" />
+              <feFlood floodColor="#6f9fbe" floodOpacity="0.42" result="flood" />
+              <feComposite in="flood" in2="offset" operator="in" result="shadow" />
+              <feMerge>
+                <feMergeNode in="shadow" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+        </svg>
+      ) : null}
+      {text.split("").map((char, index) => {
+        const colon = char === ":";
+        return (
+          <span
+            key={`${char}-${index}`}
+            className={colon ? "today-clock-colon" : "today-clock-digit"}
+          >
+            <span className="today-clock-fallback" aria-hidden={glass ? true : undefined}>
+              {char}
+            </span>
+            {glass ? <GlassGlyph char={char} colon={colon} /> : null}
+          </span>
+        );
+      })}
     </p>
   );
 }
