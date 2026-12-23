@@ -10,6 +10,9 @@ const DISPLAY_READ_PATHS = new Set([
   "/api/bff/held-works",
   "/api/bff/support-chat",
   "/api/bff/support-chat/image",
+  "/api/bff/service-records",
+  "/api/bff/service-records/export",
+  "/api/bff/service-records/calendar",
 ]);
 
 /** 閲覧専用でもお知らせの取得・確認のみ許可 */

@@ -11,6 +11,9 @@ export type HeldWork = {
   case_owner: string | null;
   is_tentative: boolean;
   is_remaining: boolean;
+  /** 希望月。1〜12。未設定は null */
+  preferred_month: number | null;
+  parts_waiting: boolean;
   member_ids: string[];
   equipment_units: ScheduleEquipmentUnit[];
   created_at: string;
@@ -28,16 +31,35 @@ export function emptyHeldWorkInput(): HeldWorkInput {
     case_owner: null,
     is_tentative: false,
     is_remaining: false,
+    preferred_month: null,
+    parts_waiting: false,
     member_ids: [],
     equipment_units: normalizeEquipmentUnits([]),
   };
 }
 
-export function heldWorkError(input: Pick<HeldWorkInput, "customer_name" | "site_name">): string | null {
+export function normalizePreferredMonth(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const month = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isInteger(month) || month < 1 || month > 12) return null;
+  return month;
+}
+
+export function heldWorkError(
+  input: Pick<HeldWorkInput, "customer_name" | "site_name"> & { preferred_month?: number | null }
+): string | null {
   if (!input.customer_name.trim() && !input.site_name.trim()) {
     return "出頭先または依頼者を入力してください。";
   }
+  if (input.preferred_month != null && (input.preferred_month < 1 || input.preferred_month > 12)) {
+    return "希望月は1月から12月で選んでください。";
+  }
   return null;
+}
+
+export function heldMonthBadge(month: number | null | undefined): string | null {
+  if (!month) return null;
+  return `${month}月希望`;
 }
 
 /** 日程確定で作る作業日。空や未確定の日付ではカレンダーへ出さない。 */
@@ -89,6 +111,9 @@ export function heldAsSchedule(work: HeldWork): Schedule {
     is_tentative: work.is_tentative,
     is_remaining: work.is_remaining,
     sales_completed: false,
+    sales_none: false,
+    preferred_month: work.preferred_month,
+    parts_waiting: work.parts_waiting,
     series_id: null,
     series_start: null,
     series_end: null,

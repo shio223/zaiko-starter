@@ -9,6 +9,8 @@ import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
 import { SalesCompleteStamp } from "@/components/schedule/SalesCompleteStamp";
+import { SalesNoneStamp } from "@/components/schedule/SalesNoneStamp";
+import { heldMonthBadge } from "@/lib/schedule/held-work";
 import { monthFactoryWorkBackground, monthSeriesPaint, monthVisitPaint } from "@/lib/schedule/month-card-tone";
 import { seriesAccent, seriesLabel, seriesSoftBackground } from "@/lib/schedule/series-display";
 import {
@@ -111,7 +113,8 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   onCopy,
 }: ScheduleTicketProps) {
   const monthView = variant === "month";
-  const sharedNames = members.map((member) => member.name).join("・");
+  const sharedNames =
+    members.map((member) => member.name).join("・") || (schedule.display_workers ?? "").trim();
   const memberById = new Map(members.map((member) => [member.id, member.name]));
   const equipmentUnits = getEquipmentUnits(schedule);
   const dual = hasMultiEquipment(schedule);
@@ -131,8 +134,9 @@ export const ScheduleTicket = memo(function ScheduleTicket({
   const padY = monthView ? (compact ? 3 : 4) : compact ? 4 : 6;
   const padX = monthView ? (compact ? 4 : 5) : compact ? 5 : 8;
   const salesDone = schedule.sales_completed;
+  const salesNone = Boolean(schedule.sales_none) && !salesDone;
   const salesVisual = width < 96 ? 12 : 16;
-  const salesPad = salesDone ? Math.ceil(salesVisual / scale) : 0;
+  const salesPad = salesDone || salesNone ? Math.ceil(salesVisual / scale) : 0;
   const innerStyle = {
     zoom: scale,
     width: designWidth,
@@ -148,7 +152,9 @@ export const ScheduleTicket = memo(function ScheduleTicket({
     schedule.case_owner && showHeader ? stampBoxForTicketWidth(width, boardWidth) : 0;
   const stampPad = stampBox ? Math.ceil(stampBox / scale) + 4 : 0;
   const salesBox = width < 96 ? 14 : 18;
-  const salesMinHeight = salesDone ? (stampBox > 0 ? stampBox + 6 : 0) + salesBox : 0;
+  const salesMinHeight = salesDone || salesNone ? (stampBox > 0 ? stampBox + 6 : 0) + salesBox : 0;
+  const monthBadge = heldMonthBadge(schedule.preferred_month);
+  const partsBadge = schedule.parts_waiting ? "部品待ち" : null;
   const connected = span !== "solo";
   const monthVisit = monthView && schedule.entry_type === "visit";
   const monthSeries = monthVisit ? monthSeriesPaint(schedule.series_length) : null;
@@ -274,7 +280,10 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       : dualBackToneClass(frontTone) || "border-sky-400 bg-sky-200";
 
   const body = (
-    <div style={{ ...innerStyle, paddingRight: stampPad || padX }} className="relative z-[2] min-w-0 overflow-hidden">
+    <div
+      style={{ ...innerStyle, paddingRight: stampPad || padX }}
+      className="relative z-[2] min-w-0 overflow-hidden"
+    >
       {showHeader && (
         <div
           className={`min-w-0 max-w-full whitespace-normal break-words text-[15px] font-bold text-slate-900 ${
@@ -463,10 +472,21 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
           </span>
         )}
+        {(monthBadge || partsBadge) && showHeader && (
+          <span className="absolute right-0.5 top-0.5 z-10 flex flex-col items-end gap-0.5">
+            {monthBadge && (
+              <span className="rounded bg-blue-100 px-0.5 text-[10px] font-bold text-blue-900">{monthBadge}</span>
+            )}
+            {partsBadge && (
+              <span className="rounded bg-orange-100 px-0.5 text-[10px] font-bold text-orange-900">{partsBadge}</span>
+            )}
+          </span>
+        )}
         {body}
         {schedule.sales_completed && <SalesCompleteStamp cardWidth={width} />}
+        {salesNone && <SalesNoneStamp cardWidth={width} />}
       </button>
-      {onCopy && (
+      {onCopy && !schedule.display_only && (
         <button
           type="button"
           aria-label="この予定をコピー"

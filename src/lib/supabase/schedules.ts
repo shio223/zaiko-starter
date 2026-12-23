@@ -77,6 +77,7 @@ type ScheduleRow = Omit<
   | "is_factory_work"
   | "is_remaining"
   | "sales_completed"
+  | "sales_none"
 > & {
   start_time: string | null;
   end_time: string | null;
@@ -84,6 +85,7 @@ type ScheduleRow = Omit<
   is_tentative?: boolean | null;
   is_remaining?: boolean | null;
   sales_completed?: boolean | null;
+  sales_none?: boolean | null;
   series_id?: string | null;
   series_start?: string | null;
   series_end?: string | null;
@@ -98,6 +100,7 @@ type ScheduleRow = Omit<
     equipment_name?: string;
     inspection_type?: string;
     member_ids?: string[] | null;
+    machine_key?: string | null;
   }> | null;
   is_factory_work?: boolean | null;
   schedule_assignments: { member_id: string }[] | null;
@@ -168,6 +171,7 @@ function toSchedule(row: ScheduleRow): Schedule {
     is_factory_work: factoryWork,
     is_remaining: remaining,
     sales_completed: salesCompleted,
+    sales_none: salesNone,
     ...rest
   } = row;
   const equipment_units = Array.isArray(equipmentUnitsRaw)
@@ -178,6 +182,9 @@ function toSchedule(row: ScheduleRow): Schedule {
         member_ids: Array.isArray(unit.member_ids)
           ? unit.member_ids.filter((id): id is string => typeof id === "string" && Boolean(id))
           : [],
+        ...(typeof unit.machine_key === "string" && unit.machine_key
+          ? { machine_key: unit.machine_key }
+          : {}),
       }))
     : [];
   return {
@@ -186,6 +193,7 @@ function toSchedule(row: ScheduleRow): Schedule {
     is_tentative: Boolean(tentative),
     is_remaining: Boolean(remaining),
     sales_completed: Boolean(salesCompleted),
+    sales_none: Boolean(salesNone) && !salesCompleted,
     series_id: seriesId ?? null,
     series_start: seriesStart ?? null,
     series_end: seriesEnd ?? null,

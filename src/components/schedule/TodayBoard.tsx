@@ -23,6 +23,9 @@ const ScheduleFormDialog = dynamic(
   { ssr: false }
 );
 import { useScheduleData } from "@/components/schedule/useScheduleData";
+import { usePastCalendarTickets } from "@/components/schedule/usePastCalendarTickets";
+import { PAST_CALENDAR_TO } from "@/lib/service-records/windows";
+import { SalesNoneStamp } from "@/components/schedule/SalesNoneStamp";
 import { useScheduleDisplay } from "@/components/schedule/schedule-display";
 import { useScheduleLiveSync } from "@/components/schedule/useScheduleLiveSync";
 import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
@@ -164,6 +167,7 @@ function virtualOffSchedule(date: string, memberIds: string[]): Schedule {
     is_tentative: false,
     is_remaining: false,
     sales_completed: false,
+    sales_none: false,
     series_id: null,
     series_start: null,
     series_end: null,
@@ -272,6 +276,12 @@ export function TodayBoard() {
 
   const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
     useScheduleData(date, date);
+  const { tickets: pastTickets } = usePastCalendarTickets(date, date);
+  const boardSchedules = useMemo(() => {
+    if (date > PAST_CALENDAR_TO) return schedules;
+    const others = schedules.filter((schedule) => schedule.entry_type !== "visit");
+    return [...pastTickets, ...others];
+  }, [date, pastTickets, schedules]);
   const {
     dayOffByDate,
     dayOffPeriodByDate,
@@ -328,8 +338,8 @@ export function TodayBoard() {
   const defaultYear = Number(date.slice(0, 4));
 
   const daySchedules = useMemo(
-    () => schedules.filter((s) => s.schedule_date === date).sort(compareSchedulesForDisplay),
-    [schedules, date]
+    () => boardSchedules.filter((s) => s.schedule_date === date).sort(compareSchedulesForDisplay),
+    [boardSchedules, date]
   );
 
   const visitIds = useMemo(
@@ -675,16 +685,37 @@ export function TodayBoard() {
 
   const toggleSales = useCallback(
     (schedule: Schedule) => {
-      if (readOnly || schedule.entry_type !== "visit") return;
-      const next = !schedule.sales_completed;
-      if (!next && !window.confirm("売上完を解除しますか？")) return;
-      void authedFetch("/api/bff/schedules/sales-complete", {
+      if (readOnly || schedule.entry_type !== "visit" || schedule.display_only) return;
+      const next = schedule.sales_completed ? "unset" : "completed";
+      if (next === "unset" && !window.confirm("売上完を解除しますか？")) return;
+      void authedFetch("/api/bff/schedules/sales-status", {
         method: "POST",
-        body: JSON.stringify({ id: schedule.id, completed: next }),
+        body: JSON.stringify({ id: schedule.id, status: next }),
       }).then(async (res) => {
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
           window.alert(body.error || "売上完を保存できませんでした。");
+          return;
+        }
+        setDialog(null);
+        void reload({ silent: true });
+      });
+    },
+    [readOnly, reload]
+  );
+
+  const toggleSalesNone = useCallback(
+    (schedule: Schedule) => {
+      if (readOnly || schedule.entry_type !== "visit" || schedule.display_only) return;
+      const next = schedule.sales_none ? "unset" : "none";
+      if (next === "unset" && !window.confirm("売上なしを解除しますか？")) return;
+      void authedFetch("/api/bff/schedules/sales-status", {
+        method: "POST",
+        body: JSON.stringify({ id: schedule.id, status: next }),
+      }).then(async (res) => {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          window.alert(body.error || "売上なしを保存できませんでした。");
           return;
         }
         setDialog(null);
@@ -997,8 +1028,8 @@ export function TodayBoard() {
                   releasingFixedOffId={releasingFixedOffId}
                   onReleaseFixedOff={isOff && !readOnly ? releaseFixedOff : undefined}
                   warnIds={isOff ? EMPTY_ID_SET : conflictIds}
-                  readOnly={readOnly}
-                  statusReadOnly={!canUpdateStatus}
+                  readOnly={readOnly || Boolean(schedule.display_only)}
+                  statusReadOnly={!canUpdateStatus || Boolean(schedule.display_only)}
                   compactView={display.lockedDisplay && !display.alwaysOn}
                   alwaysDensity={alwaysDensity}
                   onOpen={() => {
@@ -1013,7 +1044,7 @@ export function TodayBoard() {
                     setDialog({ schedule, date });
                   }}
                   onAssign={() => {
-                    if (readOnly) return;
+                    if (readOnly || schedule.display_only) return;
                     if (isVirtual) setDayOffOpen(true);
                     else if (emergency) setEmergencyEditId(emergency.id);
                     else setAssigningId(schedule.id);
@@ -1071,8 +1102,9 @@ export function TodayBoard() {
           loadedSchedules={schedules}
           onClose={closeDialog}
           onSaved={handleSaved}
-          readOnly={readOnly}
+          readOnly={readOnly || Boolean(dialog.schedule?.display_only)}
           onToggleSales={readOnly ? undefined : toggleSales}
+          onToggleSalesNone={readOnly ? undefined : toggleSalesNone}
           onFactoryChanged={readOnly ? undefined : () => void reload({ silent: true })}
         />
       )}
@@ -1401,6 +1433,9 @@ const PlaceRow = memo(function PlaceRow({
               </span>
             )}
             {schedule.sales_completed && schedule.entry_type === "visit" && <SalesCompleteStamp />}
+            {schedule.sales_none && !schedule.sales_completed && schedule.entry_type === "visit" && (
+              <SalesNoneStamp />
+            )}
             {schedule.case_owner && (
               <span
                 className={`absolute right-0.5 z-10 sm:right-1 ${dual ? "top-4 sm:top-5 lg:top-6" : "top-0.5"}`}
@@ -1420,7 +1455,7 @@ const PlaceRow = memo(function PlaceRow({
               className={`relative z-[1] flex w-full min-w-0 shrink-0 flex-col gap-1 ${
                 dual ? "pt-4 sm:pt-5 lg:pt-6" : ""
               } ${schedule.case_owner ? "pr-7 sm:pr-10 lg:pr-16" : ""} ${
-                schedule.sales_completed ? "pb-4" : ""
+                schedule.sales_completed || schedule.sales_none ? "pb-4" : ""
               }`}
             >
             {isVisit ? (
@@ -1525,10 +1560,12 @@ const PlaceRow = memo(function PlaceRow({
           </button>
           <button
             type="button"
-            onClick={readOnly ? onOpen : onAssign}
+            onClick={readOnly || schedule.display_only ? onOpen : onAssign}
             className={`${alwaysDensity ? "today-always-magnet" : MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
           >
-            {members.length > 0 ? (
+            {schedule.display_only && schedule.display_workers ? (
+              <span className="px-1 text-sm font-bold text-slate-900">{schedule.display_workers}</span>
+            ) : members.length > 0 ? (
               members.map((member) => (
                 <NameMagnet
                   key={member.id}

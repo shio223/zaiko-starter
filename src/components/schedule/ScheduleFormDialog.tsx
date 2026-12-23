@@ -48,6 +48,7 @@ type EquipmentUnitForm = {
   inspection_type: string;
   separateMembers: boolean;
   member_ids: string[];
+  machine_key?: string;
 };
 
 function toUnitForms(
@@ -59,6 +60,7 @@ function toUnitForms(
     inspection_type: unit.inspection_type,
     separateMembers: index > 0 && unit.member_ids.length > 0,
     member_ids: unit.member_ids,
+    ...(unit.machine_key ? { machine_key: unit.machine_key } : {}),
   }));
 }
 
@@ -96,6 +98,8 @@ export type ScheduleOcrFormDraft = {
   is_tentative?: boolean;
   /** 残。コピー貼り付けでも引き継ぐ */
   is_remaining?: boolean;
+  preferred_month?: number | null;
+  parts_waiting?: boolean;
   /** チケットコピー。紙スキャンの案内は出さない */
   copied?: boolean;
 };
@@ -130,6 +134,7 @@ type ScheduleFormDialogProps = {
   onDeleteHeld?: () => Promise<void>;
   /** 売上完の保存・解除。解除の確認は呼び出し側 */
   onToggleSales?: (schedule: Schedule) => void;
+  onToggleSalesNone?: (schedule: Schedule) => void;
   /** 工場作業の切り替え後に、開いたまま一覧を更新する */
   onFactoryChanged?: () => void;
 };
@@ -181,6 +186,7 @@ export function ScheduleFormDialog({
   onSaveHeld,
   onDeleteHeld,
   onToggleSales,
+  onToggleSalesNone,
   onFactoryChanged,
 }: ScheduleFormDialogProps) {
   const editing = target.schedule;
@@ -214,6 +220,12 @@ export function ScheduleFormDialog({
   );
   const [remaining, setRemaining] = useState(
     Boolean(editing?.is_remaining || (!editing && ocr?.is_remaining))
+  );
+  const [preferredMonth, setPreferredMonth] = useState<number | "">(
+    editing?.preferred_month ?? ocr?.preferred_month ?? ""
+  );
+  const [partsWaiting, setPartsWaiting] = useState(
+    Boolean(editing?.parts_waiting || (!editing && ocr?.parts_waiting))
   );
   const [factoryWork, setFactoryWork] = useState(Boolean(editing?.is_factory_work));
   const [factoryBusy, setFactoryBusy] = useState(false);
@@ -503,6 +515,7 @@ export function ScheduleFormDialog({
             equipment_name: unit.equipment_name,
             inspection_type: unit.inspection_type,
             member_ids: blankNewVisitSeries || !unit.separateMembers ? [] : unit.member_ids,
+            ...(editing && unit.machine_key ? { machine_key: unit.machine_key } : {}),
           }))
         )
       : [];
@@ -521,6 +534,8 @@ export function ScheduleFormDialog({
           case_owner: normalizeCaseOwner(caseOwner),
           is_tentative: tentative,
           is_remaining: remaining,
+          preferred_month: preferredMonth === "" ? null : preferredMonth,
+          parts_waiting: partsWaiting,
           member_ids: memberIds,
           equipment_units: unitsPayload,
         });
@@ -642,7 +657,7 @@ export function ScheduleFormDialog({
             </p>
           )}
 
-          {!readOnly && editing?.entry_type === "visit" && (onCopyTicket || onToggleSales) && (
+          {!readOnly && editing?.entry_type === "visit" && !editing.display_only && (onCopyTicket || onToggleSales || onToggleSalesNone) && (
             <div className="rounded-xl border-2 border-blue-200 bg-blue-50 px-4 py-3">
               <div className="flex flex-wrap gap-2">
               {onCopyTicket && (
@@ -665,6 +680,19 @@ export function ScheduleFormDialog({
                   }`}
                 >
                   {editing.sales_completed ? "売上完を解除" : "売上完"}
+                </button>
+              )}
+              {onToggleSalesNone && (
+                <button
+                  type="button"
+                  onClick={() => onToggleSalesNone(editing)}
+                  className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold ${
+                    editing.sales_none
+                      ? "border-blue-800 bg-blue-600 text-white"
+                      : "border-blue-600 bg-white text-blue-700"
+                  }`}
+                >
+                  {editing.sales_none ? "売上なしを解除" : "売上なし"}
                 </button>
               )}
               </div>
@@ -821,6 +849,36 @@ export function ScheduleFormDialog({
                   {remaining ? "・残" : ""}
                 </span>
               </div>
+              {heldMode && (
+                <div className="mb-3 flex flex-wrap items-end gap-3">
+                  <label className="block">
+                    <span className="mb-2 block text-xl font-bold text-slate-800">希望月</span>
+                    <select
+                      value={preferredMonth}
+                      onChange={(event) =>
+                        setPreferredMonth(event.target.value ? Number(event.target.value) : "")
+                      }
+                      className="min-h-14 rounded-xl border-2 border-slate-300 px-3 text-xl"
+                    >
+                      <option value="">指定なし</option>
+                      {Array.from({ length: 12 }, (_, index) => index + 1).map((month) => (
+                        <option key={month} value={month}>
+                          {month}月
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex min-h-14 items-center gap-2 text-xl font-bold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={partsWaiting}
+                      onChange={(event) => setPartsWaiting(event.target.checked)}
+                      className="h-6 w-6"
+                    />
+                    部品待ち
+                  </label>
+                </div>
+              )}
               {heldMode ? null : multiDay ? (
                 <div className="flex flex-wrap items-end gap-3">
                   <label htmlFor="schedule-start-date" className="block">

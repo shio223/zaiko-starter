@@ -9,6 +9,7 @@ export type SeriesDayUnit = {
   equipment_name: string;
   inspection_type: string;
   member_ids: string[];
+  machine_key?: string;
 };
 
 export function assigneesForSeriesDay(input: {
@@ -33,6 +34,7 @@ function copyUnits(units: SeriesDayUnit[]): SeriesDayUnit[] {
     equipment_name: unit.equipment_name,
     inspection_type: unit.inspection_type,
     member_ids: [...unit.member_ids],
+    ...(unit.machine_key ? { machine_key: unit.machine_key } : {}),
   }));
 }
 
@@ -56,5 +58,9 @@ export function equipmentUnitsForSeriesDay(input: {
     inspection_type: unit.inspection_type,
     member_ids:
       !input.sameDate && input.visit ? [] : [...unit.member_ids],
+    // 別の日・新規の日へ、開いている日の機械キーは渡さない
+    ...(input.sameDate && input.anchor && unit.machine_key
+      ? { machine_key: unit.machine_key }
+      : {}),
   }));
 }

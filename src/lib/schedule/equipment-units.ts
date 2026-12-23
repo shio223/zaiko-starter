@@ -1,3 +1,4 @@
+import { readMachineKey } from "@/lib/schedule/machine-key";
 import type { Schedule, ScheduleEquipmentUnit } from "@/lib/types/schedule";
 
 export const MAX_EQUIPMENT_UNITS = 20;
@@ -64,14 +65,18 @@ export function normalizeEquipmentUnits(
   const cleaned = units
     .filter((unit): unit is Partial<ScheduleEquipmentUnit> => Boolean(unit))
     .slice(0, MAX_EQUIPMENT_UNITS)
-    .map((unit, index) => ({
-      unit_index: index + 1,
-      equipment_name: String(unit.equipment_name ?? "").trim(),
-      inspection_type: String(unit.inspection_type ?? "").trim(),
-      member_ids: Array.isArray(unit.member_ids)
-        ? [...new Set(unit.member_ids.filter((id): id is string => typeof id === "string" && Boolean(id)))]
-        : [],
-    }));
+    .map((unit, index) => {
+      const machineKey = readMachineKey(unit.machine_key);
+      return {
+        unit_index: index + 1,
+        equipment_name: String(unit.equipment_name ?? "").trim(),
+        inspection_type: String(unit.inspection_type ?? "").trim(),
+        member_ids: Array.isArray(unit.member_ids)
+          ? [...new Set(unit.member_ids.filter((id): id is string => typeof id === "string" && Boolean(id)))]
+          : [],
+        ...(machineKey ? { machine_key: machineKey } : {}),
+      };
+    });
   return cleaned.length > 0 ? cleaned : [emptyEquipmentUnit()];
 }
 

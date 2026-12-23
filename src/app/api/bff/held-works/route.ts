@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import { normalizeEquipmentUnits } from "@/lib/schedule/equipment-units";
-import { heldWorkError, type HeldWorkInput } from "@/lib/schedule/held-work";
+import { heldWorkError, normalizePreferredMonth, type HeldWorkInput } from "@/lib/schedule/held-work";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
 
 const MISSING =
@@ -31,6 +31,8 @@ function readInput(body: Record<string, unknown>): HeldWorkInput {
     case_owner: normalizeCaseOwner(body.case_owner),
     is_tentative: body.is_tentative === true,
     is_remaining: body.is_remaining === true,
+    preferred_month: normalizePreferredMonth(body.preferred_month),
+    parts_waiting: body.parts_waiting === true,
     member_ids: [...new Set(memberIds)],
     equipment_units: normalizeEquipmentUnits(units as never),
   };
@@ -44,12 +46,22 @@ export async function GET(request: Request) {
   const { data, error } = await supabase
     .from("held_works")
     .select(
-      "id,customer_name,site_name,notes,red_note,case_owner,is_tentative,is_remaining,member_ids,equipment_units,created_at,updated_at"
+      "id,customer_name,site_name,notes,red_note,case_owner,is_tentative,is_remaining,preferred_month,parts_waiting,member_ids,equipment_units,created_at,updated_at"
     )
     .order("created_at", { ascending: false });
   if (error) {
     if (missingTable(error)) return json(200, { ready: false, data: [] });
-    return json(500, { error: "保留工事を取得できませんでした。" });
+    const fallback = await supabase
+      .from("held_works")
+      .select(
+        "id,customer_name,site_name,notes,red_note,case_owner,is_tentative,is_remaining,member_ids,equipment_units,created_at,updated_at"
+      )
+      .order("created_at", { ascending: false });
+    if (fallback.error) return json(500, { error: "保留工事を取得できませんでした。" });
+    return json(200, {
+      ready: true,
+      data: (fallback.data ?? []).map((row) => ({ ...row, preferred_month: null, parts_waiting: false })),
+    });
   }
   return json(200, { ready: true, data: data ?? [] });
 }
@@ -68,10 +80,32 @@ export async function POST(request: Request) {
   const invalid = heldWorkError(input);
   if (invalid) return json(400, { error: invalid });
   const supabase = createSupabaseAdmin();
-  const { data, error } = await supabase.from("held_works").insert(input).select("id").single();
+  let { data, error } = await supabase.from("held_works").insert(input).select("id").single();
+  if (error && /preferred_month|parts_waiting/.test(error.message ?? "")) {
+    if (input.preferred_month != null || input.parts_waiting) {
+      return json(503, {
+        error: "希望月と部品待ちの準備がまだできていません。supabase/migrations/055_held_works_sales_status.sql を適用してください。",
+      });
+    }
+    const legacy = {
+      customer_name: input.customer_name,
+      site_name: input.site_name,
+      notes: input.notes,
+      red_note: input.red_note,
+      case_owner: input.case_owner,
+      is_tentative: input.is_tentative,
+      is_remaining: input.is_remaining,
+      member_ids: input.member_ids,
+      equipment_units: input.equipment_units,
+    };
+    const retried = await supabase.from("held_works").insert(legacy).select("id").single();
+    data = retried.data;
+    error = retried.error;
+  }
   if (error) {
     if (missingTable(error)) return json(503, { error: MISSING });
     return json(400, { error: "保留工事を保存できませんでした。" });
   }
+  if (!data?.id) return json(400, { error: "保留工事を保存できませんでした。" });
   return json(200, { id: data.id });
 }

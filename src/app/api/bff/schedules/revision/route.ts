@@ -32,8 +32,13 @@ export async function GET(request: Request) {
       .order("id", { ascending: true });
 
   let schedules = await loadSchedules(
-    "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,schedule_assignments(member_id)"
+    "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,sales_none,schedule_assignments(member_id)"
   );
+  if (schedules.error && (schedules.error.message ?? "").includes("sales_none")) {
+    schedules = await loadSchedules(
+      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,schedule_assignments(member_id)"
+    );
+  }
   if (schedules.error && isMissingMarkColumn(schedules.error)) {
     schedules = await loadSchedules(
       "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)"
@@ -59,6 +64,7 @@ export async function GET(request: Request) {
     is_factory_work?: boolean | null;
     is_remaining?: boolean | null;
     sales_completed?: boolean | null;
+    sales_none?: boolean | null;
     case_owner?: string | null;
     series_id?: string | null;
     series_index?: number | null;
@@ -214,6 +220,7 @@ export async function GET(request: Request) {
       is_factory_work: Boolean(row.is_factory_work),
       is_remaining: Boolean(row.is_remaining),
       sales_completed: Boolean(row.sales_completed),
+      sales_none: Boolean(row.sales_none) && !row.sales_completed,
       case_owner: row.case_owner ?? null,
       series_id: row.series_id ?? null,
       series_index: row.series_index ?? null,

@@ -7,6 +7,7 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { syncServiceRecordsAfterEmergencyChange } from "@/lib/service-records/sync";
 
 const SELECT_036 =
   "id,schedule_id,customer_name,site_name,equipment_name,inspection_type,notes,returned_at,origin,started_at,received_at,status,created_at,updated_at," +
@@ -276,6 +277,7 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)] });
     return NextResponse.json({ id: data }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -297,6 +299,7 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)] });
     return NextResponse.json({ id: data }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -320,6 +323,7 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)] });
     return NextResponse.json({ id: data }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -336,6 +340,7 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)] });
     return NextResponse.json({ id: data }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -358,6 +363,7 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [body.id] });
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -408,6 +414,7 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
+    await syncServiceRecordsAfterEmergencyChange(supabase, { removedIds: [body.id] });
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   }
 

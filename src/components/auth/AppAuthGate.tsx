@@ -40,7 +40,9 @@ function UnlockTokenBridge({
   const router = useRouter();
 
   const scheduleDisplayPath =
-    pathname === "/schedule" || pathname === "/schedule/month";
+    pathname === "/schedule" ||
+    pathname === "/schedule/month" ||
+    pathname === "/service-records";
 
   useEffect(() => {
     if (!scheduleDisplay) return;
@@ -51,6 +53,7 @@ function UnlockTokenBridge({
   useEffect(() => {
     if (!scheduleDisplay) return;
     if (!scheduleDisplayPath) return;
+    if (pathname === "/service-records") return;
     if (window.location.search.includes("display=always")) return;
     const next =
       pathname === "/schedule/month"

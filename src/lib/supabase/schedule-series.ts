@@ -172,6 +172,7 @@ export type EquipmentUnitWrite = {
   equipment_name: string;
   inspection_type: string;
   member_ids: string[];
+  machine_key?: string;
 };
 
 export async function writeDualEquipment(
@@ -238,11 +239,22 @@ export async function loadEquipmentUnitsByScheduleIds(
 ): Promise<{ status: "ok" | "missing"; bySchedule: Map<string, EquipmentUnitWrite[]> }> {
   const bySchedule = new Map<string, EquipmentUnitWrite[]>();
   if (scheduleIds.length === 0) return { status: "ok", bySchedule };
-  const { data, error } = await supabase
+  const withKey = await supabase
     .from("schedule_equipment_units")
-    .select("schedule_id,unit_index,equipment_name,inspection_type,member_ids")
+    .select("schedule_id,unit_index,equipment_name,inspection_type,member_ids,machine_key")
     .in("schedule_id", scheduleIds)
     .order("unit_index", { ascending: true });
+  let data: Array<Record<string, unknown>> | null = withKey.data as Array<Record<string, unknown>> | null;
+  let error = withKey.error;
+  if (error && (error.code === "42703" || error.message.includes("machine_key"))) {
+    const withoutKey = await supabase
+      .from("schedule_equipment_units")
+      .select("schedule_id,unit_index,equipment_name,inspection_type,member_ids")
+      .in("schedule_id", scheduleIds)
+      .order("unit_index", { ascending: true });
+    data = withoutKey.data as Array<Record<string, unknown>> | null;
+    error = withoutKey.error;
+  }
   if (error) {
     if (isMissingEquipmentUnitsTable(error)) {
       return { status: "missing", bySchedule };
@@ -256,6 +268,7 @@ export async function loadEquipmentUnitsByScheduleIds(
       equipment_name: string;
       inspection_type: string;
       member_ids: string[] | null;
+      machine_key?: string | null;
     };
     const list = bySchedule.get(item.schedule_id) ?? [];
     list.push({
@@ -263,18 +276,20 @@ export async function loadEquipmentUnitsByScheduleIds(
       equipment_name: String(item.equipment_name ?? ""),
       inspection_type: String(item.inspection_type ?? ""),
       member_ids: Array.isArray(item.member_ids) ? item.member_ids : [],
+      ...(item.machine_key ? { machine_key: String(item.machine_key) } : {}),
     });
     bySchedule.set(item.schedule_id, list);
   }
   return { status: "ok", bySchedule };
 }
 
-function unitsRpcPayload(units: EquipmentUnitWrite[]) {
+function unitsRpcPayload(units: EquipmentUnitWrite[], includeKeys: boolean) {
   return units.map((unit) => ({
     unit_index: unit.unit_index,
     equipment_name: unit.equipment_name,
     inspection_type: unit.inspection_type,
     member_ids: unit.member_ids,
+    ...(includeKeys && unit.machine_key ? { machine_key: unit.machine_key } : {}),
   }));
 }
 
@@ -305,7 +320,8 @@ export async function writeEquipmentUnits(
   if (ids.length === 0) return "ok";
   const { error } = await supabase.rpc("replace_schedule_equipment_units", {
     p_schedule_ids: ids,
-    p_units: unitsRpcPayload(units),
+    // 複数日へ同じ配列を書くときはキーを送らない。各日の既存キーは台番号で維持する。
+    p_units: unitsRpcPayload(units, ids.length === 1),
   });
   if (!error) return "ok";
   if (isMissingEquipmentUnitsRpc(error)) return "missing";
@@ -327,7 +343,7 @@ export async function saveScheduleWithEquipmentUnits(
     p_id: id,
     p_schedule: schedule,
     p_member_ids: memberIds,
-    p_equipment_units: unitsRpcPayload(units),
+    p_equipment_units: unitsRpcPayload(units, true),
   });
   if (!error) return { status: "ok", id: data as string };
   if (isMissingEquipmentUnitsRpc(error)) return { status: "missing" };

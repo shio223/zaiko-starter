@@ -31,6 +31,7 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { syncServiceRecordsAfterScheduleChange } from "@/lib/service-records/sync";
 
 type SaveBody = {
   id?: string | null;
@@ -55,6 +56,7 @@ type SaveBody = {
     equipment_name?: string;
     inspection_type?: string;
     member_ids?: string[];
+    machine_key?: string;
   }>;
   applyEquipmentUnits?: boolean;
 };
@@ -310,9 +312,9 @@ export async function POST(request: Request) {
         body.applyEquipmentUnits ? submittedUnits : null
       );
       const id = savedOne.id;
+      const seriesRows = (await seriesColumnsReady(supabase)) ? await loadSeriesRows(supabase, id) : [];
+      const ids = seriesRows.length > 0 ? seriesRows.map((row) => row.id) : [id];
       if (!body.syncMembersOnly) {
-        const seriesRows = (await seriesColumnsReady(supabase)) ? await loadSeriesRows(supabase, id) : [];
-        const ids = seriesRows.length > 0 ? seriesRows.map((row) => row.id) : [id];
         await persistCaseOwner(ids);
         if (ids.length <= 1 || !body.applyEquipmentUnits) {
           await syncEquipmentToIds(ids, savedOne.equipmentEmbedded ? id : null);
@@ -335,6 +337,7 @@ export async function POST(request: Request) {
           }
         }
       }
+      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: ids });
       return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -385,6 +388,7 @@ export async function POST(request: Request) {
       await persistCaseOwner([savedOne.id]);
       await persistRemaining([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
+      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedOne.id] });
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -399,6 +403,7 @@ export async function POST(request: Request) {
       await persistCaseOwner([savedOne.id]);
       await persistRemaining([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
+      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedOne.id] });
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -442,11 +447,27 @@ export async function POST(request: Request) {
         if (!marked.error && (marked.data ?? []).length > 0) {
           await supabase
             .from("schedules")
-            .update({ sales_completed: true })
+            .update({ sales_completed: true, sales_none: false })
             .in(
               "id",
               rows.map((row) => row.id)
             );
+        } else {
+          const none = await supabase
+            .from("schedules")
+            .select("id")
+            .eq("series_id", existingSeriesId)
+            .eq("sales_none", true)
+            .limit(1);
+          if (!none.error && (none.data ?? []).length > 0) {
+            await supabase
+              .from("schedules")
+              .update({ sales_completed: false, sales_none: true })
+              .in(
+                "id",
+                rows.map((row) => row.id)
+              );
+          }
         }
       }
       if (!allEquipmentEmbedded && !body.applyEquipmentUnits) {
@@ -506,6 +527,9 @@ export async function POST(request: Request) {
         } catch {
           // 本体の失敗理由を優先して返す
         }
+        await syncServiceRecordsAfterScheduleChange(supabase, {
+          savedIds: saved.map((row) => row.id),
+        });
         const savedDates = saved.map((row) => row.date);
         const failed = failedDate ?? "不明";
         const message =
@@ -539,6 +563,10 @@ export async function POST(request: Request) {
     await finalizeSeries(saved);
 
     const kept = saved.find((row) => existingIds.has(row.id)) ?? saved[0];
+    await syncServiceRecordsAfterScheduleChange(supabase, {
+      savedIds: saved.map((row) => row.id),
+      removedIds: stale,
+    });
     return NextResponse.json({ id: kept?.id ?? saved[0]?.id }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const err = error as Error & {

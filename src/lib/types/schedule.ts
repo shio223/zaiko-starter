@@ -29,6 +29,8 @@ export type ScheduleEquipmentUnit = {
   inspection_type: string;
   /** 空配列＝予定共通の member_ids を使う */
   member_ids: string[];
+  /** 予定内の機械を永続識別する。新規行は保存時に採番する */
+  machine_key?: string;
 };
 
 export type Schedule = {
@@ -70,6 +72,16 @@ export type Schedule = {
   is_remaining: boolean;
   /** 売上完。連続日程は工事全体で共有。044 適用前は false。請求処理はしない */
   sales_completed: boolean;
+  /** 売上なし。売上完とは同時に立たない。055 適用前は false */
+  sales_none: boolean;
+  /** 過去実績の表示専用チケット。予定としては保存しない */
+  display_only?: boolean;
+  /** 表示専用チケットの作業者名。社員マスタの担当者IDが無いときに使う */
+  display_workers?: string;
+  /** 保留工事の希望月。カレンダー予定では使わない */
+  preferred_month?: number | null;
+  /** 保留工事の部品待ち。カレンダー予定では使わない */
+  parts_waiting?: boolean;
   /** 複数日予定のまとまり。1日予定と 030 適用前は null */
   series_id: string | null;
   series_start: string | null;

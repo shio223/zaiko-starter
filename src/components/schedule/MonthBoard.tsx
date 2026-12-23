@@ -27,6 +27,8 @@ const PaperScanDialog = dynamic(
 import { ScanCompletedToast } from "@/components/schedule/ScanCompletedToast";
 import { ScheduleTicket } from "@/components/schedule/ScheduleTicket";
 import { useScheduleData } from "@/components/schedule/useScheduleData";
+import { usePastCalendarTickets } from "@/components/schedule/usePastCalendarTickets";
+import { PAST_CALENDAR_TO } from "@/lib/service-records/windows";
 import { useScheduleDisplay } from "@/components/schedule/schedule-display";
 import { useScheduleLiveSync } from "@/components/schedule/useScheduleLiveSync";
 import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
@@ -270,7 +272,17 @@ export function MonthBoard() {
   const readOnly = display.readOnly;
   const { members, memberById, schedules, loading, error, stale, cacheFetchedAt, reload } =
     useScheduleData(dates[0], dates[dates.length - 1]);
-  const schedulesByDate = useMemo(() => groupSchedulesByDate(schedules), [schedules]);
+  const { tickets: pastTickets, reloadPastTickets } = usePastCalendarTickets(
+    dates[0],
+    dates[dates.length - 1]
+  );
+  const visibleSchedules = useMemo(() => {
+    const live = schedules.filter(
+      (schedule) => schedule.schedule_date > PAST_CALENDAR_TO || schedule.entry_type !== "visit"
+    );
+    return [...pastTickets, ...live];
+  }, [pastTickets, schedules]);
+  const schedulesByDate = useMemo(() => groupSchedulesByDate(visibleSchedules), [visibleSchedules]);
   const scheduleIds = useMemo(() => schedules.map((schedule) => schedule.id), [schedules]);
   const { emergencies } = useScheduleEmergencies(scheduleIds);
   const standaloneEmergencyIds = useMemo(() => {
@@ -478,16 +490,17 @@ export function MonthBoard() {
   const handleSaved = useCallback(() => {
     setDialog(null);
     void reload({ silent: true });
-  }, [reload]);
+    void reloadPastTickets();
+  }, [reload, reloadPastTickets]);
 
   const toggleSales = useCallback(
     (schedule: Schedule) => {
-      if (readOnly || schedule.entry_type !== "visit") return;
-      const next = !schedule.sales_completed;
-      if (!next && !window.confirm("売上完を解除しますか？")) return;
-      void authedFetch("/api/bff/schedules/sales-complete", {
+      if (readOnly || schedule.entry_type !== "visit" || schedule.display_only) return;
+      const next = schedule.sales_completed ? "unset" : "completed";
+      if (next === "unset" && !window.confirm("売上完を解除しますか？")) return;
+      void authedFetch("/api/bff/schedules/sales-status", {
         method: "POST",
-        body: JSON.stringify({ id: schedule.id, completed: next }),
+        body: JSON.stringify({ id: schedule.id, status: next }),
       }).then(async (res) => {
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -501,10 +514,31 @@ export function MonthBoard() {
     [readOnly, reload]
   );
 
+  const toggleSalesNone = useCallback(
+    (schedule: Schedule) => {
+      if (readOnly || schedule.entry_type !== "visit" || schedule.display_only) return;
+      const next = schedule.sales_none ? "unset" : "none";
+      if (next === "unset" && !window.confirm("売上なしを解除しますか？")) return;
+      void authedFetch("/api/bff/schedules/sales-status", {
+        method: "POST",
+        body: JSON.stringify({ id: schedule.id, status: next }),
+      }).then(async (res) => {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          window.alert(body.error || "売上なしを保存できませんでした。");
+          return;
+        }
+        setDialog(null);
+        void reload({ silent: true });
+      });
+    },
+    [readOnly, reload]
+  );
+
   useEffect(() => subscribeCopiedTicket(() => setCopiedSchedule(readCopiedTicket())), []);
 
   const rememberCopy = useCallback((schedule: Schedule) => {
-    if (schedule.entry_type !== "visit") return;
+    if (schedule.entry_type !== "visit" || schedule.display_only) return;
     setSelectedId(schedule.id);
     publishCopiedTicket(schedule);
     setCopyToast(true);
@@ -861,7 +895,7 @@ export function MonthBoard() {
 
   const onLanePointerDown = useCallback(
     (event: ReactPointerEvent, date: string, schedule: Schedule) => {
-      if (readOnly || event.button !== 0) return;
+      if (readOnly || event.button !== 0 || schedule.display_only) return;
       const target = event.target;
       if (target instanceof Element && target.closest("[aria-label='この予定をコピー']")) return;
       const touch = event.pointerType !== "mouse";
@@ -1115,11 +1149,12 @@ export function MonthBoard() {
           loadedSchedules={schedules}
           onClose={closeDialog}
           onSaved={handleSaved}
-          readOnly={readOnly}
+          readOnly={readOnly || Boolean(dialog.schedule?.display_only)}
           onCopyTicket={readOnly ? undefined : rememberCopy}
           copyReady={Boolean(copiedSchedule)}
           onPasteTicket={readOnly ? undefined : openPasted}
           onToggleSales={readOnly ? undefined : toggleSales}
+          onToggleSalesNone={readOnly ? undefined : toggleSalesNone}
           onFactoryChanged={readOnly ? undefined : () => void reload({ silent: true })}
         />
       )}

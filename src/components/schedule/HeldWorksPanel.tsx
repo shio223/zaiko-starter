@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScheduleFormDialog } from "@/components/schedule/ScheduleFormDialog";
 import { authedFetch } from "@/lib/api/authed-fetch";
-import { heldAsSchedule, promoteDatesError, promoteWorkDates, type HeldWork, type HeldWorkInput } from "@/lib/schedule/held-work";
+import { heldAsSchedule, heldMonthBadge, promoteDatesError, promoteWorkDates, type HeldWork, type HeldWorkInput } from "@/lib/schedule/held-work";
 import { publishCopiedTicket } from "@/lib/schedule/ticket-clipboard";
 import { fetchScheduleMembers } from "@/lib/supabase/schedules";
 import { scheduleTitle, type ScheduleMember } from "@/lib/types/schedule";
@@ -173,10 +173,22 @@ export function HeldWorksPanel({ readOnly, onClose }: { readOnly: boolean; onClo
             return (
             <article
               key={work.id}
-              className={`min-w-0 rounded-xl border-2 bg-slate-50 p-3 ${selectedId === work.id ? "border-blue-600" : "border-slate-200"}`}
+              className={`relative min-w-0 rounded-xl border-2 bg-slate-50 p-3 ${selectedId === work.id ? "border-blue-600" : "border-slate-200"}`}
               onClick={() => setSelectedId(work.id)}
             >
-              <p className="min-w-0 max-w-full whitespace-normal break-words text-sm font-bold leading-snug text-slate-900">
+              {(heldMonthBadge(work.preferred_month) || work.parts_waiting) && (
+                <span className="absolute right-2 top-2 flex flex-col items-end gap-0.5">
+                  {heldMonthBadge(work.preferred_month) && (
+                    <span className="rounded bg-blue-100 px-1 text-[11px] font-bold text-blue-900">
+                      {heldMonthBadge(work.preferred_month)}
+                    </span>
+                  )}
+                  {work.parts_waiting && (
+                    <span className="rounded bg-orange-100 px-1 text-[11px] font-bold text-orange-900">部品待ち</span>
+                  )}
+                </span>
+              )}
+              <p className="min-w-0 max-w-full whitespace-normal break-words pr-16 text-sm font-bold leading-snug text-slate-900">
                 {work.is_tentative && (
                   <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
                 )}

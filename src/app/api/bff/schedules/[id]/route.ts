@@ -5,6 +5,7 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { syncServiceRecordsAfterScheduleChange } from "@/lib/service-records/sync";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -26,6 +27,7 @@ export async function DELETE(request: Request, context: RouteContext) {
       if (error) {
         return NextResponse.json({ error: error.message }, { status: 400 });
       }
+      await syncServiceRecordsAfterScheduleChange(supabase, { removedIds: ids });
       return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
       const message = error instanceof Error ? error.message : "消せませんでした。";
@@ -39,5 +41,6 @@ export async function DELETE(request: Request, context: RouteContext) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  await syncServiceRecordsAfterScheduleChange(supabase, { removedIds: [id] });
   return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
 }

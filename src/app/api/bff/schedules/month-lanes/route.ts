@@ -102,6 +102,7 @@ function asSchedule(row: LaneScheduleRow): Schedule {
     is_tentative: false,
     is_remaining: false,
     sales_completed: false,
+    sales_none: false,
     series_id: row.series_id,
     series_start: null,
     series_end: null,

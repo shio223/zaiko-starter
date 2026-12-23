@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import { normalizeEquipmentUnits } from "@/lib/schedule/equipment-units";
-import { heldWorkError } from "@/lib/schedule/held-work";
+import { heldWorkError, normalizePreferredMonth } from "@/lib/schedule/held-work";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
 
 function json(status: number, body: Record<string, unknown>) {
@@ -31,6 +31,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     case_owner: normalizeCaseOwner(body.case_owner),
     is_tentative: body.is_tentative === true,
     is_remaining: body.is_remaining === true,
+    preferred_month: normalizePreferredMonth(body.preferred_month),
+    parts_waiting: body.parts_waiting === true,
     member_ids: [...new Set(memberIds)],
     equipment_units: normalizeEquipmentUnits(
       (Array.isArray(body.equipment_units) ? body.equipment_units : []) as never
@@ -39,7 +41,27 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const invalid = heldWorkError(input);
   if (invalid) return json(400, { error: invalid });
   const supabase = createSupabaseAdmin();
-  const { error } = await supabase.from("held_works").update(input).eq("id", id);
+  let { error } = await supabase.from("held_works").update(input).eq("id", id);
+  if (error && /preferred_month|parts_waiting/.test(error.message ?? "")) {
+    if (input.preferred_month != null || input.parts_waiting) {
+      return json(503, {
+        error: "希望月と部品待ちの準備がまだできていません。supabase/migrations/055_held_works_sales_status.sql を適用してください。",
+      });
+    }
+    const legacy = {
+      customer_name: input.customer_name,
+      site_name: input.site_name,
+      notes: input.notes,
+      red_note: input.red_note,
+      case_owner: input.case_owner,
+      is_tentative: input.is_tentative,
+      is_remaining: input.is_remaining,
+      member_ids: input.member_ids,
+      equipment_units: input.equipment_units,
+    };
+    const retried = await supabase.from("held_works").update(legacy).eq("id", id);
+    error = retried.error;
+  }
   if (error) return json(400, { error: "保留工事を保存できませんでした。" });
   return json(200, { ok: true });
 }

@@ -1,0 +1,412 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { isMissingDbObject } from "@/lib/bff/guard";
+import { companyNameOf, hasManualServiceInput } from "@/lib/service-records/types";
+import { isExcelOfficialDate } from "@/lib/service-records/windows";
+
+type JobKind = "schedule" | "emergency" | "schedule_gone" | "emergency_gone";
+
+type UnitRow = {
+  machine_key: string;
+  unit_index: number;
+  equipment_name: string;
+  inspection_type: string;
+  member_ids: string[] | null;
+};
+
+type RecordRow = {
+  id: string;
+  machine_key: string | null;
+  machine_number: string;
+  customer_contact: string;
+  work_hours: string;
+  report_status: string;
+  spass_status: string;
+  slip_number: string;
+  notes: string;
+  category_manual: boolean;
+  record_status: string;
+};
+
+function missing(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  return isMissingDbObject({ message: error.message ?? "", code: error.code });
+}
+
+async function memberNames(
+  supabase: SupabaseClient,
+  ids: string[]
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) return map;
+  const { data, error } = await supabase.from("schedule_members").select("id,name").in("id", unique);
+  if (error) throw new Error(error.message);
+  for (const row of data ?? []) {
+    const item = row as { id: string; name: string };
+    map.set(item.id, item.name);
+  }
+  return map;
+}
+
+function namesOf(ids: string[], names: Map<string, string>): string {
+  return ids.map((id) => names.get(id) ?? "").filter(Boolean).join("、");
+}
+
+async function markGone(
+  supabase: SupabaseClient,
+  match: { schedule_id?: string; emergency_id?: string; machine_key?: string }
+): Promise<void> {
+  const selectLocked =
+    "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,record_status,work_date,source_kind,import_locked";
+  const selectBase =
+    "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,record_status,work_date,source_kind";
+  const run = (columns: string) => {
+    let query = supabase.from("service_records").select(columns);
+    if (match.schedule_id) query = query.eq("schedule_id", match.schedule_id).eq("source_kind", "visit");
+    query = query.neq("source_kind", "import");
+    if (match.emergency_id) {
+      query = query.eq("emergency_id", match.emergency_id).eq("source_kind", "emergency");
+    }
+    if (match.machine_key) query = query.eq("machine_key", match.machine_key);
+    return query;
+  };
+  let { data, error } = await run(selectLocked);
+  if (error && /import_locked/.test(error.message ?? "")) {
+    const fallback = await run(selectBase);
+    data = fallback.data;
+    error = fallback.error;
+  }
+  if (error) throw new Error(error.message);
+  for (const row of (data ?? []) as unknown as Array<RecordRow & { work_date?: string; source_kind?: string; import_locked?: boolean }>) {
+    if (row.record_status === "hidden" || row.record_status === "deleted") continue;
+    if (row.source_kind === "import" || row.import_locked) continue;
+    if (row.work_date && isExcelOfficialDate(row.work_date)) continue;
+    const next = hasManualServiceInput(row) ? "deleted" : "hidden";
+    const updated = await supabase
+      .from("service_records")
+      .update({ record_status: next })
+      .eq("id", row.id);
+    if (updated.error) throw new Error(updated.error.message);
+  }
+}
+
+async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promise<void> {
+  const schedule = await supabase
+    .from("schedules")
+    .select("id,schedule_date,entry_type,customer_name,site_name")
+    .eq("id", scheduleId)
+    .maybeSingle();
+  if (schedule.error) throw new Error(schedule.error.message);
+  if (!schedule.data || (schedule.data as { entry_type: string }).entry_type !== "visit") {
+    await markGone(supabase, { schedule_id: scheduleId });
+    return;
+  }
+
+  const officialDate = (schedule.data as { schedule_date?: string }).schedule_date ?? "";
+  if (isExcelOfficialDate(officialDate)) {
+    // 2026-12-23 までの正式記録は Excel 取込行。予定保存では作らない・上書きしない。
+    return;
+  }
+
+  const row = schedule.data as {
+    id: string;
+    schedule_date: string;
+    customer_name: string;
+    site_name: string;
+  };
+
+  const units = await supabase
+    .from("schedule_equipment_units")
+    .select("machine_key,unit_index,equipment_name,inspection_type,member_ids")
+    .eq("schedule_id", scheduleId)
+    .order("unit_index", { ascending: true });
+  if (units.error) throw new Error(units.error.message);
+
+  const assignments = await supabase
+    .from("schedule_assignments")
+    .select("member_id")
+    .eq("schedule_id", scheduleId);
+  if (assignments.error) throw new Error(assignments.error.message);
+  const commonIds = ((assignments.data ?? []) as { member_id: string }[]).map((item) => item.member_id);
+
+  const unitRows = (units.data ?? []) as UnitRow[];
+  const allMemberIds = [
+    ...commonIds,
+    ...unitRows.flatMap((unit) => (Array.isArray(unit.member_ids) ? unit.member_ids : [])),
+  ];
+  const names = await memberNames(supabase, allMemberIds);
+
+  const existing = await supabase
+    .from("service_records")
+    .select(
+      "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,record_status"
+    )
+    .eq("source_kind", "visit")
+    .eq("schedule_id", scheduleId);
+  if (existing.error) throw new Error(existing.error.message);
+  const byKey = new Map(
+    ((existing.data ?? []) as RecordRow[])
+      .filter((item) => item.machine_key)
+      .map((item) => [item.machine_key as string, item])
+  );
+
+  const seen = new Set<string>();
+  const company = companyNameOf(row.site_name ?? "", row.customer_name ?? "");
+
+  for (const unit of unitRows) {
+    if (!unit.machine_key) continue;
+    seen.add(unit.machine_key);
+    const unitMembers = Array.isArray(unit.member_ids) ? unit.member_ids.filter(Boolean) : [];
+    const workers = namesOf(unitMembers.length > 0 ? unitMembers : commonIds, names);
+    const current = byKey.get(unit.machine_key);
+    const snapshot = {
+      work_date: row.schedule_date,
+      customer_name: row.customer_name ?? "",
+      site_name: row.site_name ?? "",
+      company_name: company,
+      equipment_name: unit.equipment_name ?? "",
+      work_content: unit.inspection_type ?? "",
+      workers,
+      unit_index: unit.unit_index,
+      record_status: "active",
+    };
+    if (!current) {
+      const inserted = await supabase.from("service_records").insert({
+        source_kind: "visit",
+        schedule_id: scheduleId,
+        machine_key: unit.machine_key,
+        category: "",
+        ...snapshot,
+      });
+      if (inserted.error) throw new Error(inserted.error.message);
+      continue;
+    }
+    if (current.record_status === "hidden") {
+      // 手入力なしで隠した行は、同じ機械が戻っても作り直さない
+      continue;
+    }
+    const updated = await supabase.from("service_records").update(snapshot).eq("id", current.id);
+    if (updated.error) throw new Error(updated.error.message);
+  }
+
+  for (const [key, current] of byKey) {
+    if (seen.has(key)) continue;
+    await markGone(supabase, { schedule_id: scheduleId, machine_key: key });
+    void current;
+  }
+}
+
+async function syncEmergency(supabase: SupabaseClient, emergencyId: string): Promise<void> {
+  const emergency = await supabase
+    .from("schedule_emergencies")
+    .select("id,schedule_id,customer_name,site_name,equipment_name,inspection_type,received_at,started_at,created_at,status")
+    .eq("id", emergencyId)
+    .maybeSingle();
+  if (emergency.error) throw new Error(emergency.error.message);
+  if (!emergency.data) {
+    await markGone(supabase, { emergency_id: emergencyId });
+    return;
+  }
+  const row = emergency.data as {
+    id: string;
+    customer_name: string;
+    site_name: string;
+    equipment_name: string;
+    inspection_type: string;
+    received_at: string | null;
+    started_at: string | null;
+    created_at: string;
+    status: string | null;
+  };
+  if (row.status === "cancelled") {
+    await markGone(supabase, { emergency_id: emergencyId });
+    return;
+  }
+
+  const stamp = row.started_at || row.received_at || row.created_at;
+  const workDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(stamp));
+  if (isExcelOfficialDate(workDate)) {
+    return;
+  }
+
+  const assignments = await supabase
+    .from("schedule_emergency_assignments")
+    .select("member_id")
+    .eq("emergency_id", emergencyId);
+  if (assignments.error) throw new Error(assignments.error.message);
+  const memberIds = ((assignments.data ?? []) as { member_id: string }[]).map((item) => item.member_id);
+  const names = await memberNames(supabase, memberIds);
+
+  const existing = await supabase
+    .from("service_records")
+    .select("id,record_status")
+    .eq("source_kind", "emergency")
+    .eq("emergency_id", emergencyId)
+    .maybeSingle();
+  if (existing.error) throw new Error(existing.error.message);
+
+  const snapshot = {
+    work_date: workDate,
+    customer_name: row.customer_name ?? "",
+    site_name: row.site_name ?? "",
+    company_name: companyNameOf(row.site_name ?? "", row.customer_name ?? ""),
+    equipment_name: row.equipment_name ?? "",
+    work_content: row.inspection_type ?? "",
+    workers: namesOf(memberIds, names),
+    record_status: "active",
+  };
+
+  if (!existing.data) {
+    const inserted = await supabase.from("service_records").insert({
+      source_kind: "emergency",
+      emergency_id: emergencyId,
+      schedule_id: (emergency.data as { schedule_id?: string }).schedule_id ?? null,
+      category: "突発",
+      ...snapshot,
+    });
+    if (inserted.error) throw new Error(inserted.error.message);
+    return;
+  }
+  if ((existing.data as { record_status: string }).record_status === "hidden") return;
+  const updated = await supabase
+    .from("service_records")
+    .update(snapshot)
+    .eq("id", (existing.data as { id: string }).id);
+  if (updated.error) throw new Error(updated.error.message);
+}
+
+async function runJob(
+  supabase: SupabaseClient,
+  kind: JobKind,
+  targetId: string
+): Promise<void> {
+  if (kind === "schedule") await syncSchedule(supabase, targetId);
+  else if (kind === "schedule_gone") await markGone(supabase, { schedule_id: targetId });
+  else if (kind === "emergency") await syncEmergency(supabase, targetId);
+  else await markGone(supabase, { emergency_id: targetId });
+}
+
+export async function enqueueServiceRecordSync(
+  supabase: SupabaseClient,
+  kind: JobKind,
+  targetIds: string[]
+): Promise<void> {
+  const ids = [...new Set(targetIds.filter(Boolean))];
+  if (ids.length === 0) return;
+  const inserted = await supabase.from("service_record_sync_jobs").insert(
+    ids.map((id) => ({ target_kind: kind, target_id: id, status: "pending" }))
+  );
+  if (inserted.error) {
+    if (missing(inserted.error)) return;
+    throw new Error(inserted.error.message);
+  }
+}
+
+export async function processServiceRecordSyncJobs(
+  supabase: SupabaseClient,
+  limit = 40
+): Promise<{ processed: number; failed: number; missing: boolean }> {
+  const pending = await supabase
+    .from("service_record_sync_jobs")
+    .select("id,target_kind,target_id,attempts")
+    .in("status", ["pending", "failed"])
+    .order("created_at", { ascending: true })
+    .limit(limit);
+  if (pending.error) {
+    if (missing(pending.error)) return { processed: 0, failed: 0, missing: true };
+    throw new Error(pending.error.message);
+  }
+
+  let processed = 0;
+  let failed = 0;
+  for (const job of pending.data ?? []) {
+    const item = job as {
+      id: string;
+      target_kind: JobKind;
+      target_id: string;
+      attempts: number;
+    };
+    try {
+      // ジョブは予定内容を持たない。実行時に最新の予定を読むので、古い処理が新しい内容を上書きしない。
+      await runJob(supabase, item.target_kind, item.target_id);
+      const done = await supabase
+        .from("service_record_sync_jobs")
+        .update({ status: "done", last_error: "", attempts: item.attempts + 1 })
+        .eq("id", item.id);
+      if (done.error) throw new Error(done.error.message);
+      processed += 1;
+    } catch (error) {
+      failed += 1;
+      await supabase
+        .from("service_record_sync_jobs")
+        .update({
+          status: "failed",
+          attempts: item.attempts + 1,
+          last_error: error instanceof Error ? error.message : "同期に失敗しました。",
+        })
+        .eq("id", item.id);
+    }
+  }
+  return { processed, failed, missing: false };
+}
+
+/** 既存の訪問予定と突発を実績へ写す。GET からは呼ばない。 */
+export async function backfillServiceRecords(supabase: SupabaseClient): Promise<number> {
+  const visits = await supabase.from("schedules").select("id").eq("entry_type", "visit");
+  if (visits.error) throw new Error(visits.error.message);
+  const emergencies = await supabase.from("schedule_emergencies").select("id");
+  if (emergencies.error) throw new Error(emergencies.error.message);
+  const visitIds = ((visits.data ?? []) as { id: string }[]).map((row) => row.id);
+  const emergencyIds = ((emergencies.data ?? []) as { id: string }[]).map((row) => row.id);
+  await enqueueServiceRecordSync(supabase, "schedule", visitIds);
+  await enqueueServiceRecordSync(supabase, "emergency", emergencyIds);
+  let processed = 0;
+  for (let i = 0; i < 50; i += 1) {
+    const result = await processServiceRecordSyncJobs(supabase, 80);
+    processed += result.processed;
+    if (result.processed === 0) break;
+  }
+  return processed;
+}
+
+/** 予定保存の成功後に呼ぶ。失敗しても予定保存は取り消さない。再実行待ちは残す。 */
+export async function syncServiceRecordsAfterScheduleChange(
+  supabase: SupabaseClient,
+  input: { savedIds?: string[]; removedIds?: string[] }
+): Promise<void> {
+  try {
+    if (input.savedIds?.length) await enqueueServiceRecordSync(supabase, "schedule", input.savedIds);
+    if (input.removedIds?.length) {
+      await enqueueServiceRecordSync(supabase, "schedule_gone", input.removedIds);
+    }
+    await processServiceRecordSyncJobs(supabase);
+  } catch (error) {
+    if (error && typeof error === "object" && missing(error as { message?: string; code?: string })) {
+      return;
+    }
+    console.error("service record sync", error);
+  }
+}
+
+export async function syncServiceRecordsAfterEmergencyChange(
+  supabase: SupabaseClient,
+  input: { savedIds?: string[]; removedIds?: string[] }
+): Promise<void> {
+  try {
+    if (input.savedIds?.length) await enqueueServiceRecordSync(supabase, "emergency", input.savedIds);
+    if (input.removedIds?.length) {
+      await enqueueServiceRecordSync(supabase, "emergency_gone", input.removedIds);
+    }
+    await processServiceRecordSyncJobs(supabase);
+  } catch (error) {
+    if (error && typeof error === "object" && missing(error as { message?: string; code?: string })) {
+      return;
+    }
+    console.error("service record emergency sync", error);
+  }
+}

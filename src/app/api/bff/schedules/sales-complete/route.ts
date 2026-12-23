@@ -41,9 +41,18 @@ export async function POST(request: Request) {
   }
 
   const seriesId = typeof current.data.series_id === "string" ? current.data.series_id : "";
-  let query = supabase.from("schedules").update({ sales_completed: body.completed });
+  const patch = body.completed
+    ? { sales_completed: true, sales_none: false }
+    : { sales_completed: false };
+  let query = supabase.from("schedules").update(patch);
   query = seriesId ? query.eq("series_id", seriesId) : query.eq("id", body.id);
-  const { error } = await query;
+  let { error } = await query;
+  if (error && (error.message ?? "").includes("sales_none")) {
+    let fallback = supabase.from("schedules").update({ sales_completed: body.completed });
+    fallback = seriesId ? fallback.eq("series_id", seriesId) : fallback.eq("id", body.id);
+    const retried = await fallback;
+    error = retried.error;
+  }
   if (error) {
     if (isMissingMarkColumn(error)) {
       return NextResponse.json({ error: MISSING }, { status: 503 });

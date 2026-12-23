@@ -12,14 +12,18 @@ export type TicketCopyDraft = {
   equipment_units: ScheduleEquipmentUnit[];
   is_tentative: boolean;
   is_remaining: boolean;
+  preferred_month?: number | null;
+  parts_waiting?: boolean;
   copied: true;
 };
 
 export function ticketCopyDraft(schedule: Schedule, date: string): TicketCopyDraft | null {
   if (schedule.entry_type !== "visit") return null;
   const units = getEquipmentUnits(schedule).map((unit) => ({
-    ...unit,
-    member_ids: [],
+    unit_index: unit.unit_index,
+    equipment_name: unit.equipment_name,
+    inspection_type: unit.inspection_type,
+    member_ids: [] as string[],
   }));
   return {
     schedule_date: date,
@@ -31,6 +35,8 @@ export function ticketCopyDraft(schedule: Schedule, date: string): TicketCopyDra
     equipment_units: units,
     is_tentative: Boolean(schedule.is_tentative),
     is_remaining: Boolean(schedule.is_remaining),
+    preferred_month: schedule.preferred_month ?? null,
+    parts_waiting: Boolean(schedule.parts_waiting),
     copied: true,
   };
 }

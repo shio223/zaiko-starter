@@ -39,6 +39,21 @@ function BoxIcon() {
   );
 }
 
+function RecordsIcon() {
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      width={52}
+      height={52}
+      aria-hidden="true"
+      className="top-choice-icon top-choice-icon-records"
+    >
+      <rect x="8" y="6" width="32" height="36" rx="3" fill="none" stroke="currentColor" strokeWidth="3" />
+      <path d="M14 16h20M14 24h20M14 32h12" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function CalendarIcon() {
   return (
     <svg
@@ -112,6 +127,14 @@ export default function TopPage() {
             </span>
             <span className="top-choice-card-title">スケジュール管理</span>
             <span className="top-choice-card-desc">今日の配置・月間予定</span>
+          </Link>
+
+          <Link href="/service-records" className="top-choice-card top-choice-card-records">
+            <span className="top-choice-icon-wrap top-choice-icon-wrap-records">
+              <RecordsIcon />
+            </span>
+            <span className="top-choice-card-title">サービス実績</span>
+            <span className="top-choice-card-desc">月ごとの作業実績</span>
           </Link>
         </div>
       </div>

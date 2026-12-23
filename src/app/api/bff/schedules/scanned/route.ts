@@ -6,6 +6,7 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { syncServiceRecordsAfterScheduleChange } from "@/lib/service-records/sync";
 
 export async function POST(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -71,6 +72,10 @@ export async function POST(request: Request) {
         { status: 503 }
       );
     }
+  }
+
+  if (row.was_created) {
+    await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [row.saved_id] });
   }
 
   return NextResponse.json(

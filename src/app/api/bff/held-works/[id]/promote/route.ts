@@ -61,5 +61,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
     return json(400, { error: message || "カレンダーへ登録できませんでした。保留工事はそのまま残しています。" });
   }
+  const savedId = typeof data === "string" ? data : "";
+  if (savedId) {
+    const { loadSeriesRows } = await import("@/lib/supabase/schedule-series");
+    const { syncServiceRecordsAfterScheduleChange } = await import("@/lib/service-records/sync");
+    try {
+      const rows = await loadSeriesRows(supabase, savedId);
+      await syncServiceRecordsAfterScheduleChange(supabase, {
+        savedIds: rows.length > 0 ? rows.map((row) => row.id) : [savedId],
+      });
+    } catch {
+      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedId] });
+    }
+  }
   return json(200, { id: data });
 }
