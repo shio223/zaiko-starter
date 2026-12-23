@@ -230,6 +230,26 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
+/** 並び替えが始まったあとだけ捕捉する。押した直後に捕捉すると、通常クリックがチケットへ届かない。 */
+function captureLanePointer(slot: HTMLElement | null, pointerId: number) {
+  if (!slot) return;
+  try {
+    slot.setPointerCapture(pointerId);
+  } catch {
+    // 捕捉できない端末でも、画面と文書の移動監視で並び替えを続ける
+  }
+}
+
+function releaseLanePointer(slot: HTMLElement | null, pointerId: number) {
+  if (!slot) return;
+  try {
+    if (typeof slot.hasPointerCapture === "function" && !slot.hasPointerCapture(pointerId)) return;
+    slot.releasePointerCapture(pointerId);
+  } catch {
+    // すでに離れている場合は無視する
+  }
+}
+
 export function MonthBoard() {
   const searchParams = useSearchParams();
   const today = useTokyoToday();
@@ -684,6 +704,7 @@ export function MonthBoard() {
       const schedule = schedules.find((item) => item.id === session.scheduleId);
       laneBusyRef.current = true;
       suppressClickRef.current = true;
+      captureLanePointer(dragRef.current?.slot ?? null, session.pointerId);
       setDragView({
         scheduleId: session.scheduleId,
         seriesId: session.seriesId,
@@ -702,6 +723,7 @@ export function MonthBoard() {
     const clearDrag = () => {
       const drag = dragRef.current;
       if (drag?.timer) window.clearTimeout(drag.timer);
+      if (drag) releaseLanePointer(drag.slot, drag.pointerId);
       const wasActive = Boolean(drag?.active);
       dragRef.current = null;
       stopEdgeScroll();
@@ -723,6 +745,7 @@ export function MonthBoard() {
       if (reduced.session && current) {
         dragRef.current = { ...current, ...reduced.session };
       } else {
+        if (current) releaseLanePointer(current.slot, current.pointerId);
         dragRef.current = null;
       }
       const effect = reduced.effect;
@@ -747,6 +770,7 @@ export function MonthBoard() {
       }
       if (effect.type === "finish") {
         if (current?.timer) window.clearTimeout(current.timer);
+        if (current) releaseLanePointer(current.slot, current.pointerId);
         stopEdgeScroll();
         setDragView(null);
         suppressClickRef.current = true;
@@ -847,13 +871,6 @@ export function MonthBoard() {
           : target instanceof Element
             ? target.closest("[data-month-lane]")
             : null;
-      if (slot instanceof HTMLElement) {
-        try {
-          slot.setPointerCapture(event.pointerId);
-        } catch {
-          // 捕捉できない端末でも、画面と文書の移動監視で並び替えを続ける
-        }
-      }
       const drag = {
         scheduleId: schedule.id,
         seriesId:
@@ -893,14 +910,7 @@ export function MonthBoard() {
           valid: false,
         });
         startEdgeScroll();
-        const captured = dragRef.current?.slot;
-        if (captured) {
-          try {
-            captured.setPointerCapture(drag.pointerId);
-          } catch {
-            // 長押し後に捕捉し直す。失敗しても touchmove で追従する
-          }
-        }
+        captureLanePointer(dragRef.current?.slot ?? null, drag.pointerId);
       }, TOUCH_HOLD_MS);
     },
     [readOnly, startEdgeScroll]
