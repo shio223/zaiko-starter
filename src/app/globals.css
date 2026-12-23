@@ -2817,7 +2817,7 @@ body.inventory-scroll-lock {
   -webkit-align-items: center;
   justify-content: center;
   -webkit-justify-content: center;
-  min-height: 50px;
+  min-height: 60px;
   margin-bottom: -4px;
   padding-top: 0;
   padding-bottom: 0;
@@ -2889,7 +2889,7 @@ body.inventory-scroll-lock {
   background: transparent;
   color: #314858;
   font-family: "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", "Hiragino Sans", Meiryo, sans-serif;
-  font-size: 43px;
+  font-size: 52px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0;
@@ -2976,7 +2976,7 @@ body.inventory-scroll-lock {
 
 @media (min-width: 640px) {
   .today-clock-row {
-    min-height: 62px;
+    min-height: 74px;
     margin-bottom: -6px;
   }
 
@@ -2986,7 +2986,7 @@ body.inventory-scroll-lock {
   }
 
   .today-clock {
-    font-size: 55px;
+    font-size: 66px;
   }
 
   .today-clock-always {
@@ -3000,7 +3000,7 @@ body.inventory-scroll-lock {
 
 @media (min-width: 1024px) {
   .today-clock-row {
-    min-height: 74px;
+    min-height: 88px;
     margin-bottom: -8px;
   }
 
@@ -3010,7 +3010,7 @@ body.inventory-scroll-lock {
   }
 
   .today-clock {
-    font-size: 67px;
+    font-size: 80px;
   }
 
   .today-clock-always {
