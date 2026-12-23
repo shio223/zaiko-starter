@@ -123,14 +123,14 @@ function LockedDisplayShell({
 }) {
   const { deviceLabel } = useAuthLock();
   return (
-    <div
-      className={
-        monthPage
-          ? "month-page-shell z-40 bg-slate-50 text-slate-900"
-          : "fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
-      }
-      style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
-    >
+      <div
+        className={
+          monthPage
+            ? "month-page-shell z-40 bg-slate-50 text-slate-900"
+            : "today-always-shell fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
+        }
+        style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
+      >
       <div className={`border-b border-sky-200 bg-white px-1 py-1 sm:px-3 sm:py-2${monthPage ? " month-page-chrome" : ""}`}>
         <div className="flex w-full flex-nowrap items-stretch gap-0.5 sm:gap-2" aria-label="閲覧画面">
           {MAIN_TABS.map((tab) => {
@@ -167,7 +167,7 @@ function LockedDisplayShell({
           <StatusLine lastUpdatedAt={display.lastUpdatedAt} connection={display.connection} />
         </div>
       </div>
-      <main className={monthPage ? "month-page-main px-1 py-1 sm:px-4 sm:py-2" : "px-1 py-1 sm:px-4 sm:py-2"}>
+      <main className={monthPage ? "month-page-main px-1 py-1 sm:px-4 sm:py-2" : "today-always-main px-1 py-1 sm:px-4 sm:py-2"}>
         {children}
       </main>
     </div>
@@ -236,7 +236,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
         className={
           monthPage
             ? "month-page-shell z-40 bg-slate-50 text-slate-900"
-            : "fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
+            : "today-always-shell fixed inset-0 z-40 overflow-auto bg-slate-50 text-slate-900"
         }
         style={{ fontFamily: SCHEDULE_FONT_FAMILY }}
       >
@@ -264,7 +264,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             保留工事
           </button>
         </div>
-        <main className={monthPage ? "month-page-main px-1 py-1 sm:px-4 sm:py-2" : "px-1 py-1 sm:px-4 sm:py-2"}>
+        <main className={monthPage ? "month-page-main px-1 py-1 sm:px-4 sm:py-2" : "today-always-main px-1 py-1 sm:px-4 sm:py-2"}>
           {children}
         </main>
         {heldPanel}

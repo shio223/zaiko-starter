@@ -265,6 +265,8 @@ export function TodayBoard() {
     : heldDate ?? (isValidDateKey(paramDate) ? paramDate : today);
   const isToday = date === todayDateKey();
   const readOnly = display.readOnly;
+  /** 帰社・工場作業・突発の対応状況。閲覧専用端末以外は常時表示中も操作できる */
+  const canUpdateStatus = !display.lockedDisplay;
   /** 閲覧専用・常時表示でも日付ナビを出す（事務所常時表示は今日固定のため出さない） */
   const showDateNav = !officeAlwaysOn;
 
@@ -427,6 +429,14 @@ export function TodayBoard() {
       new Set(extraEmergencyRows.filter((r) => r.carryOver).map((r) => r.schedule.id)),
     [extraEmergencyRows]
   );
+  const alwaysDensity =
+    display.alwaysOn
+      ? displaySchedules.length <= 4
+        ? "few"
+        : displaySchedules.length <= 8
+          ? "mid"
+          : "many"
+      : null;
   const dayOffSet = useMemo(() => new Set(dayOffIds), [dayOffIds]);
 
   const releaseFixedOff = useCallback(
@@ -496,7 +506,7 @@ export function TodayBoard() {
 
   /** 未帰社→現在時刻で帰社。帰社済み→時刻編集ダイアログ */
   const handleReturnClick = (schedule: Schedule) => {
-    if (readOnly || returningId) return;
+    if (!canUpdateStatus || returningId) return;
     if (schedule.returned_at) {
       setReturnEditError(null);
       setReturnEdit({ kind: "schedule", schedule });
@@ -564,7 +574,7 @@ export function TodayBoard() {
 
   /** 工場作業にする / 外す。帰社とは同時にならない */
   const handleFactoryClick = async (schedule: Schedule) => {
-    if (readOnly || returningId) return;
+    if (!canUpdateStatus || returningId) return;
     setReturningId(schedule.id);
     setReturnError(null);
     try {
@@ -591,7 +601,7 @@ export function TodayBoard() {
 
   /** 突発：未帰社→現在時刻。帰社済み→時刻編集 */
   const handleEmergencyReturnClick = (emergency: ScheduleEmergency) => {
-    if (readOnly || emergencyLockRef.current) return;
+    if (!canUpdateStatus || emergencyLockRef.current) return;
     if (isEmergencyReturned(emergency)) {
       const parent = daySchedules.find((s) => s.id === emergency.schedule_id);
       setReturnEditError(null);
@@ -703,7 +713,19 @@ export function TodayBoard() {
   );
 
   return (
-    <div className="overflow-x-hidden">
+    <div
+      className={
+        display.alwaysOn
+          ? `today-board-always overflow-x-hidden${
+              alwaysDensity === "few"
+                ? " today-board-always-few"
+                : alwaysDensity === "mid"
+                  ? " today-board-always-mid"
+                  : " today-board-always-many"
+            }`
+          : "overflow-x-hidden"
+      }
+    >
       <div className="mb-2 flex flex-col gap-1.5 sm:mb-4 sm:gap-3">
         <div className={`today-clock-row${display.alwaysOn ? " today-clock-row-always" : ""}`}>
           <TodayClock alwaysOn={display.alwaysOn} />
@@ -763,7 +785,7 @@ export function TodayBoard() {
 
         {!showDateNav && (
           <div className="today-date-nav-center flex min-w-0 items-baseline justify-center gap-2">
-            <h1 className={`text-2xl font-bold sm:text-4xl ${weekdayTextClass(date)}`}>
+            <h1 className={`today-always-date text-2xl font-bold sm:text-4xl ${weekdayTextClass(date)}`}>
               {formatMonthDayWithWeekday(date)}
             </h1>
             <span className="rounded-lg bg-yellow-300 px-3 py-1 text-lg font-bold text-yellow-950 sm:text-xl">
@@ -976,7 +998,9 @@ export function TodayBoard() {
                   onReleaseFixedOff={isOff && !readOnly ? releaseFixedOff : undefined}
                   warnIds={isOff ? EMPTY_ID_SET : conflictIds}
                   readOnly={readOnly}
-                  compactView={display.lockedDisplay}
+                  statusReadOnly={!canUpdateStatus}
+                  compactView={display.lockedDisplay && !display.alwaysOn}
+                  alwaysDensity={alwaysDensity}
                   onOpen={() => {
                     if (isVirtual) {
                       if (!readOnly) openPlace("off");
@@ -1004,8 +1028,12 @@ export function TodayBoard() {
                   memberById={memberById}
                   emergencyBusy={emergencyBusyId === schedule.id}
                   anyBusy={emergencyBusyId !== null}
-                  onBeginEmergency={(em) => setEmergencyBeginId(em.id)}
-                  onOpenEmergency={(em) => setEmergencyEditId(em.id)}
+                  onBeginEmergency={(em) => {
+                    if (canUpdateStatus) setEmergencyBeginId(em.id);
+                  }}
+                  onOpenEmergency={(em) => {
+                    if (!readOnly) setEmergencyEditId(em.id);
+                  }}
                   onToggleEmergencyReturned={(em) => handleEmergencyReturnClick(em)}
                 />
                 );
@@ -1017,12 +1045,12 @@ export function TodayBoard() {
                 >
                   <div className={readOnly ? PLACE_GRID_READONLY_CLASS : PLACE_GRID_CLASS}>
                     <div className={UNPLACED_LABEL_CELL_CLASS} aria-hidden="true" />
-                    <div className={UNPLACED_MAGNET_CELL_CLASS}>
+                    <div className={alwaysDensity ? "today-always-magnet" : UNPLACED_MAGNET_CELL_CLASS}>
                       {unplacedMembers.map((member) => (
                         <NameMagnet
                           key={member.id}
                           member={member}
-                          size="xs"
+                          size={magnetSizeForBoard(false, alwaysDensity)}
                           colorClass={boardMagnetClass(member)}
                         />
                       ))}
@@ -1049,7 +1077,7 @@ export function TodayBoard() {
         />
       )}
 
-      {returnEdit && !readOnly && returnEdit.kind === "schedule" && returnEdit.schedule.returned_at && (
+      {returnEdit && canUpdateStatus && returnEdit.kind === "schedule" && returnEdit.schedule.returned_at && (
         <ReturnEditDialog
           scheduleDate={returnEdit.schedule.schedule_date}
           returnedAt={returnEdit.schedule.returned_at}
@@ -1065,7 +1093,7 @@ export function TodayBoard() {
           }}
         />
       )}
-      {returnEdit && !readOnly && returnEdit.kind === "emergency" && returnEdit.emergency.returned_at && (
+      {returnEdit && canUpdateStatus && returnEdit.kind === "emergency" && returnEdit.emergency.returned_at && (
         <ReturnEditDialog
           title="突発の帰社時刻を直す"
           scheduleDate={returnEdit.scheduleDate}
@@ -1109,7 +1137,7 @@ export function TodayBoard() {
         />
       )}
 
-      {beginningEmergency && !readOnly && (
+      {beginningEmergency && canUpdateStatus && (
         <EmergencyBeginDialog
           key={`begin-${beginningEmergency.id}`}
           emergency={beginningEmergency}
@@ -1119,7 +1147,9 @@ export function TodayBoard() {
           onClose={closeEmergencyBegin}
           onBegan={() => {
             setEmergencyBeginId(null);
-            void reloadAll().then(() => setEmergencyEditId(beginningEmergency.id));
+            void reloadAll().then(() => {
+              if (!readOnly) setEmergencyEditId(beginningEmergency.id);
+            });
           }}
         />
       )}
@@ -1203,22 +1233,54 @@ type PlaceRowProps = {
   onOpenEmergency: (emergency: ScheduleEmergency) => void;
   onToggleEmergencyReturned: (emergency: ScheduleEmergency) => void;
   readOnly?: boolean;
+  /** 帰社・工場作業・突発状況だけ閲覧専用にする。未指定なら readOnly と同じ */
+  statusReadOnly?: boolean;
   /** 閲覧専用端末向けのスマホ寄りコンパクト（事務所常時表示の大画面は維持） */
   compactView?: boolean;
+  /** 常時表示の件数に応じた大きさ。通常表示では null */
+  alwaysDensity?: "few" | "mid" | "many" | null;
 };
 
-function visitTitleClass(compactView: boolean): string {
+function visitTitleClass(compactView: boolean, alwaysDensity: "few" | "mid" | "many" | null = null): string {
   // text-sm / text-base は行高もセットするため、大きい文字サイズと混ぜると上端が切れる。
   // サイズは px だけにし、行高は文字サイズの 1.45 倍に固定する。
+  if (alwaysDensity === "few") {
+    return "break-words font-bold leading-[1.45] text-black text-[30px]";
+  }
+  if (alwaysDensity === "mid") {
+    return "break-words font-bold leading-[1.45] text-black text-[24px]";
+  }
+  if (alwaysDensity === "many") {
+    return "break-words font-bold leading-[1.45] text-black text-[20px]";
+  }
   return compactView
     ? "break-words font-bold leading-[1.45] text-black text-[12px] sm:text-[14px] md:text-[16px] lg:text-[24px]"
     : "break-words font-bold leading-[1.45] text-black text-[13px] sm:text-[14px] md:text-[18px] lg:text-[30px]";
 }
 
-function boardSubClass(compactView: boolean): string {
+function boardSubClass(compactView: boolean, alwaysDensity: "few" | "mid" | "many" | null = null): string {
+  if (alwaysDensity === "few") {
+    return "break-words leading-[1.45] text-[20px]";
+  }
+  if (alwaysDensity === "mid") {
+    return "break-words leading-[1.45] text-[17px]";
+  }
+  if (alwaysDensity === "many") {
+    return "break-words leading-[1.45] text-[15px]";
+  }
   return compactView
     ? "break-words leading-[1.45] text-[11px] sm:text-[12px] md:text-[14px] lg:text-[18px]"
     : "break-words leading-[1.45] text-[11px] sm:text-[13px] md:text-[16px] lg:text-[20px]";
+}
+
+function magnetSizeForBoard(
+  compactView: boolean,
+  alwaysDensity: "few" | "mid" | "many" | null
+): "xs" | "phone" | "always" | "alwaysMid" | "alwaysMany" {
+  if (alwaysDensity === "few") return "always";
+  if (alwaysDensity === "mid") return "alwaysMid";
+  if (alwaysDensity === "many") return "alwaysMany";
+  return compactView ? "phone" : "xs";
 }
 
 function TentativeBadge() {
@@ -1270,7 +1332,9 @@ const PlaceRow = memo(function PlaceRow({
   onOpenEmergency,
   onToggleEmergencyReturned,
   readOnly = false,
+  statusReadOnly = readOnly,
   compactView = false,
+  alwaysDensity = null,
 }: PlaceRowProps) {
   const isVisit = schedule.entry_type === "visit";
   const hasEmergency = isVisit && emergency !== null;
@@ -1288,6 +1352,9 @@ const PlaceRow = memo(function PlaceRow({
   const emergencyCustomer = hasEmergency ? schedule.customer_name.trim() : "";
   const emergencySite = hasEmergency ? schedule.site_name.trim() : "";
   const emergencyWork = hasEmergency ? schedule.inspection_type.trim() : "";
+  const emergencyPrimary = emergencySite || emergencyCustomer || "突発対応先未入力";
+  const emergencySecondary =
+    emergencySite && emergencyCustomer && emergencySite !== emergencyCustomer ? emergencyCustomer : "";
 
   const rowGrid = readOnly ? ROW_GRID_READONLY_CLASS : ROW_GRID_CLASS;
   const placeGrid = readOnly ? PLACE_GRID_READONLY_CLASS : PLACE_GRID_CLASS;
@@ -1320,7 +1387,7 @@ const PlaceRow = memo(function PlaceRow({
           <button
             type="button"
             onClick={onOpen}
-            className={`relative ${LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${labelClass}`}
+            className={`relative ${alwaysDensity ? "today-always-label" : LABEL_CELL_CLASS} text-left hover:brightness-95 active:brightness-90 ${labelClass}`}
           >
             {dual && (
               <span
@@ -1359,33 +1426,31 @@ const PlaceRow = memo(function PlaceRow({
             {isVisit ? (
               hasEmergency ? (
                 <>
-                  <span className={`${visitTitleClass(compactView)} block w-full min-w-0 max-w-full whitespace-normal`}>
+                  <span className={`${visitTitleClass(compactView, alwaysDensity)} block w-full min-w-0 max-w-full whitespace-normal`}>
                     {schedule.is_tentative && <TentativeBadge />}
                     {schedule.is_remaining && <RemainingBadge />}
                     {carryOver && <CarryOverBadge />}
-                    {emergencyCustomer || emergencySite
-                      ? emergencyCustomer || emergencySite
-                      : "突発対応先未入力"}
+                    {emergencyPrimary}
                   </span>
-                  {emergencyCustomer && emergencySite && (
-                    <span className={`${boardSubClass(compactView)} font-bold text-black`}>
-                      {emergencySite}
+                  {emergencySecondary && (
+                    <span className={`${boardSubClass(compactView, alwaysDensity)} font-bold text-black`}>
+                      {emergencySecondary}
                     </span>
                   )}
                   {receivedLabel && (
-                    <span className={`${boardSubClass(compactView)} font-bold text-orange-800`}>
+                    <span className={`${boardSubClass(compactView, alwaysDensity)} font-bold text-orange-800`}>
                       {receivedLabel}
                     </span>
                   )}
                   {emergencyWork && (
-                    <span className={`${boardSubClass(compactView)} font-bold text-red-700`}>
+                    <span className={`${boardSubClass(compactView, alwaysDensity)} font-bold text-red-700`}>
                       {emergencyWork}
                     </span>
                   )}
                 </>
               ) : (
                 <>
-                  <span className={`${visitTitleClass(compactView)} block w-full min-w-0 max-w-full whitespace-normal py-[0.08em]`}>
+                  <span className={`${visitTitleClass(compactView, alwaysDensity)} block w-full min-w-0 max-w-full whitespace-normal py-[0.08em]`}>
                     {schedule.is_tentative && <TentativeBadge />}
                     {schedule.is_remaining && <RemainingBadge />}
                     {scheduleTitle(schedule)}
@@ -1413,7 +1478,7 @@ const PlaceRow = memo(function PlaceRow({
                     return (
                       <span key={unit.unit_index} className="flex max-w-full flex-wrap items-baseline gap-x-1 gap-y-0.5">
                         {work ? (
-                          <span className={`${boardSubClass(compactView)} min-w-0 font-bold text-red-700`}>
+                          <span className={`${boardSubClass(compactView, alwaysDensity)} min-w-0 font-bold text-red-700`}>
                             {dual ? `${unit.unit_index}台目 ` : ""}
                             {work}
                           </span>
@@ -1430,9 +1495,15 @@ const PlaceRow = memo(function PlaceRow({
               )
             ) : (
               <span
-                className={`max-w-full self-start whitespace-normal break-words rounded px-1.5 py-0.5 text-[12px] font-bold text-white sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-base lg:px-3 lg:text-2xl ${
-                  PLACE_CHIP_COLORS[schedule.entry_type]
-                }`}
+                className={`max-w-full self-start whitespace-normal break-words rounded px-1.5 py-0.5 font-bold text-white sm:rounded-lg sm:px-2.5 sm:py-1 ${
+                  alwaysDensity === "few"
+                    ? "text-[24px]"
+                    : alwaysDensity === "mid"
+                      ? "text-[20px]"
+                      : alwaysDensity === "many"
+                        ? "text-[18px]"
+                        : "text-[12px] sm:text-base lg:px-3 lg:text-2xl"
+                } ${PLACE_CHIP_COLORS[schedule.entry_type]}`}
               >
                 {schedule.is_tentative && <TentativeBadge />}
                 {schedule.is_remaining && <RemainingBadge />}
@@ -1455,14 +1526,14 @@ const PlaceRow = memo(function PlaceRow({
           <button
             type="button"
             onClick={readOnly ? onOpen : onAssign}
-            className={`${MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
+            className={`${alwaysDensity ? "today-always-magnet" : MAGNET_CELL_CLASS} text-left hover:bg-yellow-50 active:bg-yellow-100`}
           >
             {members.length > 0 ? (
               members.map((member) => (
                 <NameMagnet
                   key={member.id}
                   member={member}
-                  size={compactView ? "phone" : "xs"}
+                  size={magnetSizeForBoard(compactView, alwaysDensity)}
                   colorClass={boardMagnetClass(member)}
                   holidayRequest={requestedIds.has(member.id)}
                   periodLabel={
@@ -1510,8 +1581,8 @@ const PlaceRow = memo(function PlaceRow({
             </span>
           )}
         </div>
-        <div className={`${RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-0.5 py-0.5 sm:gap-1 sm:py-1.5" : ""}`}>
-          {readOnly ? (
+        <div className={`${alwaysDensity ? "today-always-return" : RETURN_CELL_CLASS} ${isVisit ? "flex-col gap-0.5 py-0.5 sm:gap-1 sm:py-1.5" : ""}`}>
+          {statusReadOnly ? (
             isVisit ? (
               <div
                 className={`flex min-h-[44px] w-full flex-col items-center justify-center rounded-md px-0.5 py-1 text-center leading-tight sm:rounded-xl sm:px-1 lg:min-h-16 lg:py-2 ${

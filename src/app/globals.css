@@ -2824,8 +2824,8 @@ body.inventory-scroll-lock {
 }
 
 .today-clock-row-always {
-  min-height: 64px;
-  margin-bottom: -6px;
+  min-height: 96px;
+  margin-bottom: -4px;
 }
 
 .today-date-nav {
@@ -2898,7 +2898,7 @@ body.inventory-scroll-lock {
 }
 
 .today-clock-always {
-  font-size: 58px;
+  font-size: 92px;
 }
 
 .today-clock-digit,
@@ -2981,8 +2981,8 @@ body.inventory-scroll-lock {
   }
 
   .today-clock-row-always {
-    min-height: 86px;
-    margin-bottom: -8px;
+    min-height: 124px;
+    margin-bottom: -6px;
   }
 
   .today-clock {
@@ -2990,7 +2990,7 @@ body.inventory-scroll-lock {
   }
 
   .today-clock-always {
-    font-size: 78px;
+    font-size: 117px;
   }
 
   .today-date-nav-end button + button {
@@ -3005,8 +3005,8 @@ body.inventory-scroll-lock {
   }
 
   .today-clock-row-always {
-    min-height: 104px;
-    margin-bottom: -10px;
+    min-height: 156px;
+    margin-bottom: -8px;
   }
 
   .today-clock {
@@ -3014,6 +3014,117 @@ body.inventory-scroll-lock {
   }
 
   .today-clock-always {
-    font-size: 96px;
+    font-size: 144px;
   }
+}
+
+/* 常時表示。壁掛けiPadで画面の高さを使い、件数が多いときは縦スクロールする */
+.today-always-shell {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+}
+
+.today-always-main {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-flex: 1 0 auto;
+  flex: 1 0 auto;
+}
+
+.today-board-always {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  width: 100%;
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+.today-always-date {
+  font-size: 36px;
+  line-height: 1.2;
+}
+
+.today-always-label {
+  display: -webkit-flex;
+  display: flex;
+  min-width: 0;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: center;
+  justify-content: center;
+  overflow: hidden;
+  border-right-width: 4px;
+  border-right-style: solid;
+  padding: 12px 16px;
+}
+
+.today-always-magnet {
+  display: -webkit-flex;
+  display: flex;
+  min-width: 0;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  -webkit-align-content: center;
+  align-content: center;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 12px 10px;
+}
+
+.today-always-magnet > * + * {
+  margin-left: 8px;
+  margin-top: 6px;
+}
+
+.today-always-return {
+  display: -webkit-flex;
+  display: flex;
+  min-width: 0;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  border-left-width: 1px;
+  border-left-style: solid;
+  border-left-color: #cbd5e1;
+  padding: 10px 8px;
+}
+
+.today-board-always-few .today-always-label,
+.today-board-always-few .today-always-magnet {
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+.today-board-always-mid .today-always-label,
+.today-board-always-mid .today-always-magnet {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.today-board-always-many .today-always-label,
+.today-board-always-many .today-always-magnet {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.today-board-always .today-always-return button,
+.today-board-always .today-always-return > div {
+  min-height: 56px;
+}
+
+.today-board-always-few .today-always-return button,
+.today-board-always-few .today-always-return > div {
+  min-height: 64px;
+}
+
+.today-board-always-many .today-always-return button,
+.today-board-always-many .today-always-return > div {
+  min-height: 52px;
 }
