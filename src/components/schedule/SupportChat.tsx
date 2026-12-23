@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { authedFetch } from "@/lib/api/authed-fetch";
 import { compressChatImage } from "@/lib/support-chat/image";
 import { mergeChatMessages, mergeReactions, sameReads } from "@/lib/support-chat/merge";
@@ -163,15 +164,18 @@ export function SupportChatButton({ readOnly }: { readOnly: boolean }) {
         />
         SE
       </button>
-      {open && (
-        <SupportChatPanel
-          readOnly={readOnly}
-          initialAvailable={available}
-          presenceGen={presenceGen}
-          onClose={() => setOpen(false)}
-          onAvailable={setAvailable}
-        />
-      )}
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <SupportChatPanel
+              readOnly={readOnly}
+              initialAvailable={available}
+              presenceGen={presenceGen}
+              onClose={() => setOpen(false)}
+              onAvailable={setAvailable}
+            />,
+            document.body
+          )
+        : null}
     </>
   );
 }
@@ -706,8 +710,8 @@ function SupportChatPanel({
   const dayBreaks = new Set<string>();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/40 sm:items-center sm:p-4">
-      <div className="flex h-full w-full max-w-lg flex-col bg-[#7494c0] sm:h-[80vh] sm:rounded-2xl sm:shadow-xl">
+    <div className="support-chat-overlay fixed inset-0 z-50 flex items-stretch justify-center bg-black/40 p-2 sm:items-center sm:p-4">
+      <div className="support-chat-panel flex h-full w-full max-w-lg flex-col bg-[#7494c0] sm:h-[80vh] sm:rounded-2xl sm:shadow-xl">
         <div className="flex items-center justify-between gap-2 bg-[#0A2342] px-3 py-2 text-white">
           <div>
             <p className="text-lg font-bold">SEオープンチャット</p>
