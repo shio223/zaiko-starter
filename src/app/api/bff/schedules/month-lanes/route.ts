@@ -46,10 +46,14 @@ async function seriesOverlapsOutsideMonth(
   ];
   if (seriesIds.length === 0) return false;
 
-  const seriesRows = await supabase
+  let seriesRows = await supabase
     .from("schedules")
     .select(LANE_SELECT)
-    .in("series_id", seriesIds);
+    .in("series_id", seriesIds)
+    .is("deleted_at", null);
+  if (seriesRows.error && (seriesRows.error.message ?? "").includes("deleted_at")) {
+    seriesRows = await supabase.from("schedules").select(LANE_SELECT).in("series_id", seriesIds);
+  }
   if (seriesRows.error) return true;
 
   const outsideDates = [
@@ -64,11 +68,19 @@ async function seriesOverlapsOutsideMonth(
   const months = [...new Set(outsideDates.map((date) => monthKeyOf(date)))];
   for (const otherMonth of months) {
     const otherDates = datesOfMonth(otherMonth);
-    const otherSchedules = await supabase
+    let otherSchedules = await supabase
       .from("schedules")
       .select(LANE_SELECT)
       .gte("schedule_date", otherDates[0])
-      .lte("schedule_date", otherDates[otherDates.length - 1]);
+      .lte("schedule_date", otherDates[otherDates.length - 1])
+      .is("deleted_at", null);
+    if (otherSchedules.error && (otherSchedules.error.message ?? "").includes("deleted_at")) {
+      otherSchedules = await supabase
+        .from("schedules")
+        .select(LANE_SELECT)
+        .gte("schedule_date", otherDates[0])
+        .lte("schedule_date", otherDates[otherDates.length - 1]);
+    }
     if (otherSchedules.error) return true;
     const otherByDate = groupSchedulesByDate(
       ((otherSchedules.data ?? []) as LaneScheduleRow[]).map(asSchedule)
@@ -184,11 +196,19 @@ export async function POST(request: Request) {
   }
 
   const dates = datesOfMonth(body.month);
-  const schedules = await guard.supabase
+  let schedules = await guard.supabase
     .from("schedules")
     .select(LANE_SELECT)
     .gte("schedule_date", dates[0])
-    .lte("schedule_date", dates[dates.length - 1]);
+    .lte("schedule_date", dates[dates.length - 1])
+    .is("deleted_at", null);
+  if (schedules.error && (schedules.error.message ?? "").includes("deleted_at")) {
+    schedules = await guard.supabase
+      .from("schedules")
+      .select(LANE_SELECT)
+      .gte("schedule_date", dates[0])
+      .lte("schedule_date", dates[dates.length - 1]);
+  }
   if (schedules.error) {
     return bffError(schedules.error.message, 500, { code: schedules.error.code });
   }

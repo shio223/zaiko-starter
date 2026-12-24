@@ -21,7 +21,8 @@ import { displayWorkDate, isPastServiceRecordDate } from "@/lib/service-records/
 import { groupServiceRecords, rowMatchesFilters, rowMatchesSearch } from "@/lib/service-records/group";
 import { serviceRecordsToCsv, serviceRecordsToExcelXml } from "@/lib/service-records/export";
 import type { ServiceRecord } from "@/lib/service-records/types";
-import { addDays, todayDateKey } from "@/lib/utils/schedule-date";
+import { MonthPickerDialog } from "@/components/schedule/MonthPickerDialog";
+import { addDays, formatMonthKey, todayDateKey } from "@/lib/utils/schedule-date";
 
 type ManualDraft = Record<(typeof SERVICE_RECORD_COLUMNS)[number]["key"], string>;
 
@@ -130,6 +131,25 @@ export function ServiceRecordsBoard() {
   const [busy, setBusy] = useState(false);
   const savingRef = useRef(false);
   const [manualDraft, setManualDraft] = useState<ManualDraft | null>(null);
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ServiceRecord | null>(null);
+  const [deletePreview, setDeletePreview] = useState<{
+    canDeleteCalendar: boolean;
+    calendarBlockReason: string;
+    workDate: string;
+    companyName: string;
+    equipmentName: string;
+    machineNumber: string;
+    calendarDate: string;
+    calendarCustomer: string;
+    calendarMachines: string[];
+    otherMachineCount: number;
+    otherSeriesDayCount: number;
+    recordCount: number;
+    calendarCount: number;
+  } | null>(null);
+  const [deleteStep, setDeleteStep] = useState<"choose" | "record" | "calendar">("record");
   const today = useTokyoToday();
 
   const load = useCallback(async (silent: boolean) => {
@@ -228,6 +248,13 @@ export function ServiceRecordsBoard() {
       setError("作業日を確認してください。");
       return;
     }
+    const filled = SERVICE_RECORD_COLUMNS.some(
+      (col) => col.key !== "work_date" && manualDraft[col.key].trim() !== ""
+    );
+    if (!filled) {
+      setError("作業日以外の項目を入力してください。講習・研修などでお客様名が空欄でも登録できます。");
+      return;
+    }
     savingRef.current = true;
     setBusy(true);
     setError(null);
@@ -266,12 +293,71 @@ export function ServiceRecordsBoard() {
     }
   };
 
+  const closeDelete = () => {
+    setDeleteTarget(null);
+    setDeletePreview(null);
+    setDeleteStep("record");
+  };
+
+  const askDelete = async () => {
+    if (!canEdit || busy || !selectedId) return;
+    const row = rows.find((item) => item.id === selectedId);
+    if (!row) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await authedFetch(`/api/bff/service-records/${encodeURIComponent(row.id)}`);
+      const body = (await res.json()) as {
+        data?: NonNullable<typeof deletePreview>;
+        error?: string;
+      };
+      if (!res.ok || !body.data) {
+        setError(body.error || "削除内容を確認できませんでした。");
+        return;
+      }
+      setDeleteTarget(row);
+      setDeletePreview(body.data);
+      setDeleteStep(body.data.canDeleteCalendar ? "choose" : "record");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmDelete = async (mode: "record" | "record_and_calendar") => {
+    if (!canEdit || !deleteTarget) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await authedFetch(`/api/bff/service-records/${encodeURIComponent(deleteTarget.id)}`, {
+        method: "DELETE",
+        body: JSON.stringify({ mode }),
+      });
+      const body = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        setError(body.error || "削除できませんでした。");
+        return;
+      }
+      setRows((current) => current.filter((item) => item.id !== deleteTarget.id));
+      setSelectedId(null);
+      closeDelete();
+      setEditing(null);
+    } finally {
+      savingRef.current = false;
+      setBusy(false);
+    }
+  };
+
   return (
     <main className="service-records-page">
       <header className="service-records-header">
         <div>
           <Link href="/" className="service-records-back">
             トップへ戻る
+          </Link>
+          <Link href={`/schedule/month?ym=${encodeURIComponent(month)}`} className="service-records-back">
+            月間予定へ
           </Link>
           <h1>サービス実績</h1>
         </div>
@@ -285,12 +371,15 @@ export function ServiceRecordsBoard() {
           <button type="button" onClick={() => setMonth((value) => shiftMonth(value, 1))}>
             翌月
           </button>
-          <input
-            type="month"
-            value={month}
-            onChange={(event) => setMonth(event.target.value)}
-            aria-label="年月"
-          />
+          <button
+            type="button"
+            className="service-records-month-btn"
+            onClick={() => setMonthPickerOpen(true)}
+            aria-haspopup="dialog"
+            aria-label={`${formatMonthKey(month)}。月を選択`}
+          >
+            {formatMonthKey(month)}
+          </button>
           <input
             type="search"
             value={search}
@@ -323,6 +412,9 @@ export function ServiceRecordsBoard() {
                   <button type="button" onClick={openManual} disabled={busy}>
                     手動追加
                   </button>
+                  <button type="button" onClick={() => void askDelete()} disabled={busy || !selectedId}>
+                    削除
+                  </button>
                   <button type="button" onClick={() => void retrySync()} disabled={busy}>
                     同期の再実行
                   </button>
@@ -337,6 +429,106 @@ export function ServiceRecordsBoard() {
 
       {error ? <p className="service-records-error">{error}</p> : null}
       {missing ? <p className="service-records-error">{SERVICE_RECORDS_MISSING_MESSAGE}</p> : null}
+
+      {monthPickerOpen ? (
+        <MonthPickerDialog
+          monthKey={month}
+          onClose={() => setMonthPickerOpen(false)}
+          onSelect={(nextMonth) => {
+            setMonthPickerOpen(false);
+            setMonth(nextMonth);
+          }}
+        />
+      ) : null}
+
+      {deleteTarget && deletePreview ? (
+        <div className="service-records-confirm" role="presentation" onClick={() => !busy && closeDelete()}>
+          <div
+            className="service-records-confirm-box"
+            role="dialog"
+            aria-modal="true"
+            aria-label="実績の削除確認"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {deleteStep === "choose" ? (
+              <>
+                <p>カレンダーの予定も一緒に削除しますか？</p>
+                <p className="service-records-confirm-note">
+                  {deletePreview.workDate || "日付なし"} ／ {deletePreview.companyName || "お客様名なし"} ／{" "}
+                  {deletePreview.equipmentName || "機械なし"}
+                  {deletePreview.machineNumber ? ` ${deletePreview.machineNumber}` : ""}
+                </p>
+                <button type="button" onClick={() => void confirmDelete("record")} disabled={busy}>
+                  いいえ（サービス実績のみ削除）
+                </button>
+                <button type="button" onClick={() => setDeleteStep("calendar")} disabled={busy}>
+                  はい（両方削除）
+                </button>
+                <button type="button" onClick={closeDelete} disabled={busy}>
+                  キャンセル
+                </button>
+              </>
+            ) : null}
+            {deleteStep === "record" ? (
+              <>
+                <p>本当に削除しますか？</p>
+                <p className="service-records-confirm-note">
+                  サービス実績のみ削除します。カレンダーの予定は残ります。
+                  {deletePreview.calendarBlockReason ? ` ${deletePreview.calendarBlockReason}` : ""}
+                </p>
+                <p className="service-records-confirm-note">
+                  {deletePreview.workDate || "日付なし"} ／ {deletePreview.companyName || "お客様名なし"} ／{" "}
+                  {deletePreview.equipmentName || "機械なし"}
+                  {deletePreview.machineNumber ? ` ${deletePreview.machineNumber}` : ""}
+                  ／ 対象 {deletePreview.recordCount} 件
+                </p>
+                <button type="button" onClick={() => void confirmDelete("record")} disabled={busy}>
+                  削除する
+                </button>
+                <button type="button" onClick={closeDelete} disabled={busy}>
+                  キャンセル
+                </button>
+              </>
+            ) : null}
+            {deleteStep === "calendar" ? (
+              <>
+                <p>本当に削除しますか？ サービス実績だけでなく、カレンダーの予定も削除されます。</p>
+                <p className="service-records-confirm-note">
+                  日付: {deletePreview.calendarDate || deletePreview.workDate || "日付なし"}
+                </p>
+                <p className="service-records-confirm-note">
+                  お客様名: {deletePreview.calendarCustomer || deletePreview.companyName || "お客様名なし"}
+                </p>
+                <p className="service-records-confirm-note">
+                  機械情報:{" "}
+                  {deletePreview.calendarMachines.length > 0
+                    ? deletePreview.calendarMachines.join("、")
+                    : deletePreview.equipmentName || "機械なし"}
+                </p>
+                <p className="service-records-confirm-note">
+                  対象件数: 実績 {deletePreview.recordCount} 件、カレンダー {deletePreview.calendarCount} 件
+                </p>
+                {deletePreview.otherMachineCount > 0 ? (
+                  <p className="service-records-confirm-note">
+                    同じ予定の他の機械 {deletePreview.otherMachineCount} 台は残します。この機械だけカレンダーから外します。
+                  </p>
+                ) : null}
+                {deletePreview.otherSeriesDayCount > 0 ? (
+                  <p className="service-records-confirm-note">
+                    複数日程の他の日 {deletePreview.otherSeriesDayCount} 件は削除しません。
+                  </p>
+                ) : null}
+                <button type="button" onClick={() => void confirmDelete("record_and_calendar")} disabled={busy}>
+                  本当に削除する
+                </button>
+                <button type="button" onClick={closeDelete} disabled={busy}>
+                  キャンセル
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {manualDraft ? (
         <section className="service-records-manual" aria-label="手動追加">
@@ -458,7 +650,8 @@ export function ServiceRecordsBoard() {
                       past ? " is-past" : ""
                     }${row.record_status === "deleted" ? " is-deleted" : ""}${
                       index === 0 ? " is-group-start" : ""
-                    }`}
+                    }${selectedId === row.id ? " is-selected" : ""}`}
+                    onClick={() => setSelectedId(row.id)}
                   >
                     {index === 0 ? (
                       <td

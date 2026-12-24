@@ -25,7 +25,7 @@ const DUAL_SELECT =
   CASE_OWNER_SELECT + ",equipment_name_2,inspection_type_2,equipment2_member_ids";
 const FACTORY_SELECT = DUAL_SELECT + ",is_factory_work";
 const MARK_SELECT = FACTORY_SELECT + ",is_remaining,sales_completed,sales_none";
-const CHANGED_SELECT = MARK_SELECT + ",schedule_changed";
+const CHANGED_SELECT = MARK_SELECT + ",schedule_changed,schedule_changed_reason,visit_kind";
 
 export async function GET(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -42,48 +42,65 @@ export async function GET(request: Request) {
   }
 
   const supabase = createSupabaseAdmin();
-  const query = (select: string) =>
-    supabase
+  const query = (select: string, hideDeleted: boolean) => {
+    let next = supabase
       .from("schedules")
       .select(select)
       .gte("schedule_date", fromDate)
       .lte("schedule_date", toDate)
       .order("schedule_date", { ascending: true })
       .order("start_time", { ascending: true, nullsFirst: false });
+    if (hideDeleted) next = next.is("deleted_at", null);
+    return next;
+  };
 
-  let { data, error } = await query(CHANGED_SELECT);
+  let hideDeleted = true;
+  let { data, error } = await query(CHANGED_SELECT, hideDeleted);
+  if (error && (error.message ?? "").includes("deleted_at")) {
+    hideDeleted = false;
+    ({ data, error } = await query(CHANGED_SELECT, hideDeleted));
+  }
+  if (
+    error &&
+    ((error.message ?? "").includes("schedule_changed_reason") ||
+      (error.message ?? "").includes("visit_kind"))
+  ) {
+    const withoutNew = await query(MARK_SELECT + ",schedule_changed", hideDeleted);
+    data = withoutNew.data;
+    error = withoutNew.error;
+  }
   if (error && (error.message ?? "").includes("schedule_changed")) {
-    const withoutChanged = await query(MARK_SELECT);
+    const withoutChanged = await query(MARK_SELECT, hideDeleted);
     data = withoutChanged.data;
     error = withoutChanged.error;
   }
   if (error && (isMissingMarkColumn(error) || (error.message ?? "").includes("sales_none"))) {
-    const withoutNone = await query(FACTORY_SELECT + ",is_remaining,sales_completed");
+    const withoutNone = await query(FACTORY_SELECT + ",is_remaining,sales_completed", hideDeleted);
     data = withoutNone.data;
     error = withoutNone.error;
   }
   if (error && isMissingMarkColumn(error)) {
-    const withoutMarks = await query(FACTORY_SELECT);
+    const withoutMarks = await query(FACTORY_SELECT, hideDeleted);
     data = withoutMarks.data;
     error = withoutMarks.error;
   }
   if (error && isMissingFactoryWorkColumn(error)) {
-    const withoutFactory = await query(DUAL_SELECT);
+    const withoutFactory = await query(DUAL_SELECT, hideDeleted);
     data = withoutFactory.data;
     error = withoutFactory.error;
   }
   if (error && isMissingDualEquipmentColumn(error)) {
-    const withoutDual = await query(CASE_OWNER_SELECT);
+    const withoutDual = await query(CASE_OWNER_SELECT, hideDeleted);
     data = withoutDual.data;
     error = withoutDual.error;
   }
   if (error && isMissingCaseOwnerColumn(error)) {
-    const withoutOwner = await query(SERIES_SELECT);
+    const withoutOwner = await query(SERIES_SELECT, hideDeleted);
     data = withoutOwner.data;
     error = withoutOwner.error;
   }
   if (error && isMissingSeriesColumn(error)) {
-    const fallback = await query(BASE_SELECT);
+    const fallback = await query(BASE_SELECT, hideDeleted);
     data = fallback.data;
     error = fallback.error;
   }

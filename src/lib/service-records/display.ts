@@ -1,3 +1,4 @@
+import { expandUndatedCalendarDays } from "@/lib/service-records/past-calendar";
 import type { ServiceRecord } from "@/lib/service-records/types";
 import { isValidDateKey } from "@/lib/utils/schedule-date";
 
@@ -19,13 +20,35 @@ export function confirmedWorkDate(
   return null;
 }
 
-/** 日本時間の昨日以前なら true。日付未確定は false。 */
+/** 複数日表記から、意味が取れる日付一覧。元の表記は変えない。 */
+export function clearWorkDateRange(
+  row: Pick<ServiceRecord, "work_date" | "work_date_text" | "source_month">
+): string[] | null {
+  if (confirmedWorkDate(row)) return null;
+  return expandUndatedCalendarDays(row.work_date_text ?? "", row.source_month ?? "");
+}
+
+/** 並び順用。複数日は先頭日。取れないときは従来どおり。 */
+export function sortWorkDate(
+  row: Pick<ServiceRecord, "work_date" | "work_date_text" | "source_month">
+): string {
+  const confirmed = confirmedWorkDate(row);
+  if (confirmed) return confirmed;
+  const range = clearWorkDateRange(row);
+  if (range && range.length > 0) return range[0];
+  return row.work_date ?? row.source_month ?? "";
+}
+
+/** 日本時間の昨日以前なら true。複数日は最終日で判定する。日付未確定は false。 */
 export function isPastServiceRecordDate(
-  row: Pick<ServiceRecord, "work_date" | "work_date_text">,
+  row: Pick<ServiceRecord, "work_date" | "work_date_text" | "source_month">,
   today: string
 ): boolean {
-  const date = confirmedWorkDate(row);
-  return date !== null && date < today;
+  const confirmed = confirmedWorkDate(row);
+  if (confirmed) return confirmed < today;
+  const range = clearWorkDateRange(row);
+  if (!range || range.length === 0) return false;
+  return range[range.length - 1] < today;
 }
 
 export function recordMonthKey(

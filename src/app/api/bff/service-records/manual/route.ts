@@ -14,9 +14,40 @@ function textOf(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+async function denyDisplayDevice(request: Request) {
+  try {
+    const { resolveScheduleDisplayDevice } = await import("@/lib/device-auth/api-guard");
+    if (await resolveScheduleDisplayDevice(request)) {
+      return bffJson({ error: "閲覧専用端末では変更できません。" }, 403);
+    }
+  } catch {
+    // 判定できないときは既存の認証結果に任せる
+  }
+  return null;
+}
+
+function hasManualContent(body: Record<string, unknown>, company: string): boolean {
+  return Boolean(
+    company ||
+      textOf(body.equipment_name) ||
+      textOf(body.machine_number) ||
+      textOf(body.category) ||
+      textOf(body.work_content) ||
+      textOf(body.work_hours) ||
+      textOf(body.customer_contact) ||
+      textOf(body.workers) ||
+      textOf(body.report_status) ||
+      textOf(body.spass_status) ||
+      textOf(body.slip_number) ||
+      textOf(body.notes)
+  );
+}
+
 export async function POST(request: Request) {
   const guard = await bffGuard(request);
   if (!guard.ok) return guard.response;
+  const denied = await denyDisplayDevice(request);
+  if (denied) return denied;
   const body = await readJsonBody<Record<string, unknown>>(request);
   if (!body || !isIsoDate(body.work_date)) {
     return bffJson({ error: "作業日を確認してください。" }, 400);
@@ -28,6 +59,9 @@ export async function POST(request: Request) {
   if (!CATEGORY.has(category)) return bffJson({ error: "区分を確認してください。" }, 400);
   if (!REPORT.has(report)) return bffJson({ error: "報告書を確認してください。" }, 400);
   if (!SPASS.has(spass)) return bffJson({ error: "S-Passを確認してください。" }, 400);
+  if (!hasManualContent(body, company)) {
+    return bffJson({ error: "作業日以外の項目を入力してください。講習・研修などでお客様名が空欄でも登録できます。" }, 400);
+  }
 
   const payload = {
     source_kind: "manual" as const,

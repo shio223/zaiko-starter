@@ -78,6 +78,10 @@ export type Schedule = {
   sales_none: boolean;
   /** 予定どおりに進まなかった印。059 適用前は false。日付は変えない */
   schedule_changed?: boolean;
+  /** 予定変更の理由。061 適用前は空。サービス実績は自動では変えない */
+  schedule_changed_reason?: string;
+  /** お客様先予定の種別。customer / delivery / patrol。061 適用前は customer */
+  visit_kind?: "customer" | "delivery" | "patrol";
   /** 過去実績の表示専用チケット。予定としては保存しない */
   display_only?: boolean;
   /** 表示専用チケットの作業者名。社員マスタの担当者IDが無いときに使う */
@@ -181,6 +185,8 @@ export type ScheduleInput = {
   is_remaining?: boolean;
   series_start?: string | null;
   series_end?: string | null;
+  /** お客様先予定の種別。省略時はお客様先 */
+  visit_kind?: "customer" | "delivery" | "patrol";
   /** 案件担当者。未設定は null */
   case_owner?: string | null;
   /**
@@ -235,7 +241,9 @@ export type ScheduleDayNote = {
 /** 点検区分のよく使う候補（自由入力も可） */
 export const INSPECTION_TYPE_PRESETS = ["1年点検", "2年点検", "3年点検", "納品", "巡回"] as const;
 
-type ScheduleNameFields = Pick<Schedule, "entry_type" | "customer_name" | "site_name">;
+type ScheduleNameFields = Pick<Schedule, "entry_type" | "customer_name" | "site_name"> & {
+  visit_kind?: Schedule["visit_kind"];
+};
 
 /**
  * 予定の見出し。
@@ -244,7 +252,10 @@ type ScheduleNameFields = Pick<Schedule, "entry_type" | "customer_name" | "site_
  */
 export function scheduleTitle(schedule: ScheduleNameFields): string {
   if (schedule.entry_type === "visit") {
-    return schedule.site_name.trim() || schedule.customer_name.trim();
+    const name = schedule.site_name.trim() || schedule.customer_name.trim();
+    if (schedule.visit_kind === "delivery") return name ? `納品：${name}` : "納品";
+    if (schedule.visit_kind === "patrol") return name ? `巡回：${name}` : "巡回";
+    return name;
   }
   if (schedule.entry_type === "other") {
     return schedule.customer_name.trim() || SCHEDULE_ENTRY_TYPE_LABELS.other;

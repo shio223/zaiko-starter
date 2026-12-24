@@ -4,6 +4,7 @@ import { isIsoDate } from "@/lib/bff/guard";
 import { isPastScheduleDate, PAST_SCHEDULE_DATE_MESSAGE } from "@/lib/schedule/past-delete";
 import { workDatesBetween, type BusinessDayOverridesMap } from "@/lib/schedule/business-days";
 import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
+import { normalizeVisitKind } from "@/lib/schedule/visit-kind";
 import {
   legacyDualFromUnits,
   normalizeEquipmentUnits,
@@ -240,6 +241,23 @@ export async function POST(request: Request) {
     }
   };
 
+  const persistVisitKind = async (ids: string[]) => {
+    if (body.syncMembersOnly || ids.length === 0) return;
+    const kind = visit ? normalizeVisitKind(body.schedule?.visit_kind) : "customer";
+    const written = await supabase.from("schedules").update({ visit_kind: kind }).in("id", ids);
+    if (written.error) {
+      const missing =
+        written.error.code === "42703" || (written.error.message ?? "").includes("visit_kind");
+      if (missing && kind === "customer") return;
+      if (missing) {
+        throw new Error(
+          "納品・巡回を保存する準備がまだできていません。supabase/migrations/061_schedule_changed_reason_and_visit_kind.sql の適用が必要です。"
+        );
+      }
+      throw new Error(written.error.message);
+    }
+  };
+
   const persistEquipment = async (ids: string[]) => {
     if (body.syncMembersOnly) return;
 
@@ -337,6 +355,7 @@ export async function POST(request: Request) {
       const ids = seriesRows.length > 0 ? seriesRows.map((row) => row.id) : [id];
       if (!body.syncMembersOnly) {
         await persistCaseOwner(ids);
+        await persistVisitKind([id]);
         if (ids.length <= 1 || !body.applyEquipmentUnits) {
           await syncEquipmentToIds(ids, savedOne.equipmentEmbedded ? id : null);
         } else {
@@ -408,6 +427,7 @@ export async function POST(request: Request) {
       );
       await persistCaseOwner([savedOne.id]);
       await persistRemaining([savedOne.id]);
+      await persistVisitKind([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
       await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedOne.id] });
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
@@ -423,6 +443,7 @@ export async function POST(request: Request) {
       await writeSeriesMeta(supabase, [{ id: savedOne.id, date: dates[0] }], start, end, false);
       await persistCaseOwner([savedOne.id]);
       await persistRemaining([savedOne.id]);
+      await persistVisitKind([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
       await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedOne.id] });
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
@@ -458,6 +479,7 @@ export async function POST(request: Request) {
       );
       await persistCaseOwner(rows.map((row) => row.id));
       await persistRemaining(rows.map((row) => row.id));
+      await persistVisitKind(rows.map((row) => row.id));
       if (existingSeriesId) {
         const marked = await supabase
           .from("schedules")

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isMissingDbObject } from "@/lib/bff/guard";
 import { categoryFromWorkContent } from "@/lib/service-records/constants";
+import { categoryFromVisitKind, normalizeVisitKind } from "@/lib/schedule/visit-kind";
 import { companyNameOf, hasManualServiceInput } from "@/lib/service-records/types";
 import { isExcelOfficialDate } from "@/lib/service-records/windows";
 import { isPastScheduleDate } from "@/lib/schedule/past-delete";
@@ -29,6 +30,7 @@ type RecordRow = {
   category_manual: boolean;
   work_content_manual?: boolean;
   machine_number_manual?: boolean;
+  workers_manual?: boolean;
   record_status: string;
 };
 
@@ -114,12 +116,30 @@ async function markGone(
 }
 
 async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promise<void> {
-  const schedule = await supabase
+  let schedule = await supabase
     .from("schedules")
-    .select("id,schedule_date,entry_type,customer_name,site_name")
+    .select("id,schedule_date,entry_type,customer_name,site_name,visit_kind,deleted_at")
     .eq("id", scheduleId)
     .maybeSingle();
+  if (schedule.error && /visit_kind|deleted_at/.test(schedule.error.message ?? "")) {
+    schedule = await supabase
+      .from("schedules")
+      .select("id,schedule_date,entry_type,customer_name,site_name,visit_kind")
+      .eq("id", scheduleId)
+      .maybeSingle();
+  }
+  if (schedule.error && /visit_kind/.test(schedule.error.message ?? "")) {
+    schedule = await supabase
+      .from("schedules")
+      .select("id,schedule_date,entry_type,customer_name,site_name")
+      .eq("id", scheduleId)
+      .maybeSingle();
+  }
   if (schedule.error) throw new Error(schedule.error.message);
+  if ((schedule.data as { deleted_at?: string | null } | null)?.deleted_at) {
+    // 論理削除した予定は作り直さない。他の機械の実績は触らない。
+    return;
+  }
   if (!schedule.data || (schedule.data as { entry_type: string }).entry_type !== "visit") {
     const goneDate = String((schedule.data as { schedule_date?: string } | null)?.schedule_date ?? "");
     // 過去予定の区分変更では、入力済み実績を消さない
@@ -140,7 +160,9 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
     schedule_date: string;
     customer_name: string;
     site_name: string;
+    visit_kind?: string | null;
   };
+  const visitKind = normalizeVisitKind(row.visit_kind);
 
   let units = await supabase
     .from("schedule_equipment_units")
@@ -174,11 +196,11 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
   let existing = await supabase
     .from("service_records")
     .select(
-      "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,work_content_manual,machine_number_manual,record_status"
+      "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,work_content_manual,machine_number_manual,workers_manual,record_status"
     )
     .eq("source_kind", "visit")
     .eq("schedule_id", scheduleId);
-  if (existing.error && /work_content_manual|machine_number_manual/.test(existing.error.message ?? "")) {
+  if (existing.error && /work_content_manual|machine_number_manual|workers_manual/.test(existing.error.message ?? "")) {
     const fallbackExisting = await supabase
       .from("service_records")
       .select(
@@ -211,12 +233,12 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
       site_name: row.site_name ?? "",
       company_name: company,
       equipment_name: unit.equipment_name ?? "",
-      workers,
       unit_index: unit.unit_index,
       record_status: "active",
     };
+    if (!current || !current.workers_manual) snapshot.workers = workers;
     if (!current) {
-      const category = categoryFromWorkContent(workContent);
+      const category = categoryFromVisitKind(visitKind) || categoryFromWorkContent(workContent);
       const inserted = await supabase.from("service_records").insert({
         source_kind: "visit",
         schedule_id: scheduleId,
@@ -229,8 +251,8 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
       if (inserted.error) throw new Error(inserted.error.message);
       continue;
     }
-    if (current.record_status === "hidden") {
-      // 手入力なしで隠した行は、同じ機械が戻っても作り直さない
+    if (current.record_status === "hidden" || current.record_status === "deleted") {
+      // 非表示・削除した行は、同じ機械が戻っても作り直さない
       continue;
     }
     if (!current.work_content_manual) snapshot.work_content = workContent;
@@ -238,7 +260,7 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
       snapshot.machine_number = (unit.machine_number ?? "").trim();
     }
     if (!current.category_manual) {
-      const category = categoryFromWorkContent(workContent);
+      const category = categoryFromVisitKind(visitKind) || categoryFromWorkContent(workContent);
       if (category) snapshot.category = category;
     }
     const updated = await supabase.from("service_records").update(snapshot).eq("id", current.id);
@@ -304,11 +326,11 @@ async function syncEmergency(supabase: SupabaseClient, emergencyId: string): Pro
 
   let existing = await supabase
     .from("service_records")
-    .select("id,record_status,work_content_manual,category_manual")
+    .select("id,record_status,work_content_manual,category_manual,workers_manual")
     .eq("source_kind", "emergency")
     .eq("emergency_id", emergencyId)
     .maybeSingle();
-  if (existing.error && /work_content_manual/.test(existing.error.message ?? "")) {
+  if (existing.error && /work_content_manual|workers_manual/.test(existing.error.message ?? "")) {
     const fallbackExisting = await supabase
       .from("service_records")
       .select("id,record_status")
@@ -326,9 +348,11 @@ async function syncEmergency(supabase: SupabaseClient, emergencyId: string): Pro
     site_name: row.site_name ?? "",
     company_name: companyNameOf(row.site_name ?? "", row.customer_name ?? ""),
     equipment_name: row.equipment_name ?? "",
-    workers: namesOf(memberIds, names),
     record_status: "active",
   };
+  if (!existing.data || !(existing.data as { workers_manual?: boolean }).workers_manual) {
+    snapshot.workers = namesOf(memberIds, names);
+  }
 
   if (!existing.data) {
     const inserted = await supabase.from("service_records").insert({
@@ -342,7 +366,12 @@ async function syncEmergency(supabase: SupabaseClient, emergencyId: string): Pro
     if (inserted.error) throw new Error(inserted.error.message);
     return;
   }
-  if ((existing.data as { record_status: string }).record_status === "hidden") return;
+  if (
+    (existing.data as { record_status: string }).record_status === "hidden" ||
+    (existing.data as { record_status: string }).record_status === "deleted"
+  ) {
+    return;
+  }
   if (!(existing.data as { work_content_manual?: boolean }).work_content_manual) {
     snapshot.work_content = workContent;
   }

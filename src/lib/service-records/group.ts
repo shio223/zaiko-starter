@@ -1,4 +1,4 @@
-import { displayWorkDate } from "@/lib/service-records/display";
+import { displayWorkDate, sortWorkDate } from "@/lib/service-records/display";
 import type { ServiceRecord } from "@/lib/service-records/types";
 
 export type ServiceRecordGroup = {
@@ -9,7 +9,7 @@ export type ServiceRecordGroup = {
 };
 
 function sortDate(row: ServiceRecord): string {
-  return row.work_date ?? row.source_month ?? displayWorkDate(row);
+  return sortWorkDate(row) || displayWorkDate(row);
 }
 
 function groupKey(row: ServiceRecord): string {

@@ -19,23 +19,37 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "予定が指定されていません。" }, { status: 400 });
   }
 
-  let body: { schedule_changed?: boolean };
+  let body: { schedule_changed?: boolean; schedule_changed_reason?: unknown };
   try {
-    body = (await request.json()) as { schedule_changed?: boolean };
+    body = (await request.json()) as { schedule_changed?: boolean; schedule_changed_reason?: unknown };
   } catch {
     return NextResponse.json({ error: "リクエスト形式が不正です。" }, { status: 400 });
   }
   if (typeof body.schedule_changed !== "boolean") {
     return NextResponse.json({ error: "予定変更の指定を確認してください。" }, { status: 400 });
   }
+  const reason =
+    typeof body.schedule_changed_reason === "string" ? body.schedule_changed_reason.trim() : "";
 
   const supabase = createSupabaseAdmin();
-  const updated = await supabase
+  const patch = {
+    schedule_changed: body.schedule_changed,
+    schedule_changed_reason: body.schedule_changed ? reason : "",
+  };
+  let updated = await supabase
     .from("schedules")
-    .update({ schedule_changed: body.schedule_changed })
+    .update(patch)
     .eq("id", id)
-    .select("id,schedule_changed,schedule_date,inspection_type")
+    .select("id,schedule_changed,schedule_changed_reason,schedule_date,inspection_type")
     .maybeSingle();
+  if (updated.error && (updated.error.message ?? "").includes("schedule_changed_reason")) {
+    updated = await supabase
+      .from("schedules")
+      .update({ schedule_changed: body.schedule_changed })
+      .eq("id", id)
+      .select("id,schedule_changed,schedule_date,inspection_type")
+      .maybeSingle();
+  }
   if (updated.error) {
     const message = updated.error.message ?? "";
     if (updated.error.code === "42703" || message.includes("schedule_changed")) {
@@ -52,5 +66,15 @@ export async function POST(request: Request, context: RouteContext) {
   if (!updated.data) {
     return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
   }
-  return NextResponse.json({ data: updated.data }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(
+    {
+      data: {
+        ...updated.data,
+        schedule_changed_reason: String(
+          (updated.data as { schedule_changed_reason?: string }).schedule_changed_reason ?? ""
+        ),
+      },
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

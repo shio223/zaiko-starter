@@ -26,6 +26,8 @@ import { useScheduleData } from "@/components/schedule/useScheduleData";
 import { usePastCalendarTickets } from "@/components/schedule/usePastCalendarTickets";
 import { PAST_CALENDAR_TO } from "@/lib/service-records/windows";
 import { SalesNoneStamp } from "@/components/schedule/SalesNoneStamp";
+import { ScheduleChangedMark } from "@/components/schedule/ScheduleChangedMark";
+import type { ScheduleVisitKind } from "@/lib/schedule/visit-kind";
 import { useScheduleDisplay } from "@/components/schedule/schedule-display";
 import { useScheduleLiveSync } from "@/components/schedule/useScheduleLiveSync";
 import { useScheduleDayInfo } from "@/components/schedule/useScheduleDayInfo";
@@ -858,14 +860,16 @@ export function TodayBoard() {
               >
                 {(
                   [
-                    ["visit", "お客様先"],
-                    ["exam", "検定"],
-                    ["training", "研修"],
-                    ["other", "その他"],
+                    ["visit", "お客様先", "customer"],
+                    ["visit", "納品", "delivery"],
+                    ["visit", "巡回", "patrol"],
+                    ["exam", "検定", "customer"],
+                    ["training", "研修", "customer"],
+                    ["other", "その他", "customer"],
                   ] as const
-                ).map(([type, label]) => (
+                ).map(([type, label, visitKind]) => (
                   <button
-                    key={type}
+                    key={`${type}-${label}`}
                     type="button"
                     role="menuitem"
                     onClick={() => {
@@ -874,8 +878,12 @@ export function TodayBoard() {
                         openPlace(type);
                         return;
                       }
-                      // お客様先・その他は同じ日に複数あり得るので、常に新規
-                      setDialog({ date, entryType: type });
+                      // お客様先・納品・巡回・その他は同じ日に複数あり得るので、常に新規
+                      setDialog({
+                        date,
+                        entryType: type,
+                        visitKind: visitKind as ScheduleVisitKind,
+                      });
                     }}
                     className="flex min-h-12 w-full items-center rounded-lg px-3 text-left text-lg font-bold text-slate-800 hover:bg-amber-50"
                   >
@@ -1437,8 +1445,10 @@ const PlaceRow = memo(function PlaceRow({
               <SalesNoneStamp />
             )}
             {schedule.schedule_changed && (
-              <span
-                className={`absolute right-0.5 z-10 rounded bg-green-100 px-0.5 text-[10px] font-bold leading-tight text-green-800 sm:right-1 ${
+              <ScheduleChangedMark
+                changed
+                reason={schedule.schedule_changed_reason}
+                className={`absolute right-0.5 z-10 sm:right-1 ${
                   schedule.case_owner
                     ? dual
                       ? "top-12 sm:top-16 lg:top-[5.5rem]"
@@ -1447,9 +1457,7 @@ const PlaceRow = memo(function PlaceRow({
                       ? "top-4 sm:top-5 lg:top-6"
                       : "top-0.5"
                 }`}
-              >
-                予定変更
-              </span>
+              />
             )}
             {schedule.case_owner && (
               <span

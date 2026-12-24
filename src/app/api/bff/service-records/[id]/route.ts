@@ -11,8 +11,12 @@ import {
   SERVICE_RECORD_SELECT_BASE,
   SERVICE_RECORD_SELECT_IMPORT,
 } from "@/lib/service-records/record-select";
-import { hasManualServiceInput } from "@/lib/service-records/types";
 import { isHiddenCalendarDerivedRecord } from "@/lib/service-records/windows";
+import {
+  deleteServiceRecord,
+  previewServiceRecordDelete,
+  type ServiceRecordDeleteMode,
+} from "@/lib/service-records/delete-record";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -20,9 +24,23 @@ const CATEGORY = new Set<string>(["", ...SERVICE_RECORD_CATEGORIES]);
 const REPORT = new Set<string>(["", ...SERVICE_RECORD_REPORTS]);
 const SPASS = new Set<string>(["", ...SERVICE_RECORD_SPASS]);
 
+async function denyDisplayDevice(request: Request) {
+  try {
+    const { resolveScheduleDisplayDevice } = await import("@/lib/device-auth/api-guard");
+    if (await resolveScheduleDisplayDevice(request)) {
+      return bffJson({ error: "閲覧専用端末では変更できません。" }, 403);
+    }
+  } catch {
+    // 判定できないときは既存の認証結果に任せる
+  }
+  return null;
+}
+
 export async function PATCH(request: Request, context: RouteContext) {
   const guard = await bffGuard(request);
   if (!guard.ok) return guard.response;
+  const denied = await denyDisplayDevice(request);
+  if (denied) return denied;
   const { id } = await context.params;
   if (!isUuid(id)) return bffJson({ error: "実績が指定されていません。" }, 400);
 
@@ -62,6 +80,13 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const sourceKind = (current.data as { source_kind?: string }).source_kind ?? "";
   const editable = sourceKind === "manual" ? SERVICE_RECORD_MANUAL_EDITABLE : SERVICE_RECORD_EDITABLE;
+  const allowed = new Set<string>(editable);
+  for (const key of Object.keys(body)) {
+    if (key === "updated_at") continue;
+    if (!allowed.has(key)) {
+      return bffJson({ error: "この項目は編集できません。" }, 400);
+    }
+  }
   const patch: Record<string, unknown> = {};
   for (const key of editable) {
     if (!(key in body)) continue;
@@ -82,6 +107,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (key === "category") patch.category_manual = true;
     if (key === "work_content") patch.work_content_manual = true;
     if (key === "machine_number") patch.machine_number_manual = true;
+    if (key === "workers") patch.workers_manual = true;
     if (key === "company_name") {
       patch.site_name = value;
       patch.customer_name = value;
@@ -98,10 +124,16 @@ export async function PATCH(request: Request, context: RouteContext) {
     .eq("updated_at", body.updated_at)
     .select(SERVICE_RECORD_SELECT)
     .maybeSingle();
-  if (saved.error && /work_content_manual|machine_number_manual/.test(saved.error.message ?? "")) {
-    const { work_content_manual: _wc, machine_number_manual: _mn, ...withoutFlags } = patch;
+  if (saved.error && /work_content_manual|machine_number_manual|workers_manual/.test(saved.error.message ?? "")) {
+    const {
+      work_content_manual: _wc,
+      machine_number_manual: _mn,
+      workers_manual: _wm,
+      ...withoutFlags
+    } = patch;
     void _wc;
     void _mn;
+    void _wm;
     saved = await guard.supabase
       .from("service_records")
       .update(withoutFlags)
@@ -126,40 +158,39 @@ export async function PATCH(request: Request, context: RouteContext) {
   return bffJson({ data: saved.data });
 }
 
-export async function DELETE(request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
   const guard = await bffGuard(request);
   if (!guard.ok) return guard.response;
   const { id } = await context.params;
   if (!isUuid(id)) return bffJson({ error: "実績が指定されていません。" }, 400);
-
-  const current = await guard.supabase
-    .from("service_records")
-    .select(
-      "id,source_kind,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual"
-    )
-    .eq("id", id)
-    .maybeSingle();
-  if (current.error) return bffDbError(current.error);
-  if (!current.data) return bffJson({ error: "実績が見つかりません。" }, 404);
-  const row = current.data as {
-    source_kind: string;
-    machine_number: string;
-    customer_contact: string;
-    work_hours: string;
-    report_status: string;
-    spass_status: string;
-    slip_number: string;
-    notes: string;
-    category_manual: boolean;
-  };
-  if (row.source_kind === "visit" || row.source_kind === "emergency") {
-    return bffJson({ error: "予定から作られた実績は、この画面から消せません。" }, 400);
+  try {
+    const preview = await previewServiceRecordDelete(guard.supabase, id);
+    return bffJson({ data: preview });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "削除内容を確認できませんでした。";
+    const status = message.includes("見つかりません") ? 404 : 400;
+    return bffJson({ error: message }, status);
   }
-  const next = hasManualServiceInput(row) ? "deleted" : "hidden";
-  const updated = await guard.supabase
-    .from("service_records")
-    .update({ record_status: next })
-    .eq("id", id);
-  if (updated.error) return bffDbError(updated.error);
-  return bffJson({ ok: true });
+}
+
+export async function DELETE(request: Request, context: RouteContext) {
+  const guard = await bffGuard(request);
+  if (!guard.ok) return guard.response;
+  const denied = await denyDisplayDevice(request);
+  if (denied) return denied;
+  const { id } = await context.params;
+  if (!isUuid(id)) return bffJson({ error: "実績が指定されていません。" }, 400);
+
+  const body = await readJsonBody<{ mode?: string }>(request);
+  const mode: ServiceRecordDeleteMode =
+    body?.mode === "record_and_calendar" ? "record_and_calendar" : "record";
+
+  try {
+    await deleteServiceRecord(guard.supabase, id, mode, guard.userId);
+    return bffJson({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "削除できませんでした。";
+    const status = message.includes("見つかりません") ? 404 : 400;
+    return bffJson({ error: message }, status);
+  }
 }

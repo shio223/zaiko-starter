@@ -8,6 +8,7 @@ import { formatTimeRange } from "@/lib/utils/schedule-date";
 import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
+import { ScheduleChangedMark } from "@/components/schedule/ScheduleChangedMark";
 import { SalesCompleteStamp } from "@/components/schedule/SalesCompleteStamp";
 import { SalesNoneStamp } from "@/components/schedule/SalesNoneStamp";
 import { heldMonthBadge } from "@/lib/schedule/held-work";
@@ -229,12 +230,12 @@ export const ScheduleTicket = memo(function ScheduleTicket({
           </span>
         )}
         {schedule.schedule_changed && showHeader && (
-          <span
-            className="absolute right-0.5 z-10 rounded bg-green-100 px-0.5 text-[10px] font-bold leading-tight text-green-800"
+          <ScheduleChangedMark
+            changed
+            reason={schedule.schedule_changed_reason}
+            className="absolute right-0.5 z-10"
             style={{ top: stampBox ? stampBox + 4 : 2 }}
-          >
-            予定変更
-          </span>
+          />
         )}
         <div style={{ ...innerStyle, paddingRight: stampPad || padX }} className="min-w-0 overflow-hidden">
           {showHeader && (
@@ -481,12 +482,12 @@ export const ScheduleTicket = memo(function ScheduleTicket({
           </span>
         )}
         {schedule.schedule_changed && showHeader && (
-          <span
-            className="absolute right-0.5 z-10 rounded bg-green-100 px-0.5 text-[10px] font-bold leading-tight text-green-800"
+          <ScheduleChangedMark
+            changed
+            reason={schedule.schedule_changed_reason}
+            className="absolute right-0.5 z-10"
             style={{ top: stampBox ? stampBox + 4 : 2 }}
-          >
-            予定変更
-          </span>
+          />
         )}
         {(monthBadge || partsBadge) && showHeader && (
           <span className="absolute right-0.5 top-0.5 z-10 flex flex-col items-end gap-0.5">

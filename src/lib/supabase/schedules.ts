@@ -79,6 +79,8 @@ type ScheduleRow = Omit<
   | "sales_completed"
   | "sales_none"
   | "schedule_changed"
+  | "schedule_changed_reason"
+  | "visit_kind"
 > & {
   start_time: string | null;
   end_time: string | null;
@@ -88,6 +90,8 @@ type ScheduleRow = Omit<
   sales_completed?: boolean | null;
   sales_none?: boolean | null;
   schedule_changed?: boolean | null;
+  schedule_changed_reason?: string | null;
+  visit_kind?: string | null;
   series_id?: string | null;
   series_start?: string | null;
   series_end?: string | null;
@@ -176,6 +180,8 @@ function toSchedule(row: ScheduleRow): Schedule {
     sales_completed: salesCompleted,
     sales_none: salesNone,
     schedule_changed: scheduleChanged,
+    schedule_changed_reason: scheduleChangedReason,
+    visit_kind: visitKind,
     ...rest
   } = row;
   const equipment_units = Array.isArray(equipmentUnitsRaw)
@@ -200,6 +206,8 @@ function toSchedule(row: ScheduleRow): Schedule {
     sales_completed: Boolean(salesCompleted),
     sales_none: Boolean(salesNone) && !salesCompleted,
     schedule_changed: Boolean(scheduleChanged),
+    schedule_changed_reason: String(scheduleChangedReason ?? ""),
+    visit_kind: visitKind === "delivery" || visitKind === "patrol" ? visitKind : "customer",
     series_id: seriesId ?? null,
     series_start: seriesStart ?? null,
     series_end: seriesEnd ?? null,
@@ -514,18 +522,25 @@ export async function deleteSchedule(id: string): Promise<void> {
   await readBffJson<{ ok: boolean }>(res);
 }
 
-/** 予定変更フラグだけを切り替える。日付・作業内容・実績は変えない。 */
+/** 予定変更フラグと理由だけを切り替える。日付・作業内容・実績は変えない。 */
 export async function setScheduleChanged(
   id: string,
-  scheduleChanged: boolean
-): Promise<{ id: string; schedule_changed: boolean }> {
+  scheduleChanged: boolean,
+  reason = ""
+): Promise<{ id: string; schedule_changed: boolean; schedule_changed_reason: string }> {
   const res = await authedFetch(`/api/bff/schedules/${encodeURIComponent(id)}/changed`, {
     method: "POST",
-    body: JSON.stringify({ schedule_changed: scheduleChanged }),
+    body: JSON.stringify({
+      schedule_changed: scheduleChanged,
+      schedule_changed_reason: scheduleChanged ? reason : "",
+    }),
   });
-  const body = await readBffJson<{ data: { id: string; schedule_changed: boolean } }>(res);
+  const body = await readBffJson<{
+    data: { id: string; schedule_changed: boolean; schedule_changed_reason?: string };
+  }>(res);
   return {
     id: body.data.id,
     schedule_changed: Boolean(body.data.schedule_changed),
+    schedule_changed_reason: String(body.data.schedule_changed_reason ?? ""),
   };
 }

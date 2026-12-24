@@ -1,4 +1,5 @@
 import { getEquipmentUnits } from "@/lib/schedule/equipment-units";
+import { normalizeVisitKind, type ScheduleVisitKind } from "@/lib/schedule/visit-kind";
 import type { Schedule, ScheduleEquipmentUnit } from "@/lib/types/schedule";
 
 /** 貼り付け用の下書き。保存するまでは予定を作らない。 */
@@ -14,6 +15,7 @@ export type TicketCopyDraft = {
   is_remaining: boolean;
   preferred_month?: number | null;
   parts_waiting?: boolean;
+  visit_kind?: ScheduleVisitKind;
   copied: true;
 };
 
@@ -38,6 +40,7 @@ export function ticketCopyDraft(schedule: Schedule, date: string): TicketCopyDra
     is_remaining: Boolean(schedule.is_remaining),
     preferred_month: schedule.preferred_month ?? null,
     parts_waiting: Boolean(schedule.parts_waiting),
+    visit_kind: normalizeVisitKind(schedule.visit_kind),
     copied: true,
   };
 }

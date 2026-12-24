@@ -31,6 +31,7 @@ export type ServiceRecord = {
   work_hours: string;
   customer_contact: string;
   workers: string;
+  workers_manual?: boolean;
   report_status: string;
   spass_status: string;
   slip_number: string;

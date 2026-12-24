@@ -32,6 +32,12 @@ import {
 } from "@/lib/schedule/assignee-day-status";
 import { CASE_OWNERS, normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import {
+  normalizeVisitKind,
+  SCHEDULE_VISIT_KINDS,
+  visitKindLabel,
+  type ScheduleVisitKind,
+} from "@/lib/schedule/visit-kind";
+import {
   holidayDatesBetween,
   weekdayLabelJa,
   workDatesBetween,
@@ -106,6 +112,7 @@ export type ScheduleOcrFormDraft = {
   parts_waiting?: boolean;
   /** チケットコピー。紙スキャンの案内は出さない */
   copied?: boolean;
+  visit_kind?: ScheduleVisitKind;
 };
 export type ScheduleDialogTarget = {
   /** 編集する予定（新規のときは undefined） */
@@ -114,6 +121,8 @@ export type ScheduleDialogTarget = {
   date: string;
   /** 新規のときの初期の種類 */
   entryType?: ScheduleEntryType;
+  /** お客様先の種別。納品・巡回は visit のまま種別だけ分ける */
+  visitKind?: ScheduleVisitKind;
   /** OCR からの初期値（優先度: 編集データ > OCR > 通常の新規） */
   ocrDraft?: ScheduleOcrFormDraft;
 };
@@ -199,6 +208,9 @@ export function ScheduleFormDialog({
   const [entryType, setEntryType] = useState<ScheduleEntryType>(
     editing?.entry_type ?? target.entryType ?? "visit"
   );
+  const [visitKind, setVisitKind] = useState<ScheduleVisitKind>(
+    normalizeVisitKind(editing?.visit_kind ?? target.visitKind ?? ocr?.visit_kind)
+  );
   const editingMulti = Boolean(editing?.series_id && (editing.series_length ?? 1) > 1);
   const ocrMulti = Boolean(ocr?.multi_day);
   const [multiDay, setMultiDay] = useState(editingMulti || ocrMulti);
@@ -234,7 +246,12 @@ export function ScheduleFormDialog({
   const [factoryWork, setFactoryWork] = useState(Boolean(editing?.is_factory_work));
   const [factoryBusy, setFactoryBusy] = useState(false);
   const [scheduleChanged, setScheduleChangedState] = useState(Boolean(editing?.schedule_changed));
+  const [scheduleChangedReason, setScheduleChangedReason] = useState(
+    editing?.schedule_changed_reason ?? ""
+  );
   const [changedBusy, setChangedBusy] = useState(false);
+  const [changedDialogOpen, setChangedDialogOpen] = useState(false);
+  const [changedReasonDraft, setChangedReasonDraft] = useState(editing?.schedule_changed_reason ?? "");
   const [pasteDate, setPasteDate] = useState(target.date);
   const [caseOwner, setCaseOwner] = useState(
     normalizeCaseOwner(editing?.case_owner ?? ocr?.case_owner) ?? ""
@@ -246,10 +263,13 @@ export function ScheduleFormDialog({
   const [equipmentUnits, setEquipmentUnits] = useState<EquipmentUnitForm[]>(() => {
     if (editing) return toUnitForms(getEquipmentUnits(editing));
     if (ocr?.equipment_units?.length) return toUnitForms(normalizeEquipmentUnits(ocr.equipment_units));
+    const initialKind = normalizeVisitKind(target.visitKind ?? ocr?.visit_kind);
     const first: EquipmentUnitForm = {
       equipment_name: ocr?.equipment_name ?? "",
       machine_number: "",
-      inspection_type: ocr?.inspection_type ?? "",
+      inspection_type:
+        ocr?.inspection_type ??
+        (initialKind === "delivery" ? "納品" : initialKind === "patrol" ? "巡回" : ""),
       separateMembers: false,
       member_ids: [],
     };
@@ -342,12 +362,16 @@ export function ScheduleFormDialog({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) {
+        if (changedDialogOpen) {
+          setChangedDialogOpen(false);
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [busy, onClose]);
+  }, [busy, changedDialogOpen, onClose]);
 
   // お客様先は現場作業担当者のみ（事務所勤務4名は除外。既存割当は外せるよう残す）。
   // 事務所・休みなどは従来どおり全員から選べる。
@@ -487,14 +511,21 @@ export function ScheduleFormDialog({
     return null;
   };
 
-  const toggleScheduleChanged = async () => {
+  const openChangedDialog = () => {
     if (readOnly || heldMode || changedBusy || !editing) return;
-    const next = !scheduleChanged;
+    setChangedReasonDraft(scheduleChangedReason);
+    setChangedDialogOpen(true);
+  };
+
+  const saveScheduleChanged = async (next: boolean, reason: string) => {
+    if (readOnly || heldMode || changedBusy || !editing) return;
     setChangedBusy(true);
     setError(null);
     try {
-      const saved = await setScheduleChanged(editing.id, next);
+      const saved = await setScheduleChanged(editing.id, next, reason);
       setScheduleChangedState(saved.schedule_changed);
+      setScheduleChangedReason(saved.schedule_changed_reason);
+      setChangedDialogOpen(false);
       onFactoryChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "予定変更を更新できませんでした。");
@@ -575,6 +606,7 @@ export function ScheduleFormDialog({
           series_start: multiDay ? startDate : date,
           series_end: multiDay ? endDate : date,
           entry_type: entryType,
+          visit_kind: isVisit ? visitKind : "customer",
           // その他の項目名は customer_name に保存（027）
           customer_name: isVisit || isOther ? customerName.trim() : "",
           site_name: isVisit ? siteName.trim() : "",
@@ -783,7 +815,10 @@ export function ScheduleFormDialog({
                     <button
                       key={type}
                       type="button"
-                      onClick={() => setEntryType(type)}
+                      onClick={() => {
+                        setEntryType(type);
+                        if (type !== "visit") setVisitKind("customer");
+                      }}
                       aria-pressed={selected}
                       className={`min-h-14 rounded-xl border-2 text-xl font-bold sm:min-h-16 sm:text-xl ${selected ? colors.on : colors.off}`}
                     >
@@ -792,6 +827,28 @@ export function ScheduleFormDialog({
                   );
                 })}
               </div>
+              {entryType === "visit" && (
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  {SCHEDULE_VISIT_KINDS.map((kind) => {
+                    const selected = visitKind === kind;
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => setVisitKind(kind)}
+                        aria-pressed={selected}
+                        className={`min-h-12 rounded-xl border-2 text-lg font-bold ${
+                          selected
+                            ? "border-sky-800 bg-sky-800 text-white"
+                            : "border-sky-300 bg-white text-sky-900"
+                        }`}
+                      >
+                        {visitKindLabel(kind)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </section>
             )}
 
@@ -951,7 +1008,7 @@ export function ScheduleFormDialog({
                       type="button"
                       disabled={readOnly || changedBusy}
                       aria-pressed={scheduleChanged}
-                      onClick={() => void toggleScheduleChanged()}
+                      onClick={() => openChangedDialog()}
                       className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold disabled:opacity-60 ${
                         scheduleChanged
                           ? "border-green-800 bg-green-600 text-white"
@@ -984,7 +1041,7 @@ export function ScheduleFormDialog({
                         type="button"
                         disabled={readOnly || changedBusy}
                         aria-pressed={scheduleChanged}
-                        onClick={() => void toggleScheduleChanged()}
+                        onClick={() => openChangedDialog()}
                         className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold disabled:opacity-60 ${
                           scheduleChanged
                             ? "border-green-800 bg-green-600 text-white"
@@ -997,6 +1054,11 @@ export function ScheduleFormDialog({
                   </div>
                 </>
               )}
+              {editing && scheduleChanged && scheduleChangedReason.trim() ? (
+                <p className="mt-2 text-base font-bold text-green-800">
+                  予定変更：{scheduleChangedReason.trim()}
+                </p>
+              ) : null}
               {editingMulti && (
                 <p className="mt-2 text-base text-slate-600">
                   会社名・現場・期間・ハンコは工事全体に反映します。作業内容と担当者は、開いている日だけ保存します。
@@ -1525,6 +1587,61 @@ export function ScheduleFormDialog({
           </div>
         </div>
       </div>
+      {changedDialogOpen && editing && (
+        <div
+          className="fixed left-0 top-0 z-[60] flex h-full w-full items-center justify-center bg-slate-900/40 px-3"
+          role="presentation"
+          onClick={() => !changedBusy && setChangedDialogOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="予定変更の理由"
+            className="w-full max-w-md rounded-2xl border-2 border-green-700 bg-white p-4 shadow-lg"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <p className="mb-2 text-xl font-bold text-green-800">予定変更</p>
+            <label htmlFor="schedule-changed-reason" className="mb-2 block text-base font-bold text-slate-800">
+              理由（任意）
+            </label>
+            <textarea
+              id="schedule-changed-reason"
+              value={changedReasonDraft}
+              onChange={(event) => setChangedReasonDraft(event.target.value)}
+              rows={3}
+              className="mb-3 w-full rounded-xl border-2 border-slate-300 px-3 py-2 text-lg"
+            />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={changedBusy}
+                onClick={() => void saveScheduleChanged(true, changedReasonDraft)}
+                className="min-h-12 rounded-xl border-2 border-green-800 bg-green-600 px-4 text-lg font-bold text-white disabled:opacity-60"
+              >
+                確定
+              </button>
+              <button
+                type="button"
+                disabled={changedBusy}
+                onClick={() => setChangedDialogOpen(false)}
+                className="min-h-12 rounded-xl border-2 border-slate-400 bg-white px-4 text-lg font-bold text-slate-700 disabled:opacity-60"
+              >
+                キャンセル
+              </button>
+              {scheduleChanged && (
+                <button
+                  type="button"
+                  disabled={changedBusy}
+                  onClick={() => void saveScheduleChanged(false, "")}
+                  className="min-h-12 rounded-xl border-2 border-slate-500 bg-slate-50 px-4 text-lg font-bold text-slate-800 disabled:opacity-60"
+                >
+                  予定変更を解除
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

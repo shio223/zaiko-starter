@@ -3183,6 +3183,7 @@ body.inventory-scroll-lock {
 .service-records-back {
   color: #1d4ed8;
   font-weight: bold;
+  margin-right: 12px;
 }
 
 .service-records-toolbar {
@@ -3310,6 +3311,74 @@ body.inventory-scroll-lock {
 
 .service-records-table thead th.is-input-header {
   color: #15803d;
+  border: 1px solid #15803d;
+}
+
+.service-records-month-btn {
+  min-height: 36px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  background: #fff;
+  padding: 4px 10px;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.service-records-table tr.is-selected td {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+.service-records-confirm {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 40;
+  width: 100%;
+  height: 100%;
+  background: rgba(15, 23, 42, 0.4);
+}
+
+.service-records-confirm-box {
+  position: absolute;
+  left: 50%;
+  top: 30%;
+  width: 90%;
+  max-width: 420px;
+  margin-left: -45%;
+  background: #fff;
+  border: 2px solid #94a3b8;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+@media (min-width: 480px) {
+  .service-records-confirm-box {
+    margin-left: -210px;
+  }
+}
+
+.service-records-confirm-box p {
+  margin: 0 0 12px;
+  font-weight: bold;
+}
+
+.service-records-confirm-note {
+  font-weight: normal;
+}
+
+.service-records-confirm-box button {
+  margin-bottom: 8px;
+}
+
+.service-records-confirm-box button {
+  min-height: 36px;
+  margin-right: 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  background: #e2e8f0;
+  padding: 4px 12px;
+  font-weight: bold;
 }
 
 .service-records-table thead tr:nth-child(2) th {

@@ -36,6 +36,7 @@ import { useScheduleEmergencies } from "@/components/schedule/useScheduleEmergen
 import { authedFetch } from "@/lib/api/authed-fetch";
 import { DAY_INFO_MISSING_MESSAGE } from "@/lib/supabase/schedule-day-info";
 import type { Schedule, ScheduleMember } from "@/lib/types/schedule";
+import type { ScheduleVisitKind } from "@/lib/schedule/visit-kind";
 import { ticketCopyDraft } from "@/lib/schedule/ticket-copy";
 import { publishCopiedTicket, readCopiedTicket, subscribeCopiedTicket } from "@/lib/schedule/ticket-clipboard";
 import { subscribePaperScan } from "@/lib/utils/paper-scan-bridge";
@@ -387,6 +388,7 @@ export function MonthBoard() {
     return () => observer.disconnect();
   }, []);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [otherMenuOpen, setOtherMenuOpen] = useState(false);
   const [dialog, setDialog] = useState<ScheduleDialogTarget | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -552,6 +554,7 @@ export function MonthBoard() {
       setDialog({
         date,
         entryType: "visit",
+        visitKind: copiedSchedule.visit_kind,
         ocrDraft: ticketCopyDraft(copiedSchedule, date) ?? undefined,
       });
     },
@@ -1030,13 +1033,51 @@ export function MonthBoard() {
             })}
           </div>
           {!readOnly && (
-            <button
-              type="button"
-              onClick={() => setDialog({ date: defaultNewDate, entryType: "visit" })}
-              className="min-h-8 shrink-0 whitespace-nowrap rounded-md bg-sky-800 px-2 text-[11px] font-bold text-white shadow hover:bg-sky-900 sm:min-h-16 sm:rounded-xl sm:px-6 sm:text-2xl"
-            >
-              ＋予定
-            </button>
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                aria-expanded={otherMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setOtherMenuOpen((open) => !open)}
+                className="min-h-8 shrink-0 whitespace-nowrap rounded-md bg-sky-800 px-2 text-[11px] font-bold text-white shadow hover:bg-sky-900 sm:min-h-16 sm:rounded-xl sm:px-6 sm:text-2xl"
+              >
+                ＋予定
+              </button>
+              {otherMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full z-30 mt-1 min-w-[12rem] rounded-xl border-2 border-sky-400 bg-white p-1 shadow-lg"
+                >
+                  {(
+                    [
+                      ["visit", "お客様先", "customer"],
+                      ["visit", "納品", "delivery"],
+                      ["visit", "巡回", "patrol"],
+                      ["exam", "検定", "customer"],
+                      ["training", "研修", "customer"],
+                      ["other", "その他", "customer"],
+                    ] as const
+                  ).map(([type, label, visitKind]) => (
+                    <button
+                      key={`${type}-${label}`}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOtherMenuOpen(false);
+                        setDialog({
+                          date: defaultNewDate,
+                          entryType: type,
+                          visitKind: visitKind as ScheduleVisitKind,
+                        });
+                      }}
+                      className="flex min-h-12 w-full items-center rounded-lg px-3 text-left text-lg font-bold text-slate-800 hover:bg-sky-50"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -1104,7 +1145,7 @@ export function MonthBoard() {
                 if (schedule.entry_type === "visit") setSelectedId(schedule.id);
                 setDialog({ schedule, date });
               }}
-              onAdd={() => setDialog({ date, entryType: "visit" })}
+              onAdd={() => setDialog({ date, entryType: "visit", visitKind: "customer" })}
               onCopy={readOnly ? undefined : rememberCopy}
               selectedId={selectedId}
               pasteSelected={pasteDate === date && Boolean(copiedSchedule)}

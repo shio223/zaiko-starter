@@ -224,6 +224,8 @@ function sameScheduleList(a: Schedule[], b: Schedule[]): boolean {
       left.sales_completed !== right.sales_completed ||
       left.sales_none !== right.sales_none ||
       left.schedule_changed !== right.schedule_changed ||
+      left.schedule_changed_reason !== right.schedule_changed_reason ||
+      left.visit_kind !== right.visit_kind ||
       left.case_owner !== right.case_owner
     ) {
       return false;

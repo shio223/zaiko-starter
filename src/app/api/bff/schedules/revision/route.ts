@@ -23,39 +23,68 @@ export async function GET(request: Request) {
     return bffError("from / to は YYYY-MM-DD で指定してください。", 400);
   }
 
-  const loadSchedules = (columns: string) =>
-    guard.supabase
+  const loadSchedules = (columns: string, hideDeleted: boolean) => {
+    let next = guard.supabase
       .from("schedules")
       .select(columns)
       .gte("schedule_date", from)
       .lte("schedule_date", to)
       .order("id", { ascending: true });
+    if (hideDeleted) next = next.is("deleted_at", null);
+    return next;
+  };
 
+  let hideDeleted = true;
   let schedules = await loadSchedules(
-    "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,sales_none,schedule_changed,schedule_assignments(member_id)"
+    "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,sales_none,schedule_changed,schedule_changed_reason,visit_kind,schedule_assignments(member_id)",
+    hideDeleted
   );
+  if (schedules.error && (schedules.error.message ?? "").includes("deleted_at")) {
+    hideDeleted = false;
+    schedules = await loadSchedules(
+      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,sales_none,schedule_changed,schedule_changed_reason,visit_kind,schedule_assignments(member_id)",
+      hideDeleted
+    );
+  }
+  if (
+    schedules.error &&
+    ((schedules.error.message ?? "").includes("schedule_changed_reason") ||
+      (schedules.error.message ?? "").includes("visit_kind"))
+  ) {
+    schedules = await loadSchedules(
+      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,sales_none,schedule_changed,schedule_assignments(member_id)",
+      hideDeleted
+    );
+  }
   if (schedules.error && (schedules.error.message ?? "").includes("schedule_changed")) {
     schedules = await loadSchedules(
-      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,sales_none,schedule_assignments(member_id)"
+      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,sales_none,schedule_assignments(member_id)",
+      hideDeleted
     );
   }
   if (schedules.error && (schedules.error.message ?? "").includes("sales_none")) {
     schedules = await loadSchedules(
-      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,schedule_assignments(member_id)"
+      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,is_remaining,sales_completed,schedule_assignments(member_id)",
+      hideDeleted
     );
   }
   if (schedules.error && isMissingMarkColumn(schedules.error)) {
     schedules = await loadSchedules(
-      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)"
+      "id,updated_at,returned_at,is_factory_work,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)",
+      hideDeleted
     );
   }
   if (schedules.error && isMissingFactoryWorkColumn(schedules.error)) {
     schedules = await loadSchedules(
-      "id,updated_at,returned_at,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)"
+      "id,updated_at,returned_at,case_owner,series_id,series_index,series_length,schedule_assignments(member_id)",
+      hideDeleted
     );
   }
   if (schedules.error) {
-    schedules = await loadSchedules("id,updated_at,returned_at,schedule_assignments(member_id)");
+    schedules = await loadSchedules(
+      "id,updated_at,returned_at,schedule_assignments(member_id)",
+      hideDeleted
+    );
   }
 
   if (schedules.error) {
@@ -71,6 +100,8 @@ export async function GET(request: Request) {
     sales_completed?: boolean | null;
     sales_none?: boolean | null;
     schedule_changed?: boolean | null;
+    schedule_changed_reason?: string | null;
+    visit_kind?: string | null;
     case_owner?: string | null;
     series_id?: string | null;
     series_index?: number | null;
@@ -228,6 +259,8 @@ export async function GET(request: Request) {
       sales_completed: Boolean(row.sales_completed),
       sales_none: Boolean(row.sales_none) && !row.sales_completed,
       schedule_changed: Boolean(row.schedule_changed),
+      schedule_changed_reason: String(row.schedule_changed_reason ?? ""),
+      visit_kind: row.visit_kind === "delivery" || row.visit_kind === "patrol" ? row.visit_kind : "customer",
       case_owner: row.case_owner ?? null,
       series_id: row.series_id ?? null,
       series_index: row.series_index ?? null,

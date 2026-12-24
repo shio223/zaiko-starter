@@ -3,7 +3,7 @@ import type { ServiceRecord } from "@/lib/service-records/types";
 import { isHiddenCalendarDerivedRecord } from "@/lib/service-records/windows";
 
 export const SERVICE_RECORD_SELECT =
-  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,category,category_manual,work_content,work_content_manual,machine_number_manual,work_hours,customer_contact,workers,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
+  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,category,category_manual,work_content,work_content_manual,machine_number_manual,work_hours,customer_contact,workers,workers_manual,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
 
 export const SERVICE_RECORD_SELECT_IMPORT =
   "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,category,category_manual,work_content,work_hours,customer_contact,workers,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
@@ -18,7 +18,7 @@ function missingImportColumns(error: { message?: string; code?: string } | null)
 
 function missingManualFlags(error: { message?: string; code?: string } | null): boolean {
   if (!error) return false;
-  return /work_content_manual|machine_number_manual/.test(error.message ?? "");
+  return /work_content_manual|machine_number_manual|workers_manual/.test(error.message ?? "");
 }
 
 export function visibleServiceRecords(rows: ServiceRecord[]): ServiceRecord[] {
