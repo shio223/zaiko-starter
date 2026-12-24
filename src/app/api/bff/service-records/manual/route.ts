@@ -1,6 +1,18 @@
 import { bffDbError, bffGuard, bffJson, isIsoDate, readJsonBody } from "@/lib/bff/guard";
-import { SERVICE_RECORD_SELECT, SERVICE_RECORD_SELECT_BASE } from "@/lib/service-records/record-select";
-import { companyNameOf } from "@/lib/service-records/types";
+import {
+  SERVICE_RECORD_CATEGORIES,
+  SERVICE_RECORD_REPORTS,
+  SERVICE_RECORD_SPASS,
+} from "@/lib/service-records/constants";
+import { SERVICE_RECORD_SELECT, SERVICE_RECORD_SELECT_BASE, SERVICE_RECORD_SELECT_IMPORT } from "@/lib/service-records/record-select";
+
+const CATEGORY = new Set<string>(["", ...SERVICE_RECORD_CATEGORIES]);
+const REPORT = new Set<string>(["", ...SERVICE_RECORD_REPORTS]);
+const SPASS = new Set<string>(["", ...SERVICE_RECORD_SPASS]);
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
 
 export async function POST(request: Request) {
   const guard = await bffGuard(request);
@@ -9,23 +21,51 @@ export async function POST(request: Request) {
   if (!body || !isIsoDate(body.work_date)) {
     return bffJson({ error: "作業日を確認してください。" }, 400);
   }
-  const site = typeof body.site_name === "string" ? body.site_name.trim() : "";
-  const customer = typeof body.customer_name === "string" ? body.customer_name.trim() : "";
+  const company = textOf(body.company_name) || textOf(body.site_name) || textOf(body.customer_name);
+  const category = textOf(body.category);
+  const report = textOf(body.report_status);
+  const spass = textOf(body.spass_status);
+  if (!CATEGORY.has(category)) return bffJson({ error: "区分を確認してください。" }, 400);
+  if (!REPORT.has(report)) return bffJson({ error: "報告書を確認してください。" }, 400);
+  if (!SPASS.has(spass)) return bffJson({ error: "S-Passを確認してください。" }, 400);
+
   const payload = {
     source_kind: "manual" as const,
     work_date: body.work_date,
-    site_name: site,
-    customer_name: customer,
-    company_name: companyNameOf(site, customer),
-    equipment_name: typeof body.equipment_name === "string" ? body.equipment_name.trim() : "",
-    work_content: typeof body.work_content === "string" ? body.work_content.trim() : "",
-    workers: typeof body.workers === "string" ? body.workers.trim() : "",
+    site_name: company,
+    customer_name: company,
+    company_name: company,
+    equipment_name: textOf(body.equipment_name),
+    machine_number: textOf(body.machine_number),
+    category,
+    category_manual: Boolean(category),
+    work_content: textOf(body.work_content),
+    work_content_manual: Boolean(textOf(body.work_content)),
+    machine_number_manual: Boolean(textOf(body.machine_number)),
+    work_hours: textOf(body.work_hours),
+    customer_contact: textOf(body.customer_contact),
+    workers: textOf(body.workers),
+    report_status: report,
+    spass_status: spass,
+    slip_number: textOf(body.slip_number),
+    notes: textOf(body.notes),
   };
+
   let inserted = await guard.supabase
     .from("service_records")
     .insert(payload)
     .select(SERVICE_RECORD_SELECT)
     .maybeSingle();
+  if (inserted.error && /work_content_manual|machine_number_manual/.test(inserted.error.message ?? "")) {
+    const { work_content_manual: _wc, machine_number_manual: _mn, ...withoutFlags } = payload;
+    void _wc;
+    void _mn;
+    inserted = await guard.supabase
+      .from("service_records")
+      .insert(withoutFlags)
+      .select(SERVICE_RECORD_SELECT_IMPORT)
+      .maybeSingle();
+  }
   if (inserted.error && /work_date_text|source_month|import_locked/.test(inserted.error.message ?? "")) {
     inserted = await guard.supabase
       .from("service_records")

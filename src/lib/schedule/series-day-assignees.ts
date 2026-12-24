@@ -7,6 +7,7 @@
 export type SeriesDayUnit = {
   unit_index: number;
   equipment_name: string;
+  machine_number?: string;
   inspection_type: string;
   member_ids: string[];
   machine_key?: string;
@@ -32,6 +33,7 @@ function copyUnits(units: SeriesDayUnit[]): SeriesDayUnit[] {
   return units.map((unit) => ({
     unit_index: unit.unit_index,
     equipment_name: unit.equipment_name,
+    machine_number: unit.machine_number ?? "",
     inspection_type: unit.inspection_type,
     member_ids: [...unit.member_ids],
     ...(unit.machine_key ? { machine_key: unit.machine_key } : {}),
@@ -55,6 +57,7 @@ export function equipmentUnitsForSeriesDay(input: {
   return input.submitted.map((unit) => ({
     unit_index: unit.unit_index,
     equipment_name: unit.equipment_name,
+    machine_number: unit.machine_number ?? "",
     inspection_type: unit.inspection_type,
     member_ids:
       !input.sameDate && input.visit ? [] : [...unit.member_ids],

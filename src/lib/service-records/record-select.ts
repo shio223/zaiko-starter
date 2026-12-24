@@ -1,7 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ServiceRecord } from "@/lib/service-records/types";
+import { isHiddenCalendarDerivedRecord } from "@/lib/service-records/windows";
 
 export const SERVICE_RECORD_SELECT =
+  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,category,category_manual,work_content,work_content_manual,machine_number_manual,work_hours,customer_contact,workers,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
+
+export const SERVICE_RECORD_SELECT_IMPORT =
   "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,category,category_manual,work_content,work_hours,customer_contact,workers,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
 
 export const SERVICE_RECORD_SELECT_BASE =
@@ -12,20 +16,34 @@ function missingImportColumns(error: { message?: string; code?: string } | null)
   return /work_date_text|source_month|import_locked|source_file/.test(error.message ?? "");
 }
 
+function missingManualFlags(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  return /work_content_manual|machine_number_manual/.test(error.message ?? "");
+}
+
+export function visibleServiceRecords(rows: ServiceRecord[]): ServiceRecord[] {
+  return rows.filter((row) => !isHiddenCalendarDerivedRecord(row));
+}
+
 export async function loadServiceRecordsForMonth(
   supabase: SupabaseClient,
   month: string,
   range: { from: string; to: string }
 ): Promise<{ data: ServiceRecord[]; error: { message: string; code?: string } | null }> {
-  const dated = await supabase
-    .from("service_records")
-    .select(SERVICE_RECORD_SELECT)
-    .gte("work_date", range.from)
-    .lte("work_date", range.to)
-    .in("record_status", ["active", "deleted"])
-    .order("work_date", { ascending: true, nullsFirst: false })
-    .order("unit_index", { ascending: true });
+  const loadDated = (columns: string) =>
+    supabase
+      .from("service_records")
+      .select(columns)
+      .gte("work_date", range.from)
+      .lte("work_date", range.to)
+      .in("record_status", ["active", "deleted"])
+      .order("work_date", { ascending: true, nullsFirst: false })
+      .order("unit_index", { ascending: true });
 
+  let dated = await loadDated(SERVICE_RECORD_SELECT);
+  if (dated.error && missingManualFlags(dated.error)) {
+    dated = await loadDated(SERVICE_RECORD_SELECT_IMPORT);
+  }
   if (dated.error && missingImportColumns(dated.error)) {
     const fallback = await supabase
       .from("service_records")
@@ -36,26 +54,35 @@ export async function loadServiceRecordsForMonth(
       .order("work_date", { ascending: true })
       .order("unit_index", { ascending: true });
     return {
-      data: (fallback.data ?? []) as ServiceRecord[],
+      data: visibleServiceRecords((fallback.data ?? []) as unknown as ServiceRecord[]),
       error: fallback.error,
     };
   }
   if (dated.error) return { data: [], error: dated.error };
 
-  const undated = await supabase
-    .from("service_records")
-    .select(SERVICE_RECORD_SELECT)
-    .is("work_date", null)
-    .eq("source_month", month)
-    .in("record_status", ["active", "deleted"])
-    .order("source_row", { ascending: true });
+  const loadUndated = (columns: string) =>
+    supabase
+      .from("service_records")
+      .select(columns)
+      .is("work_date", null)
+      .eq("source_month", month)
+      .in("record_status", ["active", "deleted"])
+      .order("source_row", { ascending: true });
+
+  let undated = await loadUndated(SERVICE_RECORD_SELECT);
+  if (undated.error && missingManualFlags(undated.error)) {
+    undated = await loadUndated(SERVICE_RECORD_SELECT_IMPORT);
+  }
   if (undated.error && missingImportColumns(undated.error)) {
-    return { data: (dated.data ?? []) as ServiceRecord[], error: null };
+    return { data: visibleServiceRecords((dated.data ?? []) as unknown as ServiceRecord[]), error: null };
   }
   if (undated.error) return { data: [], error: undated.error };
 
   return {
-    data: [...((dated.data ?? []) as ServiceRecord[]), ...((undated.data ?? []) as ServiceRecord[])],
+    data: visibleServiceRecords([
+      ...((dated.data ?? []) as unknown as ServiceRecord[]),
+      ...((undated.data ?? []) as unknown as ServiceRecord[]),
+    ]),
     error: null,
   };
 }

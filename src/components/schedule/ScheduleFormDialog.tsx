@@ -7,9 +7,11 @@ import {
   deleteSchedule,
   isRedNoteSupported,
   saveSchedule,
+  setScheduleChanged,
   setScheduleFactoryWork,
   type ScheduleSaveError,
 } from "@/lib/supabase/schedules";
+import { isPastScheduleDate } from "@/lib/schedule/past-delete";
 import { fetchBusinessDayOverrides } from "@/lib/supabase/business-days";
 import {
   INSPECTION_TYPE_PRESETS,
@@ -45,6 +47,7 @@ import type { ScheduleEquipmentUnit } from "@/lib/types/schedule";
 
 type EquipmentUnitForm = {
   equipment_name: string;
+  machine_number: string;
   inspection_type: string;
   separateMembers: boolean;
   member_ids: string[];
@@ -54,9 +57,10 @@ type EquipmentUnitForm = {
 function toUnitForms(
   units: ScheduleEquipmentUnit[]
 ): EquipmentUnitForm[] {
-  const list = units.length > 0 ? units : [{ unit_index: 1, equipment_name: "", inspection_type: "", member_ids: [] }];
+  const list = units.length > 0 ? units : [{ unit_index: 1, equipment_name: "", machine_number: "", inspection_type: "", member_ids: [] }];
   return list.map((unit, index) => ({
     equipment_name: unit.equipment_name,
+    machine_number: unit.machine_number ?? "",
     inspection_type: unit.inspection_type,
     separateMembers: index > 0 && unit.member_ids.length > 0,
     member_ids: unit.member_ids,
@@ -229,6 +233,8 @@ export function ScheduleFormDialog({
   );
   const [factoryWork, setFactoryWork] = useState(Boolean(editing?.is_factory_work));
   const [factoryBusy, setFactoryBusy] = useState(false);
+  const [scheduleChanged, setScheduleChangedState] = useState(Boolean(editing?.schedule_changed));
+  const [changedBusy, setChangedBusy] = useState(false);
   const [pasteDate, setPasteDate] = useState(target.date);
   const [caseOwner, setCaseOwner] = useState(
     normalizeCaseOwner(editing?.case_owner ?? ocr?.case_owner) ?? ""
@@ -242,6 +248,7 @@ export function ScheduleFormDialog({
     if (ocr?.equipment_units?.length) return toUnitForms(normalizeEquipmentUnits(ocr.equipment_units));
     const first: EquipmentUnitForm = {
       equipment_name: ocr?.equipment_name ?? "",
+      machine_number: "",
       inspection_type: ocr?.inspection_type ?? "",
       separateMembers: false,
       member_ids: [],
@@ -251,6 +258,7 @@ export function ScheduleFormDialog({
         first,
         {
           equipment_name: ocr.equipment_name_2,
+          machine_number: "",
           inspection_type: ocr.inspection_type_2 ?? "",
           separateMembers: Boolean(ocr.equipment2_member_ids?.length),
           member_ids: ocr.equipment2_member_ids ?? [],
@@ -416,7 +424,7 @@ export function ScheduleFormDialog({
       if (current.length >= MAX_EQUIPMENT_UNITS) return current;
       return [
         ...current,
-        { equipment_name: "", inspection_type: "", separateMembers: false, member_ids: [] },
+        { equipment_name: "", machine_number: "", inspection_type: "", separateMembers: false, member_ids: [] },
       ];
     });
   };
@@ -479,6 +487,22 @@ export function ScheduleFormDialog({
     return null;
   };
 
+  const toggleScheduleChanged = async () => {
+    if (readOnly || heldMode || changedBusy || !editing) return;
+    const next = !scheduleChanged;
+    setChangedBusy(true);
+    setError(null);
+    try {
+      const saved = await setScheduleChanged(editing.id, next);
+      setScheduleChangedState(saved.schedule_changed);
+      onFactoryChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "予定変更を更新できませんでした。");
+    } finally {
+      setChangedBusy(false);
+    }
+  };
+
   const toggleFactoryWork = async () => {
     if (readOnly || heldMode || factoryBusy || !editing || editing.entry_type !== "visit") return;
     const next = !factoryWork;
@@ -513,6 +537,7 @@ export function ScheduleFormDialog({
       ? normalizeEquipmentUnits(
           equipmentUnits.map((unit) => ({
             equipment_name: unit.equipment_name,
+            machine_number: unit.machine_number,
             inspection_type: unit.inspection_type,
             member_ids: blankNewVisitSeries || !unit.separateMembers ? [] : unit.member_ids,
             ...(editing && unit.machine_key ? { machine_key: unit.machine_key } : {}),
@@ -600,9 +625,13 @@ export function ScheduleFormDialog({
       }
       return;
     }
+    if (isPastScheduleDate(editing.schedule_date)) {
+      setError("昨日以前の予定は削除できません。");
+      return;
+    }
     const seriesDelete = Boolean(editing.series_id && (editing.series_length ?? 1) > 1);
     const confirmText = seriesDelete
-      ? `「${scheduleTitle(editing)}」の複数日の予定を、期間内のすべての日から消します。よろしいですか？`
+      ? `「${scheduleTitle(editing)}」の複数日の予定から、今日と未来の日だけ消します。昨日以前の日は残します。よろしいですか？`
       : `「${scheduleTitle(editing)}」の予定を消します。よろしいですか？`;
     if (!window.confirm(confirmText)) {
       return;
@@ -887,6 +916,7 @@ export function ScheduleFormDialog({
                       id="schedule-start-date"
                       type="date"
                       value={startDate}
+                      disabled={Boolean(editing && isPastScheduleDate(editing.schedule_date))}
                       onChange={(event) => {
                         const next = event.target.value;
                         setStartDate(next);
@@ -908,6 +938,7 @@ export function ScheduleFormDialog({
                       id="schedule-end-date"
                       type="date"
                       value={endDate}
+                      disabled={Boolean(editing && isPastScheduleDate(editing.schedule_date))}
                       onChange={(event) => setEndDate(event.target.value)}
                       className={`${INPUT_CLASS} sm:max-w-xs`}
                     />
@@ -915,6 +946,21 @@ export function ScheduleFormDialog({
                       <span className="mt-1 block text-lg text-slate-700">{formatFullDate(endDate)}</span>
                     )}
                   </label>
+                  {editing && !heldMode && (
+                    <button
+                      type="button"
+                      disabled={readOnly || changedBusy}
+                      aria-pressed={scheduleChanged}
+                      onClick={() => void toggleScheduleChanged()}
+                      className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold disabled:opacity-60 ${
+                        scheduleChanged
+                          ? "border-green-800 bg-green-600 text-white"
+                          : "border-green-600 bg-white text-green-700"
+                      }`}
+                    >
+                      {changedBusy ? "…" : "予定変更"}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -924,13 +970,31 @@ export function ScheduleFormDialog({
                       <span className="ml-3 font-normal text-slate-600">{formatFullDate(date)}</span>
                     )}
                   </label>
-                  <input
-                    id="schedule-date"
-                    type="date"
-                    value={date}
-                    onChange={(event) => setDate(event.target.value)}
-                    className={`${INPUT_CLASS} sm:max-w-xs`}
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="schedule-date"
+                      type="date"
+                      value={date}
+                      disabled={Boolean(editing && isPastScheduleDate(editing.schedule_date))}
+                      onChange={(event) => setDate(event.target.value)}
+                      className={`${INPUT_CLASS} sm:max-w-xs`}
+                    />
+                    {editing && !heldMode && (
+                      <button
+                        type="button"
+                        disabled={readOnly || changedBusy}
+                        aria-pressed={scheduleChanged}
+                        onClick={() => void toggleScheduleChanged()}
+                        className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold disabled:opacity-60 ${
+                          scheduleChanged
+                            ? "border-green-800 bg-green-600 text-white"
+                            : "border-green-600 bg-white text-green-700"
+                        }`}
+                      >
+                        {changedBusy ? "…" : "予定変更"}
+                      </button>
+                    )}
+                  </div>
                 </>
               )}
               {editingMulti && (
@@ -1104,12 +1168,7 @@ export function ScheduleFormDialog({
                     </div>
                     <section>
                       <label htmlFor={`schedule-equipment-${index}`} className={LABEL_CLASS}>
-                        機器名
-                        {index === 0 && (
-                          <span className="ml-2 text-lg font-normal text-slate-600">
-                            （型番・機器番号など）
-                          </span>
-                        )}
+                        機械型式
                       </label>
                       <input
                         id={`schedule-equipment-${index}`}
@@ -1118,7 +1177,23 @@ export function ScheduleFormDialog({
                         onChange={(event) =>
                           updateUnit(index, { equipment_name: event.target.value })
                         }
-                        placeholder={index === 0 ? "例：VS1060ADIII-55" : `${index + 1}台目の型番`}
+                        placeholder={index === 0 ? "例：VS1060ADIII-55" : `${index + 1}台目の型式`}
+                        className={INPUT_CLASS}
+                      />
+                    </section>
+                    <section>
+                      <label htmlFor={`schedule-machine-number-${index}`} className={LABEL_CLASS}>
+                        機械番号
+                        <span className="ml-2 text-lg font-normal text-slate-600">（任意）</span>
+                      </label>
+                      <input
+                        id={`schedule-machine-number-${index}`}
+                        type="text"
+                        value={unit.machine_number}
+                        onChange={(event) =>
+                          updateUnit(index, { machine_number: event.target.value })
+                        }
+                        placeholder={index === 0 ? "例：12345" : `${index + 1}台目の機械番号`}
                         className={INPUT_CLASS}
                       />
                     </section>
@@ -1435,7 +1510,7 @@ export function ScheduleFormDialog({
                 >
                   キャンセル
                 </button>
-                {editing && (
+                {editing && (heldMode || !isPastScheduleDate(editing.schedule_date)) && (
                   <button
                     type="button"
                     onClick={handleDelete}

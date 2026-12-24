@@ -22,6 +22,7 @@ export function ticketCopyDraft(schedule: Schedule, date: string): TicketCopyDra
   const units = getEquipmentUnits(schedule).map((unit) => ({
     unit_index: unit.unit_index,
     equipment_name: unit.equipment_name,
+    machine_number: unit.machine_number ?? "",
     inspection_type: unit.inspection_type,
     member_ids: [] as string[],
   }));

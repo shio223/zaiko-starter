@@ -407,6 +407,31 @@ export async function POST(request: Request) {
     if (!body.id) {
       return NextResponse.json({ error: "突発対応が指定されていません。" }, { status: 400 });
     }
+    const emergency = await supabase
+      .from("schedule_emergencies")
+      .select("id,schedule_id,origin")
+      .eq("id", body.id)
+      .maybeSingle();
+    if (emergency.error) {
+      return NextResponse.json({ error: emergency.error.message }, { status: 400 });
+    }
+    if ((emergency.data as { origin?: string } | null)?.origin === "standalone") {
+      const scheduleId = (emergency.data as { schedule_id?: string }).schedule_id;
+      if (scheduleId) {
+        const base = await supabase
+          .from("schedules")
+          .select("schedule_date")
+          .eq("id", scheduleId)
+          .maybeSingle();
+        const date = (base.data as { schedule_date?: string } | null)?.schedule_date ?? "";
+        const { isPastScheduleDate, PAST_SCHEDULE_DELETE_MESSAGE } = await import(
+          "@/lib/schedule/past-delete"
+        );
+        if (isPastScheduleDate(date)) {
+          return NextResponse.json({ error: PAST_SCHEDULE_DELETE_MESSAGE }, { status: 400 });
+        }
+      }
+    }
     const { error } = await supabase.rpc("cancel_schedule_emergency", { p_id: body.id });
     if (error) {
       return NextResponse.json(

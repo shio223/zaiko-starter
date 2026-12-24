@@ -26,6 +26,8 @@ export type ServiceRecord = {
   category: string;
   category_manual: boolean;
   work_content: string;
+  work_content_manual?: boolean;
+  machine_number_manual?: boolean;
   work_hours: string;
   customer_contact: string;
   workers: string;

@@ -228,6 +228,14 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
           </span>
         )}
+        {schedule.schedule_changed && showHeader && (
+          <span
+            className="absolute right-0.5 z-10 rounded bg-green-100 px-0.5 text-[10px] font-bold leading-tight text-green-800"
+            style={{ top: stampBox ? stampBox + 4 : 2 }}
+          >
+            予定変更
+          </span>
+        )}
         <div style={{ ...innerStyle, paddingRight: stampPad || padX }} className="min-w-0 overflow-hidden">
           {showHeader && (
             <div className={`min-w-0 max-w-full whitespace-normal text-[15px] font-bold ${PLACE_TEXT} ${monthView ? "break-words" : clamp2}`}>
@@ -470,6 +478,14 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         {schedule.case_owner && showHeader && (
           <span className="absolute right-0.5 top-0.5 z-10">
             <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
+          </span>
+        )}
+        {schedule.schedule_changed && showHeader && (
+          <span
+            className="absolute right-0.5 z-10 rounded bg-green-100 px-0.5 text-[10px] font-bold leading-tight text-green-800"
+            style={{ top: stampBox ? stampBox + 4 : 2 }}
+          >
+            予定変更
           </span>
         )}
         {(monthBadge || partsBadge) && showHeader && (

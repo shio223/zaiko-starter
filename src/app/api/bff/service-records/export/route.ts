@@ -22,7 +22,7 @@ export async function GET(request: Request) {
   const range = monthRange(month);
   const { data, error } = await loadServiceRecordsForMonth(guard.supabase, month, range);
   if (error) return bffDbError(error);
-  const rows = data.filter((row) => row.record_status === "active");
+  const rows = data;
   if (format === "xlsx") {
     return new NextResponse(serviceRecordsToExcelXml(rows), {
       headers: {

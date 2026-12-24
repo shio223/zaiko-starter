@@ -170,6 +170,7 @@ export type DualEquipmentFields = {
 export type EquipmentUnitWrite = {
   unit_index: number;
   equipment_name: string;
+  machine_number?: string;
   inspection_type: string;
   member_ids: string[];
   machine_key?: string;
@@ -239,13 +240,22 @@ export async function loadEquipmentUnitsByScheduleIds(
 ): Promise<{ status: "ok" | "missing"; bySchedule: Map<string, EquipmentUnitWrite[]> }> {
   const bySchedule = new Map<string, EquipmentUnitWrite[]>();
   if (scheduleIds.length === 0) return { status: "ok", bySchedule };
-  const withKey = await supabase
+  const withNumber = await supabase
     .from("schedule_equipment_units")
-    .select("schedule_id,unit_index,equipment_name,inspection_type,member_ids,machine_key")
+    .select("schedule_id,unit_index,equipment_name,machine_number,inspection_type,member_ids,machine_key")
     .in("schedule_id", scheduleIds)
     .order("unit_index", { ascending: true });
-  let data: Array<Record<string, unknown>> | null = withKey.data as Array<Record<string, unknown>> | null;
-  let error = withKey.error;
+  let data: Array<Record<string, unknown>> | null = withNumber.data as Array<Record<string, unknown>> | null;
+  let error = withNumber.error;
+  if (error && (error.code === "42703" || error.message.includes("machine_number"))) {
+    const withKey = await supabase
+      .from("schedule_equipment_units")
+      .select("schedule_id,unit_index,equipment_name,inspection_type,member_ids,machine_key")
+      .in("schedule_id", scheduleIds)
+      .order("unit_index", { ascending: true });
+    data = withKey.data as Array<Record<string, unknown>> | null;
+    error = withKey.error;
+  }
   if (error && (error.code === "42703" || error.message.includes("machine_key"))) {
     const withoutKey = await supabase
       .from("schedule_equipment_units")
@@ -266,6 +276,7 @@ export async function loadEquipmentUnitsByScheduleIds(
       schedule_id: string;
       unit_index: number;
       equipment_name: string;
+      machine_number?: string | null;
       inspection_type: string;
       member_ids: string[] | null;
       machine_key?: string | null;
@@ -274,6 +285,7 @@ export async function loadEquipmentUnitsByScheduleIds(
     list.push({
       unit_index: Number(item.unit_index),
       equipment_name: String(item.equipment_name ?? ""),
+      machine_number: String(item.machine_number ?? ""),
       inspection_type: String(item.inspection_type ?? ""),
       member_ids: Array.isArray(item.member_ids) ? item.member_ids : [],
       ...(item.machine_key ? { machine_key: String(item.machine_key) } : {}),
@@ -287,6 +299,7 @@ function unitsRpcPayload(units: EquipmentUnitWrite[], includeKeys: boolean) {
   return units.map((unit) => ({
     unit_index: unit.unit_index,
     equipment_name: unit.equipment_name,
+    machine_number: unit.machine_number ?? "",
     inspection_type: unit.inspection_type,
     member_ids: unit.member_ids,
     ...(includeKeys && unit.machine_key ? { machine_key: unit.machine_key } : {}),

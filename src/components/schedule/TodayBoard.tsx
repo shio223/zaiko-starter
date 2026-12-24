@@ -1436,6 +1436,21 @@ const PlaceRow = memo(function PlaceRow({
             {schedule.sales_none && !schedule.sales_completed && schedule.entry_type === "visit" && (
               <SalesNoneStamp />
             )}
+            {schedule.schedule_changed && (
+              <span
+                className={`absolute right-0.5 z-10 rounded bg-green-100 px-0.5 text-[10px] font-bold leading-tight text-green-800 sm:right-1 ${
+                  schedule.case_owner
+                    ? dual
+                      ? "top-12 sm:top-16 lg:top-[5.5rem]"
+                      : "top-8 sm:top-11 lg:top-16"
+                    : dual
+                      ? "top-4 sm:top-5 lg:top-6"
+                      : "top-0.5"
+                }`}
+              >
+                予定変更
+              </span>
+            )}
             {schedule.case_owner && (
               <span
                 className={`absolute right-0.5 z-10 sm:right-1 ${dual ? "top-4 sm:top-5 lg:top-6" : "top-0.5"}`}

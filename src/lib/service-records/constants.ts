@@ -57,7 +57,34 @@ export const SERVICE_RECORD_EDITABLE = [
   "notes",
 ] as const;
 
-export type ServiceRecordEditableKey = (typeof SERVICE_RECORD_EDITABLE)[number];
+export const SERVICE_RECORD_MANUAL_EDITABLE = [
+  "work_date",
+  "company_name",
+  ...SERVICE_RECORD_EDITABLE,
+] as const;
+
+export type ServiceRecordEditableKey = (typeof SERVICE_RECORD_MANUAL_EDITABLE)[number];
+
+export const SERVICE_RECORD_INPUT_HEADERS = [
+  "category",
+  "work_content",
+  "work_hours",
+  "report_status",
+  "spass_status",
+  "slip_number",
+  "notes",
+] as const;
+
+export function isServiceRecordTrialOrClaim(category: string): boolean {
+  const value = category.trim();
+  return value === "試運転" || value === "クレーム" || value === "ｸﾚｰﾑ";
+}
+
+export function categoryFromWorkContent(workContent: string): string {
+  const value = workContent.trim();
+  if (value === "納品" || value === "巡回") return value;
+  return "";
+}
 
 export const SERVICE_RECORDS_MISSING_MESSAGE =
   "サービス実績の準備がまだできていません。supabase/migrations/054_service_records.sql の適用が必要です。";

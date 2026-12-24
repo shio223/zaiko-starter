@@ -8,9 +8,12 @@ import {
   SERVICE_RECORD_CATEGORIES,
   SERVICE_RECORD_COLUMNS,
   SERVICE_RECORD_EDITABLE,
+  SERVICE_RECORD_INPUT_HEADERS,
+  SERVICE_RECORD_MANUAL_EDITABLE,
   SERVICE_RECORD_REPORTS,
   SERVICE_RECORD_SPASS,
   SERVICE_RECORDS_MISSING_MESSAGE,
+  isServiceRecordTrialOrClaim,
   type ServiceRecordColumnKey,
   type ServiceRecordEditableKey,
 } from "@/lib/service-records/constants";
@@ -18,6 +21,9 @@ import { displayWorkDate } from "@/lib/service-records/display";
 import { groupServiceRecords, rowMatchesFilters, rowMatchesSearch } from "@/lib/service-records/group";
 import { serviceRecordsToCsv, serviceRecordsToExcelXml } from "@/lib/service-records/export";
 import type { ServiceRecord } from "@/lib/service-records/types";
+import { todayDateKey } from "@/lib/utils/schedule-date";
+
+type ManualDraft = Record<(typeof SERVICE_RECORD_COLUMNS)[number]["key"], string>;
 
 function currentMonth(): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -53,6 +59,33 @@ function optionsFor(key: ServiceRecordEditableKey): readonly string[] | null {
   return null;
 }
 
+function emptyManualDraft(month: string): ManualDraft {
+  const today = todayDateKey();
+  return {
+    work_date: today.startsWith(month) ? today : `${month}-01`,
+    company_name: "",
+    equipment_name: "",
+    machine_number: "",
+    category: "",
+    work_content: "",
+    work_hours: "",
+    customer_contact: "",
+    workers: "",
+    report_status: "",
+    spass_status: "",
+    slip_number: "",
+    notes: "",
+  };
+}
+
+function canEditKey(row: ServiceRecord, key: ServiceRecordColumnKey): boolean {
+  if (row.record_status === "deleted") return false;
+  if (row.source_kind === "manual") {
+    return (SERVICE_RECORD_MANUAL_EDITABLE as readonly string[]).includes(key);
+  }
+  return (SERVICE_RECORD_EDITABLE as readonly string[]).includes(key);
+}
+
 export function ServiceRecordsBoard() {
   const { scheduleDisplay } = useAuthLock();
   const [month, setMonth] = useState(currentMonth);
@@ -68,6 +101,8 @@ export function ServiceRecordsBoard() {
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const [busy, setBusy] = useState(false);
+  const savingRef = useRef(false);
+  const [manualDraft, setManualDraft] = useState<ManualDraft | null>(null);
 
   const load = useCallback(async (silent: boolean) => {
     if (!silent) setError(null);
@@ -115,8 +150,7 @@ export function ServiceRecordsBoard() {
 
   const startEdit = (row: ServiceRecord, key: ServiceRecordColumnKey) => {
     if (!canEdit) return;
-    if (!(SERVICE_RECORD_EDITABLE as readonly string[]).includes(key)) return;
-    if (row.record_status === "deleted") return;
+    if (!canEditKey(row, key)) return;
     setEditing({ id: row.id, key: key as ServiceRecordEditableKey, value: String(row[key] ?? "") });
   };
 
@@ -126,6 +160,8 @@ export function ServiceRecordsBoard() {
     if (!editing) return;
     const row = rows.find((item) => item.id === editing.id);
     if (!row) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -141,26 +177,50 @@ export function ServiceRecordsBoard() {
       setRows((current) => current.map((item) => (item.id === body.data?.id ? body.data : item)));
       setEditing(null);
     } finally {
+      savingRef.current = false;
       setBusy(false);
     }
   };
 
-  const addManual = async () => {
-    if (!canEdit) return;
-    const workDate = `${month}-01`;
+  const openManual = () => {
+    if (!canEdit || busy) return;
+    setError(null);
+    setManualDraft(emptyManualDraft(month));
+  };
+
+  const cancelManual = () => {
+    if (busy) return;
+    setManualDraft(null);
+  };
+
+  const saveManual = async () => {
+    if (!canEdit || !manualDraft) return;
+    if (savingRef.current) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(manualDraft.work_date)) {
+      setError("作業日を確認してください。");
+      return;
+    }
+    savingRef.current = true;
     setBusy(true);
+    setError(null);
     try {
       const res = await authedFetch("/api/bff/service-records/manual", {
         method: "POST",
-        body: JSON.stringify({ work_date: workDate }),
+        body: JSON.stringify(manualDraft),
       });
       const body = (await res.json()) as { data?: ServiceRecord; error?: string };
       if (!res.ok || !body.data) {
         setError(body.error || "追加できませんでした。");
         return;
       }
-      setRows((current) => [...current, body.data as ServiceRecord]);
+      setManualDraft(null);
+      if ((body.data.work_date ?? "").startsWith(month) || !body.data.work_date) {
+        setRows((current) => [...current, body.data as ServiceRecord]);
+      } else {
+        await load(true);
+      }
     } finally {
+      savingRef.current = false;
       setBusy(false);
     }
   };
@@ -232,7 +292,7 @@ export function ServiceRecordsBoard() {
             <>
               {!missing && (
                 <>
-                  <button type="button" onClick={() => void addManual()} disabled={busy}>
+                  <button type="button" onClick={openManual} disabled={busy}>
                     手動追加
                   </button>
                   <button type="button" onClick={() => void retrySync()} disabled={busy}>
@@ -250,12 +310,96 @@ export function ServiceRecordsBoard() {
       {error ? <p className="service-records-error">{error}</p> : null}
       {missing ? <p className="service-records-error">{SERVICE_RECORDS_MISSING_MESSAGE}</p> : null}
 
+      {manualDraft ? (
+        <section className="service-records-manual" aria-label="手動追加">
+          <p className="service-records-manual-title">手動追加（カレンダーに紐づかない実績）</p>
+          <div className="service-records-manual-grid">
+            {SERVICE_RECORD_COLUMNS.map((col) => {
+              const options = optionsFor(col.key as ServiceRecordEditableKey);
+              return (
+                <label key={col.key}>
+                  <span>{col.label}</span>
+                  {col.key === "work_date" ? (
+                    <input
+                      type="date"
+                      value={manualDraft.work_date}
+                      onChange={(event) =>
+                        setManualDraft((current) =>
+                          current ? { ...current, work_date: event.target.value } : current
+                        )
+                      }
+                    />
+                  ) : options ? (
+                    <select
+                      value={manualDraft[col.key]}
+                      onChange={(event) =>
+                        setManualDraft((current) =>
+                          current ? { ...current, [col.key]: event.target.value } : current
+                        )
+                      }
+                    >
+                      <option value="">（未選択）</option>
+                      {options.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      value={manualDraft[col.key]}
+                      onChange={(event) =>
+                        setManualDraft((current) =>
+                          current ? { ...current, [col.key]: event.target.value } : current
+                        )
+                      }
+                    />
+                  )}
+                </label>
+              );
+            })}
+          </div>
+          <div className="service-records-manual-actions">
+            <button type="button" onClick={() => void saveManual()} disabled={busy}>
+              保存
+            </button>
+            <button type="button" onClick={cancelManual} disabled={busy}>
+              キャンセル
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       <div className="service-records-scroll">
         <table className="service-records-table">
+          <colgroup>
+            <col className="col-date" />
+            <col className="col-company" />
+            <col className="col-equipment" />
+            <col className="col-machine" />
+            <col className="col-category" />
+            <col className="col-work" />
+            <col className="col-hours" />
+            <col className="col-contact" />
+            <col className="col-workers" />
+            <col className="col-report" />
+            <col className="col-spass" />
+            <col className="col-slip" />
+            <col className="col-notes" />
+          </colgroup>
           <thead>
             <tr>
               {SERVICE_RECORD_COLUMNS.map((col) => (
-                <th key={col.key}>{col.label}</th>
+                <th
+                  key={col.key}
+                  className={
+                    (SERVICE_RECORD_INPUT_HEADERS as readonly string[]).includes(col.key)
+                      ? "is-input-header"
+                      : undefined
+                  }
+                >
+                  {col.label}
+                </th>
               ))}
             </tr>
             <tr>
@@ -277,31 +421,86 @@ export function ServiceRecordsBoard() {
               group.rows.map((row, index) => {
                 const merge = group.rows.length > 1;
                 const pink = row.spass_status === "確定";
+                const trial = isServiceRecordTrialOrClaim(row.category);
                 return (
                   <tr
                     key={row.id}
-                    className={`${pink ? "is-spass" : ""}${row.record_status === "deleted" ? " is-deleted" : ""}${
-                      index === 0 ? " is-group-start" : ""
-                    }`}
+                    className={`${trial ? "is-trial" : ""}${pink ? " is-spass" : ""}${
+                      row.record_status === "deleted" ? " is-deleted" : ""
+                    }${index === 0 ? " is-group-start" : ""}`}
                   >
                     {index === 0 ? (
-                      <td rowSpan={merge ? group.rows.length : 1} className="is-merged">
-                        {displayWorkDate(row)}
+                      <td
+                        rowSpan={merge ? group.rows.length : 1}
+                        className={`is-merged${canEdit && canEditKey(row, "work_date") ? " is-editable" : ""}`}
+                        onClick={() => {
+                          if (!(editing?.id === row.id && editing.key === "work_date")) {
+                            startEdit(row, "work_date");
+                          }
+                        }}
+                      >
+                        {editing?.id === row.id && editing.key === "work_date" ? (
+                          <div className="service-records-edit" onClick={(event) => event.stopPropagation()}>
+                            <input
+                              type="date"
+                              value={editing.value}
+                              onChange={(event) => setEditing({ ...editing, value: event.target.value })}
+                              autoFocus
+                            />
+                            <button type="button" onClick={() => void confirmEdit()} disabled={busy}>
+                              確定
+                            </button>
+                            <button type="button" onClick={cancelEdit}>
+                              キャンセル
+                            </button>
+                          </div>
+                        ) : (
+                          displayWorkDate(row)
+                        )}
                       </td>
                     ) : null}
                     {index === 0 ? (
-                      <td rowSpan={merge ? group.rows.length : 1} className="is-merged is-company">
-                        {row.company_name}
+                      <td
+                        rowSpan={merge ? group.rows.length : 1}
+                        className={`is-merged is-company${
+                          canEdit && canEditKey(row, "company_name") ? " is-editable" : ""
+                        }`}
+                        onClick={() => {
+                          if (!(editing?.id === row.id && editing.key === "company_name")) {
+                            startEdit(row, "company_name");
+                          }
+                        }}
+                      >
+                        {editing?.id === row.id && editing.key === "company_name" ? (
+                          <div className="service-records-edit" onClick={(event) => event.stopPropagation()}>
+                            <input
+                              value={editing.value}
+                              onChange={(event) => setEditing({ ...editing, value: event.target.value })}
+                              autoFocus
+                            />
+                            <button type="button" onClick={() => void confirmEdit()} disabled={busy}>
+                              確定
+                            </button>
+                            <button type="button" onClick={cancelEdit}>
+                              キャンセル
+                            </button>
+                          </div>
+                        ) : (
+                          row.company_name
+                        )}
                       </td>
                     ) : null}
                     {SERVICE_RECORD_COLUMNS.slice(2).map((col) => {
-                      const editable = (SERVICE_RECORD_EDITABLE as readonly string[]).includes(col.key);
+                      const editable = canEditKey(row, col.key);
                       const active = editing?.id === row.id && editing.key === col.key;
                       const options = editable ? optionsFor(col.key as ServiceRecordEditableKey) : null;
+                      const wrap = col.key === "work_content" || col.key === "notes";
                       return (
                         <td
                           key={col.key}
-                          className={editable && canEdit ? "is-editable" : undefined}
+                          className={`${editable && canEdit ? "is-editable" : ""}${
+                            wrap ? " is-wrap" : ""
+                          }${col.key === "spass_status" ? " is-spass-cell" : ""}`}
                           onClick={() => {
                             if (!active) startEdit(row, col.key);
                           }}

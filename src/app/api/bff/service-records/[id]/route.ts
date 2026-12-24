@@ -1,12 +1,18 @@
-import { bffDbError, bffGuard, bffJson, isUuid, readJsonBody } from "@/lib/bff/guard";
+import { bffDbError, bffGuard, bffJson, isIsoDate, isUuid, readJsonBody } from "@/lib/bff/guard";
 import {
   SERVICE_RECORD_CATEGORIES,
   SERVICE_RECORD_EDITABLE,
+  SERVICE_RECORD_MANUAL_EDITABLE,
   SERVICE_RECORD_REPORTS,
   SERVICE_RECORD_SPASS,
 } from "@/lib/service-records/constants";
-import { SERVICE_RECORD_SELECT, SERVICE_RECORD_SELECT_BASE } from "@/lib/service-records/record-select";
+import {
+  SERVICE_RECORD_SELECT,
+  SERVICE_RECORD_SELECT_BASE,
+  SERVICE_RECORD_SELECT_IMPORT,
+} from "@/lib/service-records/record-select";
 import { hasManualServiceInput } from "@/lib/service-records/types";
+import { isHiddenCalendarDerivedRecord } from "@/lib/service-records/windows";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -42,14 +48,27 @@ export async function PATCH(request: Request, context: RouteContext) {
   if ((current.data as { record_status: string }).record_status === "hidden") {
     return bffJson({ error: "この実績は表示できません。" }, 400);
   }
+  if (
+    isHiddenCalendarDerivedRecord({
+      source_kind: (current.data as { source_kind?: string }).source_kind,
+      work_date: (current.data as { work_date?: string | null }).work_date,
+    })
+  ) {
+    return bffJson({ error: "この実績は表示できません。" }, 400);
+  }
   if ((current.data as { updated_at: string }).updated_at !== body.updated_at) {
     return bffJson({ error: "他の端末で更新されています。最新の内容を確認してください。" }, 409);
   }
 
+  const sourceKind = (current.data as { source_kind?: string }).source_kind ?? "";
+  const editable = sourceKind === "manual" ? SERVICE_RECORD_MANUAL_EDITABLE : SERVICE_RECORD_EDITABLE;
   const patch: Record<string, unknown> = {};
-  for (const key of SERVICE_RECORD_EDITABLE) {
+  for (const key of editable) {
     if (!(key in body)) continue;
     const value = typeof body[key] === "string" ? body[key].trim() : "";
+    if (key === "work_date" && !isIsoDate(value)) {
+      return bffJson({ error: "作業日を確認してください。" }, 400);
+    }
     if (key === "category" && !CATEGORY.has(value)) {
       return bffJson({ error: "区分を確認してください。" }, 400);
     }
@@ -61,6 +80,12 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
     patch[key] = value;
     if (key === "category") patch.category_manual = true;
+    if (key === "work_content") patch.work_content_manual = true;
+    if (key === "machine_number") patch.machine_number_manual = true;
+    if (key === "company_name") {
+      patch.site_name = value;
+      patch.customer_name = value;
+    }
   }
   if (Object.keys(patch).length === 0) {
     return bffJson({ error: "変更する項目がありません。" }, 400);
@@ -73,6 +98,18 @@ export async function PATCH(request: Request, context: RouteContext) {
     .eq("updated_at", body.updated_at)
     .select(SERVICE_RECORD_SELECT)
     .maybeSingle();
+  if (saved.error && /work_content_manual|machine_number_manual/.test(saved.error.message ?? "")) {
+    const { work_content_manual: _wc, machine_number_manual: _mn, ...withoutFlags } = patch;
+    void _wc;
+    void _mn;
+    saved = await guard.supabase
+      .from("service_records")
+      .update(withoutFlags)
+      .eq("id", id)
+      .eq("updated_at", body.updated_at)
+      .select(SERVICE_RECORD_SELECT_IMPORT)
+      .maybeSingle();
+  }
   if (saved.error && /work_date_text|source_month|import_locked/.test(saved.error.message ?? "")) {
     saved = await guard.supabase
       .from("service_records")

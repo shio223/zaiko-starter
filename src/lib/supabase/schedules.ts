@@ -78,6 +78,7 @@ type ScheduleRow = Omit<
   | "is_remaining"
   | "sales_completed"
   | "sales_none"
+  | "schedule_changed"
 > & {
   start_time: string | null;
   end_time: string | null;
@@ -86,6 +87,7 @@ type ScheduleRow = Omit<
   is_remaining?: boolean | null;
   sales_completed?: boolean | null;
   sales_none?: boolean | null;
+  schedule_changed?: boolean | null;
   series_id?: string | null;
   series_start?: string | null;
   series_end?: string | null;
@@ -98,6 +100,7 @@ type ScheduleRow = Omit<
   equipment_units?: Array<{
     unit_index?: number;
     equipment_name?: string;
+    machine_number?: string | null;
     inspection_type?: string;
     member_ids?: string[] | null;
     machine_key?: string | null;
@@ -172,12 +175,14 @@ function toSchedule(row: ScheduleRow): Schedule {
     is_remaining: remaining,
     sales_completed: salesCompleted,
     sales_none: salesNone,
+    schedule_changed: scheduleChanged,
     ...rest
   } = row;
   const equipment_units = Array.isArray(equipmentUnitsRaw)
     ? equipmentUnitsRaw.map((unit, index) => ({
         unit_index: Number(unit.unit_index ?? index + 1),
         equipment_name: String(unit.equipment_name ?? ""),
+        machine_number: String(unit.machine_number ?? ""),
         inspection_type: String(unit.inspection_type ?? ""),
         member_ids: Array.isArray(unit.member_ids)
           ? unit.member_ids.filter((id): id is string => typeof id === "string" && Boolean(id))
@@ -194,6 +199,7 @@ function toSchedule(row: ScheduleRow): Schedule {
     is_remaining: Boolean(remaining),
     sales_completed: Boolean(salesCompleted),
     sales_none: Boolean(salesNone) && !salesCompleted,
+    schedule_changed: Boolean(scheduleChanged),
     series_id: seriesId ?? null,
     series_start: seriesStart ?? null,
     series_end: seriesEnd ?? null,
@@ -506,4 +512,20 @@ export async function deleteSchedule(id: string): Promise<void> {
     method: "DELETE",
   });
   await readBffJson<{ ok: boolean }>(res);
+}
+
+/** 予定変更フラグだけを切り替える。日付・作業内容・実績は変えない。 */
+export async function setScheduleChanged(
+  id: string,
+  scheduleChanged: boolean
+): Promise<{ id: string; schedule_changed: boolean }> {
+  const res = await authedFetch(`/api/bff/schedules/${encodeURIComponent(id)}/changed`, {
+    method: "POST",
+    body: JSON.stringify({ schedule_changed: scheduleChanged }),
+  });
+  const body = await readBffJson<{ data: { id: string; schedule_changed: boolean } }>(res);
+  return {
+    id: body.data.id,
+    schedule_changed: Boolean(body.data.schedule_changed),
+  };
 }

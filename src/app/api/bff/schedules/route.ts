@@ -25,6 +25,7 @@ const DUAL_SELECT =
   CASE_OWNER_SELECT + ",equipment_name_2,inspection_type_2,equipment2_member_ids";
 const FACTORY_SELECT = DUAL_SELECT + ",is_factory_work";
 const MARK_SELECT = FACTORY_SELECT + ",is_remaining,sales_completed,sales_none";
+const CHANGED_SELECT = MARK_SELECT + ",schedule_changed";
 
 export async function GET(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -50,7 +51,12 @@ export async function GET(request: Request) {
       .order("schedule_date", { ascending: true })
       .order("start_time", { ascending: true, nullsFirst: false });
 
-  let { data, error } = await query(MARK_SELECT);
+  let { data, error } = await query(CHANGED_SELECT);
+  if (error && (error.message ?? "").includes("schedule_changed")) {
+    const withoutChanged = await query(MARK_SELECT);
+    data = withoutChanged.data;
+    error = withoutChanged.error;
+  }
   if (error && (isMissingMarkColumn(error) || (error.message ?? "").includes("sales_none"))) {
     const withoutNone = await query(FACTORY_SELECT + ",is_remaining,sales_completed");
     data = withoutNone.data;

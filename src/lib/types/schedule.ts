@@ -26,6 +26,8 @@ export type ScheduleEquipmentUnit = {
   /** 1始まり */
   unit_index: number;
   equipment_name: string;
+  /** 機械番号。任意。既存の equipment_name は機械型式として維持する */
+  machine_number?: string;
   inspection_type: string;
   /** 空配列＝予定共通の member_ids を使う */
   member_ids: string[];
@@ -74,6 +76,8 @@ export type Schedule = {
   sales_completed: boolean;
   /** 売上なし。売上完とは同時に立たない。055 適用前は false */
   sales_none: boolean;
+  /** 予定どおりに進まなかった印。059 適用前は false。日付は変えない */
+  schedule_changed?: boolean;
   /** 過去実績の表示専用チケット。予定としては保存しない */
   display_only?: boolean;
   /** 表示専用チケットの作業者名。社員マスタの担当者IDが無いときに使う */
@@ -229,7 +233,7 @@ export type ScheduleDayNote = {
 };
 
 /** 点検区分のよく使う候補（自由入力も可） */
-export const INSPECTION_TYPE_PRESETS = ["1年点検", "2年点検", "3年点検"] as const;
+export const INSPECTION_TYPE_PRESETS = ["1年点検", "2年点検", "3年点検", "納品", "巡回"] as const;
 
 type ScheduleNameFields = Pick<Schedule, "entry_type" | "customer_name" | "site_name">;
 

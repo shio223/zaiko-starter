@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { isIsoDate } from "@/lib/bff/guard";
+import { isPastScheduleDate, PAST_SCHEDULE_DATE_MESSAGE } from "@/lib/schedule/past-delete";
 import { workDatesBetween, type BusinessDayOverridesMap } from "@/lib/schedule/business-days";
 import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import {
@@ -54,6 +55,7 @@ type SaveBody = {
   equipmentUnits?: Array<{
     unit_index?: number;
     equipment_name?: string;
+    machine_number?: string;
     inspection_type?: string;
     member_ids?: string[];
     machine_key?: string;
@@ -118,6 +120,25 @@ export async function POST(request: Request) {
   const submittedUnits = body.applyEquipmentUnits
     ? normalizeEquipmentUnits(body.equipmentUnits ?? [])
     : [];
+
+  if (body.id) {
+    const current = await supabase
+      .from("schedules")
+      .select("id,schedule_date")
+      .eq("id", body.id)
+      .maybeSingle();
+    if (current.error) {
+      return NextResponse.json({ error: current.error.message }, { status: 400 });
+    }
+    if (!current.data) {
+      return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
+    }
+    const currentDate = String((current.data as { schedule_date: string }).schedule_date);
+    const nextDate = String(body.schedule.schedule_date ?? "");
+    if (isPastScheduleDate(currentDate) && nextDate && nextDate !== currentDate) {
+      return NextResponse.json({ error: PAST_SCHEDULE_DATE_MESSAGE }, { status: 400 });
+    }
+  }
 
   const loadLegacyUnits = async (ids: string[]) => {
     const map = new Map<string, SeriesDayUnit[]>();
@@ -482,7 +503,12 @@ export async function POST(request: Request) {
         const reusable =
           sameDayRow && !used.has(sameDayRow.id)
             ? sameDayRow
-            : existing.find((row) => !used.has(row.id) && !dates.includes(row.schedule_date));
+            : existing.find(
+                (row) =>
+                  !used.has(row.id) &&
+                  !dates.includes(row.schedule_date) &&
+                  !isPastScheduleDate(row.schedule_date)
+              );
         const keepsAssignees = Boolean(reusable && reusable.schedule_date === date);
         const anchor = Boolean(body.id && reusable && reusable.id === body.id && keepsAssignees);
         const memberIds = assigneesForSeriesDay({
@@ -552,12 +578,20 @@ export async function POST(request: Request) {
       throw error;
     }
 
-    const stale = existing.filter((row) => !used.has(row.id)).map((row) => row.id);
+    const staleRows = existing.filter((row) => !used.has(row.id));
+    const stale = staleRows.filter((row) => !isPastScheduleDate(row.schedule_date)).map((row) => row.id);
+    const keptPast = staleRows.filter((row) => isPastScheduleDate(row.schedule_date));
     if (stale.length > 0) {
       const removed = await supabase.from("schedules").delete().in("id", stale);
       if (removed.error) {
         return NextResponse.json({ error: removed.error.message }, { status: 400 });
       }
+    }
+    if (keptPast.length > 0) {
+      for (const row of keptPast) {
+        saved.push({ id: row.id, date: row.schedule_date });
+      }
+      saved.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     }
 
     await finalizeSeries(saved);

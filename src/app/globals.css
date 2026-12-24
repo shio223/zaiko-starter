@@ -3157,9 +3157,13 @@ body.inventory-scroll-lock {
 
 .service-records-page {
   min-height: 100vh;
+  height: 100vh;
   background: #f8fafc;
   color: #0f172a;
-  padding: 12px;
+  padding: 4px 6px 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
 }
 
 .service-records-header {
@@ -3167,13 +3171,13 @@ body.inventory-scroll-lock {
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
 .service-records-header h1 {
-  margin: 4px 0 0;
-  font-size: 28px;
+  margin: 2px 0 0;
+  font-size: 22px;
 }
 
 .service-records-back {
@@ -3216,9 +3220,58 @@ body.inventory-scroll-lock {
   font-weight: bold;
 }
 
+.service-records-manual {
+  margin-bottom: 6px;
+  border: 1px solid #94a3b8;
+  background: #fff;
+  padding: 8px;
+}
+
+.service-records-manual-title {
+  margin: 0 0 8px;
+  font-weight: bold;
+}
+
+.service-records-manual-grid {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.service-records-manual-grid label {
+  width: 25%;
+  box-sizing: border-box;
+  padding: 0 6px 8px 0;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.service-records-manual-grid input,
+.service-records-manual-grid select {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  margin-top: 2px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  font-weight: normal;
+}
+
+.service-records-manual-actions button {
+  min-height: 36px;
+  margin-right: 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  background: #e2e8f0;
+  padding: 4px 12px;
+  font-weight: bold;
+}
+
 .service-records-scroll {
   overflow: auto;
-  max-height: calc(100vh - 140px);
+  flex: 1 1 auto;
+  min-height: 0;
   border: 1px solid #94a3b8;
   background: #fff;
 }
@@ -3226,18 +3279,25 @@ body.inventory-scroll-lock {
 .service-records-table {
   border-collapse: separate;
   border-spacing: 0;
-  min-width: 1480px;
   width: 100%;
+  min-width: 1480px;
+  table-layout: auto;
 }
 
 .service-records-table th,
 .service-records-table td {
   border-right: 1px solid #cbd5e1;
   border-bottom: 1px solid #cbd5e1;
-  padding: 6px 8px;
+  padding: 4px 6px;
   vertical-align: middle;
   background: #fff;
   white-space: nowrap;
+}
+
+.service-records-table td.is-wrap {
+  white-space: normal;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
 }
 
 .service-records-table thead th {
@@ -3248,15 +3308,59 @@ body.inventory-scroll-lock {
   font-weight: bold;
 }
 
+.service-records-table thead th.is-input-header {
+  color: #15803d;
+}
+
 .service-records-table thead tr:nth-child(2) th {
-  top: 34px;
+  top: 32px;
   z-index: 2;
 }
 
 .service-records-table thead input {
   width: 100%;
-  min-width: 72px;
+  min-width: 48px;
   box-sizing: border-box;
+}
+
+@media (min-width: 1100px) {
+  .service-records-table {
+    min-width: 0;
+    table-layout: fixed;
+  }
+
+  .service-records-table .col-date { width: 7%; }
+  .service-records-table .col-company { width: 12%; }
+  .service-records-table .col-equipment { width: 9%; }
+  .service-records-table .col-machine { width: 7%; }
+  .service-records-table .col-category { width: 6%; }
+  .service-records-table .col-work { width: 14%; }
+  .service-records-table .col-hours { width: 6%; }
+  .service-records-table .col-contact { width: 7%; }
+  .service-records-table .col-workers { width: 8%; }
+  .service-records-table .col-report { width: 8%; }
+  .service-records-table .col-spass { width: 5%; }
+  .service-records-table .col-slip { width: 6%; }
+  .service-records-table .col-notes { width: 5%; }
+
+  .service-records-table th,
+  .service-records-table td {
+    white-space: normal;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+  }
+}
+
+@media (max-width: 1099px) {
+  .service-records-manual-grid label {
+    width: 50%;
+  }
+}
+
+@media (max-width: 640px) {
+  .service-records-manual-grid label {
+    width: 100%;
+  }
 }
 
 .service-records-table td.is-editable {
@@ -3277,7 +3381,19 @@ body.inventory-scroll-lock {
   border-top: 2px solid #334155;
 }
 
+.service-records-table tr.is-trial td:not(.is-merged) {
+  background: #dcfce7;
+}
+
 .service-records-table tr.is-spass td:not(.is-merged) {
+  background: #fce7f3;
+}
+
+.service-records-table tr.is-trial.is-spass td:not(.is-merged) {
+  background: #dcfce7;
+}
+
+.service-records-table tr.is-trial.is-spass td.is-spass-cell {
   background: #fce7f3;
 }
 
