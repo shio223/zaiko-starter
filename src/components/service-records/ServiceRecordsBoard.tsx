@@ -17,7 +17,7 @@ import {
   type ServiceRecordColumnKey,
   type ServiceRecordEditableKey,
 } from "@/lib/service-records/constants";
-import { displayWorkDate, isPastServiceRecordDate } from "@/lib/service-records/display";
+import { displayWorkDate, isFutureServiceRecordDate } from "@/lib/service-records/display";
 import { groupServiceRecords, rowMatchesFilters, rowMatchesSearch } from "@/lib/service-records/group";
 import { serviceRecordsToCsv, serviceRecordsToExcelXml } from "@/lib/service-records/export";
 import type { ServiceRecord } from "@/lib/service-records/types";
@@ -756,12 +756,12 @@ export function ServiceRecordsBoard() {
                 const merge = group.rows.length > 1;
                 const pink = row.spass_status === "確定";
                 const trial = isServiceRecordTrialOrClaim(row.category);
-                const past = isPastServiceRecordDate(row, today);
+                const future = isFutureServiceRecordDate(row, today);
                 return (
                   <tr
                     key={row.id}
-                    className={`${trial ? "is-trial" : ""}${pink ? " is-spass" : ""}${
-                      past ? " is-past" : ""
+                    className={`${trial ? "is-trial" : ""}${
+                      future ? " is-future" : ""
                     }${row.record_status === "deleted" ? " is-deleted" : ""}${
                       index === 0 ? " is-group-start" : ""
                     }${selectedId === row.id ? " is-selected" : ""}`}
@@ -795,7 +795,9 @@ export function ServiceRecordsBoard() {
                           key={col.key}
                           className={`${editable && canEdit ? "is-editable" : ""}${
                             wrap ? " is-wrap" : ""
-                          }${col.key === "spass_status" ? " is-spass-cell" : ""}`}
+                          }${col.key === "spass_status" ? " is-spass-cell" : ""}${
+                            col.key === "spass_status" && pink ? " is-spass-confirmed" : ""
+                          }`}
                           onClick={() => startEdit(row, col.key)}
                         >
                           {String(row[col.key] ?? "")}

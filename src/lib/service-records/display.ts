@@ -39,16 +39,16 @@ export function sortWorkDate(
   return row.work_date ?? row.source_month ?? "";
 }
 
-/** 日本時間の昨日以前なら true。複数日は最終日で判定する。日付未確定は false。 */
-export function isPastServiceRecordDate(
+/** 日本時間の明日以降なら true。複数日は最終日で判定する。日付未確定は false。 */
+export function isFutureServiceRecordDate(
   row: Pick<ServiceRecord, "work_date" | "work_date_text" | "source_month">,
   today: string
 ): boolean {
   const confirmed = confirmedWorkDate(row);
-  if (confirmed) return confirmed < today;
+  if (confirmed) return confirmed > today;
   const range = clearWorkDateRange(row);
   if (!range || range.length === 0) return false;
-  return range[range.length - 1] < today;
+  return range[range.length - 1] > today;
 }
 
 export function recordMonthKey(

@@ -3447,8 +3447,8 @@ body.inventory-scroll-lock {
   border-top: 2px solid #334155;
 }
 
-.service-records-table tr.is-past td,
-.service-records-table tr.is-past td.is-merged {
+.service-records-table tr.is-future td,
+.service-records-table tr.is-future td.is-merged {
   background: #e5e7eb;
 }
 
@@ -3456,21 +3456,12 @@ body.inventory-scroll-lock {
   background: #dcfce7;
 }
 
-.service-records-table tr.is-spass td:not(.is-merged) {
-  background: #fce7f3;
-}
-
-.service-records-table tr.is-trial.is-spass td:not(.is-merged) {
-  background: #dcfce7;
-}
-
-.service-records-table tr.is-trial.is-spass td.is-spass-cell {
-  background: #fce7f3;
-}
-
-.service-records-table tr.is-past.is-trial td.is-merged,
-.service-records-table tr.is-past.is-spass td.is-merged {
+.service-records-table tr.is-future.is-trial td.is-merged {
   background: #fff;
+}
+
+.service-records-table tr td.is-spass-cell.is-spass-confirmed {
+  background: #fce7f3;
 }
 
 .service-records-table tr.is-deleted td {
