@@ -87,6 +87,21 @@ function canEditKey(row: ServiceRecord, key: ServiceRecordColumnKey): boolean {
   return (SERVICE_RECORD_EDITABLE as readonly string[]).includes(key);
 }
 
+function columnLabel(key: ServiceRecordEditableKey): string {
+  return SERVICE_RECORD_COLUMNS.find((col) => col.key === key)?.label ?? key;
+}
+
+function machineInfo(row: ServiceRecord): string {
+  const name = (row.equipment_name ?? "").trim();
+  const number = (row.machine_number ?? "").trim();
+  if (name && number) return `${name} ${number}`;
+  return name || number || "機械なし";
+}
+
+function isLongTextKey(key: ServiceRecordEditableKey): boolean {
+  return key === "notes" || key === "work_content";
+}
+
 /** 日本時間の午前0時を越えたら「今日」を更新する */
 function useTokyoToday(): string {
   const [today, setToday] = useState(todayDateKey);
@@ -128,6 +143,8 @@ export function ServiceRecordsBoard() {
   );
   const editingRef = useRef(editing);
   editingRef.current = editing;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const editInputRef = useRef<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null>(null);
   const [busy, setBusy] = useState(false);
   const savingRef = useRef(false);
   const [manualDraft, setManualDraft] = useState<ManualDraft | null>(null);
@@ -202,13 +219,18 @@ export function ServiceRecordsBoard() {
     setEditing({ id: row.id, key: key as ServiceRecordEditableKey, value: String(row[key] ?? "") });
   };
 
-  const cancelEdit = () => setEditing(null);
+  const cancelEdit = () => {
+    if (busy) return;
+    setEditing(null);
+  };
 
   const confirmEdit = async () => {
     if (!editing) return;
     const row = rows.find((item) => item.id === editing.id);
     if (!row) return;
     if (savingRef.current) return;
+    const scrollTop = scrollRef.current?.scrollTop ?? 0;
+    const scrollLeft = scrollRef.current?.scrollLeft ?? 0;
     savingRef.current = true;
     setBusy(true);
     setError(null);
@@ -224,11 +246,33 @@ export function ServiceRecordsBoard() {
       }
       setRows((current) => current.map((item) => (item.id === body.data?.id ? body.data : item)));
       setEditing(null);
+      window.requestAnimationFrame(() => {
+        if (!scrollRef.current) return;
+        scrollRef.current.scrollTop = scrollTop;
+        scrollRef.current.scrollLeft = scrollLeft;
+      });
     } finally {
       savingRef.current = false;
       setBusy(false);
     }
   };
+
+  const editingId = editing?.id ?? null;
+  const editingKey = editing?.key ?? null;
+  useEffect(() => {
+    if (!editingId || !editingKey) return;
+    const timer = window.setTimeout(() => {
+      editInputRef.current?.focus();
+    }, 0);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) setEditing(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [editingId, editingKey, busy]);
 
   const openManual = () => {
     if (!canEdit || busy) return;
@@ -530,6 +574,76 @@ export function ServiceRecordsBoard() {
         </div>
       ) : null}
 
+      {editing ? (
+        <div
+          className="service-records-edit-overlay"
+          role="presentation"
+          onClick={() => cancelEdit()}
+        >
+          <div
+            className="service-records-edit-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${columnLabel(editing.key)}を編集`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <p className="service-records-edit-title">{columnLabel(editing.key)}</p>
+            {(() => {
+              const row = rows.find((item) => item.id === editing.id);
+              if (!row) return null;
+              return (
+                <p className="service-records-edit-meta">
+                  {displayWorkDate(row) || "日付なし"} ／ {row.company_name || "お客様名なし"} ／{" "}
+                  {machineInfo(row)}
+                </p>
+              );
+            })()}
+            {optionsFor(editing.key) ? (
+              <select
+                ref={(node) => {
+                  editInputRef.current = node;
+                }}
+                value={editing.value}
+                onChange={(event) => setEditing({ ...editing, value: event.target.value })}
+              >
+                <option value="">（未選択）</option>
+                {optionsFor(editing.key)?.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+            ) : isLongTextKey(editing.key) ? (
+              <textarea
+                ref={(node) => {
+                  editInputRef.current = node;
+                }}
+                value={editing.value}
+                rows={5}
+                onChange={(event) => setEditing({ ...editing, value: event.target.value })}
+              />
+            ) : (
+              <input
+                ref={(node) => {
+                  editInputRef.current = node;
+                }}
+                type={editing.key === "work_date" ? "date" : "text"}
+                value={editing.value}
+                onChange={(event) => setEditing({ ...editing, value: event.target.value })}
+              />
+            )}
+            <div className="service-records-edit-actions">
+              <button type="button" onClick={() => void confirmEdit()} disabled={busy}>
+                確定
+              </button>
+              <button type="button" onClick={cancelEdit} disabled={busy}>
+                キャンセル
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {manualDraft ? (
         <section className="service-records-manual" aria-label="手動追加">
           <p className="service-records-manual-title">手動追加（カレンダーに紐づかない実績）</p>
@@ -590,7 +704,7 @@ export function ServiceRecordsBoard() {
         </section>
       ) : null}
 
-      <div className="service-records-scroll">
+      <div className="service-records-scroll" ref={scrollRef}>
         <table className="service-records-table">
           <colgroup>
             <col className="col-date" />
@@ -657,30 +771,9 @@ export function ServiceRecordsBoard() {
                       <td
                         rowSpan={merge ? group.rows.length : 1}
                         className={`is-merged${canEdit && canEditKey(row, "work_date") ? " is-editable" : ""}`}
-                        onClick={() => {
-                          if (!(editing?.id === row.id && editing.key === "work_date")) {
-                            startEdit(row, "work_date");
-                          }
-                        }}
+                        onClick={() => startEdit(row, "work_date")}
                       >
-                        {editing?.id === row.id && editing.key === "work_date" ? (
-                          <div className="service-records-edit" onClick={(event) => event.stopPropagation()}>
-                            <input
-                              type="date"
-                              value={editing.value}
-                              onChange={(event) => setEditing({ ...editing, value: event.target.value })}
-                              autoFocus
-                            />
-                            <button type="button" onClick={() => void confirmEdit()} disabled={busy}>
-                              確定
-                            </button>
-                            <button type="button" onClick={cancelEdit}>
-                              キャンセル
-                            </button>
-                          </div>
-                        ) : (
-                          displayWorkDate(row)
-                        )}
+                        {displayWorkDate(row)}
                       </td>
                     ) : null}
                     {index === 0 ? (
@@ -689,35 +782,13 @@ export function ServiceRecordsBoard() {
                         className={`is-merged is-company${
                           canEdit && canEditKey(row, "company_name") ? " is-editable" : ""
                         }`}
-                        onClick={() => {
-                          if (!(editing?.id === row.id && editing.key === "company_name")) {
-                            startEdit(row, "company_name");
-                          }
-                        }}
+                        onClick={() => startEdit(row, "company_name")}
                       >
-                        {editing?.id === row.id && editing.key === "company_name" ? (
-                          <div className="service-records-edit" onClick={(event) => event.stopPropagation()}>
-                            <input
-                              value={editing.value}
-                              onChange={(event) => setEditing({ ...editing, value: event.target.value })}
-                              autoFocus
-                            />
-                            <button type="button" onClick={() => void confirmEdit()} disabled={busy}>
-                              確定
-                            </button>
-                            <button type="button" onClick={cancelEdit}>
-                              キャンセル
-                            </button>
-                          </div>
-                        ) : (
-                          row.company_name
-                        )}
+                        {row.company_name}
                       </td>
                     ) : null}
                     {SERVICE_RECORD_COLUMNS.slice(2).map((col) => {
                       const editable = canEditKey(row, col.key);
-                      const active = editing?.id === row.id && editing.key === col.key;
-                      const options = editable ? optionsFor(col.key as ServiceRecordEditableKey) : null;
                       const wrap = col.key === "work_content" || col.key === "notes";
                       return (
                         <td
@@ -725,45 +796,9 @@ export function ServiceRecordsBoard() {
                           className={`${editable && canEdit ? "is-editable" : ""}${
                             wrap ? " is-wrap" : ""
                           }${col.key === "spass_status" ? " is-spass-cell" : ""}`}
-                          onClick={() => {
-                            if (!active) startEdit(row, col.key);
-                          }}
+                          onClick={() => startEdit(row, col.key)}
                         >
-                          {active ? (
-                            <div className="service-records-edit" onClick={(event) => event.stopPropagation()}>
-                              {options ? (
-                                <select
-                                  value={editing.value}
-                                  onChange={(event) =>
-                                    setEditing({ ...editing, value: event.target.value })
-                                  }
-                                >
-                                  <option value="">（未選択）</option>
-                                  {options.map((option) => (
-                                    <option key={option} value={option}>
-                                      {option}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                <input
-                                  value={editing.value}
-                                  onChange={(event) =>
-                                    setEditing({ ...editing, value: event.target.value })
-                                  }
-                                  autoFocus
-                                />
-                              )}
-                              <button type="button" onClick={() => void confirmEdit()} disabled={busy}>
-                                確定
-                              </button>
-                              <button type="button" onClick={cancelEdit}>
-                                キャンセル
-                              </button>
-                            </div>
-                          ) : (
-                            String(row[col.key] ?? "")
-                          )}
+                          {String(row[col.key] ?? "")}
                         </td>
                       );
                     })}

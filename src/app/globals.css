@@ -3194,10 +3194,7 @@ body.inventory-scroll-lock {
 }
 
 .service-records-toolbar button,
-.service-records-toolbar input,
-.service-records-edit button,
-.service-records-edit input,
-.service-records-edit select {
+.service-records-toolbar input {
   min-height: 36px;
   border: 1px solid #94a3b8;
   border-radius: 6px;
@@ -3481,14 +3478,84 @@ body.inventory-scroll-lock {
   text-decoration: line-through;
 }
 
-.service-records-edit {
+.service-records-edit-overlay {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 50;
+  width: 100%;
+  height: 100%;
+  background: rgba(15, 23, 42, 0.4);
+  display: -webkit-flex;
   display: flex;
-  gap: 4px;
+  -webkit-align-items: center;
   align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  padding: 12px;
+  box-sizing: border-box;
 }
 
-.service-records-edit input,
-.service-records-edit select {
-  min-width: 120px;
+.service-records-edit-dialog {
+  width: 100%;
+  max-width: 480px;
+  max-height: 90%;
+  overflow: auto;
+  background: #fff;
+  border: 2px solid #94a3b8;
+  border-radius: 8px;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.service-records-edit-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.service-records-edit-meta {
+  margin: 0 0 12px;
+  color: #334155;
+  font-size: 14px;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.service-records-edit-dialog input,
+.service-records-edit-dialog select,
+.service-records-edit-dialog textarea {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  background: #fff;
+  padding: 8px;
+  font-size: 16px;
+  box-sizing: border-box;
+}
+
+.service-records-edit-dialog textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+
+.service-records-edit-actions {
+  margin-top: 12px;
+}
+
+.service-records-edit-actions button {
+  min-height: 36px;
+  min-width: 96px;
+  margin-right: 8px;
+  margin-bottom: 0;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  background: #e2e8f0;
+  padding: 4px 12px;
+  font-size: 14px;
+  font-weight: bold;
+  white-space: nowrap;
 }
 
