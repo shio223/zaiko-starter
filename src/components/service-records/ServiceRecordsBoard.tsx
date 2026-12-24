@@ -17,11 +17,11 @@ import {
   type ServiceRecordColumnKey,
   type ServiceRecordEditableKey,
 } from "@/lib/service-records/constants";
-import { displayWorkDate } from "@/lib/service-records/display";
+import { displayWorkDate, isPastServiceRecordDate } from "@/lib/service-records/display";
 import { groupServiceRecords, rowMatchesFilters, rowMatchesSearch } from "@/lib/service-records/group";
 import { serviceRecordsToCsv, serviceRecordsToExcelXml } from "@/lib/service-records/export";
 import type { ServiceRecord } from "@/lib/service-records/types";
-import { todayDateKey } from "@/lib/utils/schedule-date";
+import { addDays, todayDateKey } from "@/lib/utils/schedule-date";
 
 type ManualDraft = Record<(typeof SERVICE_RECORD_COLUMNS)[number]["key"], string>;
 
@@ -86,6 +86,33 @@ function canEditKey(row: ServiceRecord, key: ServiceRecordColumnKey): boolean {
   return (SERVICE_RECORD_EDITABLE as readonly string[]).includes(key);
 }
 
+/** 日本時間の午前0時を越えたら「今日」を更新する */
+function useTokyoToday(): string {
+  const [today, setToday] = useState(todayDateKey);
+  useEffect(() => {
+    let timer = 0;
+    const arm = () => {
+      const nextKey = addDays(todayDateKey(), 1);
+      const nextMidnight = new Date(`${nextKey}T00:00:00+09:00`).getTime();
+      const wait = Math.max(1000, nextMidnight - Date.now() + 500);
+      timer = window.setTimeout(() => {
+        setToday(todayDateKey());
+        arm();
+      }, wait);
+    };
+    arm();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setToday(todayDateKey());
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  return today;
+}
+
 export function ServiceRecordsBoard() {
   const { scheduleDisplay } = useAuthLock();
   const [month, setMonth] = useState(currentMonth);
@@ -103,6 +130,7 @@ export function ServiceRecordsBoard() {
   const [busy, setBusy] = useState(false);
   const savingRef = useRef(false);
   const [manualDraft, setManualDraft] = useState<ManualDraft | null>(null);
+  const today = useTokyoToday();
 
   const load = useCallback(async (silent: boolean) => {
     if (!silent) setError(null);
@@ -422,12 +450,15 @@ export function ServiceRecordsBoard() {
                 const merge = group.rows.length > 1;
                 const pink = row.spass_status === "確定";
                 const trial = isServiceRecordTrialOrClaim(row.category);
+                const past = isPastServiceRecordDate(row, today);
                 return (
                   <tr
                     key={row.id}
                     className={`${trial ? "is-trial" : ""}${pink ? " is-spass" : ""}${
-                      row.record_status === "deleted" ? " is-deleted" : ""
-                    }${index === 0 ? " is-group-start" : ""}`}
+                      past ? " is-past" : ""
+                    }${row.record_status === "deleted" ? " is-deleted" : ""}${
+                      index === 0 ? " is-group-start" : ""
+                    }`}
                   >
                     {index === 0 ? (
                       <td

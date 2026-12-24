@@ -3381,6 +3381,11 @@ body.inventory-scroll-lock {
   border-top: 2px solid #334155;
 }
 
+.service-records-table tr.is-past td,
+.service-records-table tr.is-past td.is-merged {
+  background: #e5e7eb;
+}
+
 .service-records-table tr.is-trial td:not(.is-merged) {
   background: #dcfce7;
 }
@@ -3395,6 +3400,11 @@ body.inventory-scroll-lock {
 
 .service-records-table tr.is-trial.is-spass td.is-spass-cell {
   background: #fce7f3;
+}
+
+.service-records-table tr.is-past.is-trial td.is-merged,
+.service-records-table tr.is-past.is-spass td.is-merged {
+  background: #fff;
 }
 
 .service-records-table tr.is-deleted td {
