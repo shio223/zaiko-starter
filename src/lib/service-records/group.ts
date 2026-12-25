@@ -84,6 +84,7 @@ export function rowMatchesSearch(row: ServiceRecord, query: string): boolean {
     row.company_name,
     row.equipment_name,
     row.machine_number,
+    row.facility_name,
     row.category,
     row.work_content,
     row.work_hours,

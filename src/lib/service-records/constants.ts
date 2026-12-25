@@ -30,6 +30,7 @@ export const SERVICE_RECORD_COLUMNS = [
   { key: "company_name", label: "出頭先・お客様名" },
   { key: "equipment_name", label: "機械型式" },
   { key: "machine_number", label: "機械番号" },
+  { key: "facility_name", label: "設備名" },
   { key: "category", label: "区分" },
   { key: "work_content", label: "作業内容" },
   { key: "work_hours", label: "稼働時間" },

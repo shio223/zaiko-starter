@@ -3,17 +3,26 @@ import type { ServiceRecord } from "@/lib/service-records/types";
 import { isHiddenCalendarDerivedRecord } from "@/lib/service-records/windows";
 
 export const SERVICE_RECORD_SELECT =
-  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,category,category_manual,work_content,work_content_manual,machine_number_manual,work_hours,customer_contact,workers,workers_manual,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
+  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,facility_name,category,category_manual,work_content,work_content_manual,machine_number_manual,work_hours,customer_contact,workers,workers_manual,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
 
 export const SERVICE_RECORD_SELECT_IMPORT =
-  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,category,category_manual,work_content,work_hours,customer_contact,workers,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
+  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,facility_name,category,category_manual,work_content,work_hours,customer_contact,workers,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
 
 export const SERVICE_RECORD_SELECT_BASE =
-  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,category,category_manual,work_content,work_hours,customer_contact,workers,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at";
+  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,facility_name,category,category_manual,work_content,work_hours,customer_contact,workers,report_status,spass_status,slip_number,notes,unit_index,record_status,updated_at";
 
 function missingImportColumns(error: { message?: string; code?: string } | null): boolean {
   if (!error) return false;
   return /work_date_text|source_month|import_locked|source_file/.test(error.message ?? "");
+}
+
+function withoutFacilityName(columns: string): string {
+  return columns.replace(",facility_name", "");
+}
+
+function missingFacilityName(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  return /facility_name/.test(error.message ?? "");
 }
 
 function missingManualFlags(error: { message?: string; code?: string } | null): boolean {
@@ -22,7 +31,9 @@ function missingManualFlags(error: { message?: string; code?: string } | null): 
 }
 
 export function visibleServiceRecords(rows: ServiceRecord[]): ServiceRecord[] {
-  return rows.filter((row) => !isHiddenCalendarDerivedRecord(row));
+  return rows
+    .filter((row) => !isHiddenCalendarDerivedRecord(row))
+    .map((row) => ({ ...row, facility_name: row.facility_name ?? "" }));
 }
 
 export async function loadServiceRecordsForMonth(
@@ -41,11 +52,17 @@ export async function loadServiceRecordsForMonth(
       .order("unit_index", { ascending: true });
 
   let dated = await loadDated(SERVICE_RECORD_SELECT);
+  if (dated.error && missingFacilityName(dated.error)) {
+    dated = await loadDated(withoutFacilityName(SERVICE_RECORD_SELECT));
+  }
   if (dated.error && missingManualFlags(dated.error)) {
     dated = await loadDated(SERVICE_RECORD_SELECT_IMPORT);
   }
+  if (dated.error && missingFacilityName(dated.error)) {
+    dated = await loadDated(withoutFacilityName(SERVICE_RECORD_SELECT_IMPORT));
+  }
   if (dated.error && missingImportColumns(dated.error)) {
-    const fallback = await supabase
+    const fallbackFirst = await supabase
       .from("service_records")
       .select(SERVICE_RECORD_SELECT_BASE)
       .gte("work_date", range.from)
@@ -53,9 +70,23 @@ export async function loadServiceRecordsForMonth(
       .in("record_status", ["active", "deleted"])
       .order("work_date", { ascending: true })
       .order("unit_index", { ascending: true });
+    let fallbackData: unknown = fallbackFirst.data;
+    let fallbackError = fallbackFirst.error;
+    if (fallbackError && missingFacilityName(fallbackError)) {
+      const fallbackFacility = await supabase
+        .from("service_records")
+        .select(withoutFacilityName(SERVICE_RECORD_SELECT_BASE))
+        .gte("work_date", range.from)
+        .lte("work_date", range.to)
+        .in("record_status", ["active", "deleted"])
+        .order("work_date", { ascending: true })
+        .order("unit_index", { ascending: true });
+      fallbackData = fallbackFacility.data;
+      fallbackError = fallbackFacility.error;
+    }
     return {
-      data: visibleServiceRecords((fallback.data ?? []) as unknown as ServiceRecord[]),
-      error: fallback.error,
+      data: visibleServiceRecords((fallbackData ?? []) as unknown as ServiceRecord[]),
+      error: fallbackError,
     };
   }
   if (dated.error) return { data: [], error: dated.error };
@@ -70,8 +101,14 @@ export async function loadServiceRecordsForMonth(
       .order("source_row", { ascending: true });
 
   let undated = await loadUndated(SERVICE_RECORD_SELECT);
+  if (undated.error && missingFacilityName(undated.error)) {
+    undated = await loadUndated(withoutFacilityName(SERVICE_RECORD_SELECT));
+  }
   if (undated.error && missingManualFlags(undated.error)) {
     undated = await loadUndated(SERVICE_RECORD_SELECT_IMPORT);
+  }
+  if (undated.error && missingFacilityName(undated.error)) {
+    undated = await loadUndated(withoutFacilityName(SERVICE_RECORD_SELECT_IMPORT));
   }
   if (undated.error && missingImportColumns(undated.error)) {
     return { data: visibleServiceRecords((dated.data ?? []) as unknown as ServiceRecord[]), error: null };

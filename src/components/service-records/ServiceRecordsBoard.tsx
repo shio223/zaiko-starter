@@ -67,6 +67,7 @@ function emptyManualDraft(month: string): ManualDraft {
     company_name: "",
     equipment_name: "",
     machine_number: "",
+    facility_name: "",
     category: "",
     work_content: "",
     work_hours: "",
@@ -653,7 +654,9 @@ export function ServiceRecordsBoard() {
               return (
                 <label key={col.key}>
                   <span>{col.label}</span>
-                  {col.key === "work_date" ? (
+                  {col.key === "facility_name" ? (
+                    <input value="" disabled readOnly />
+                  ) : col.key === "work_date" ? (
                     <input
                       type="date"
                       value={manualDraft.work_date}
@@ -711,6 +714,7 @@ export function ServiceRecordsBoard() {
             <col className="col-company" />
             <col className="col-equipment" />
             <col className="col-machine" />
+            <col className="col-facility" />
             <col className="col-category" />
             <col className="col-work" />
             <col className="col-hours" />

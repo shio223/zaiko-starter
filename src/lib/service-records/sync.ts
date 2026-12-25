@@ -13,6 +13,7 @@ type UnitRow = {
   unit_index: number;
   equipment_name: string;
   machine_number?: string;
+  facility_name?: string;
   inspection_type: string;
   member_ids: string[] | null;
 };
@@ -166,9 +167,17 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
 
   let units = await supabase
     .from("schedule_equipment_units")
-    .select("machine_key,unit_index,equipment_name,machine_number,inspection_type,member_ids")
+    .select("machine_key,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids")
     .eq("schedule_id", scheduleId)
     .order("unit_index", { ascending: true });
+  if (units.error && /facility_name/.test(units.error.message ?? "")) {
+    const fallbackFacility = await supabase
+      .from("schedule_equipment_units")
+      .select("machine_key,unit_index,equipment_name,machine_number,inspection_type,member_ids")
+      .eq("schedule_id", scheduleId)
+      .order("unit_index", { ascending: true });
+    units = fallbackFacility as typeof units;
+  }
   if (units.error && /machine_number/.test(units.error.message ?? "")) {
     const fallbackUnits = await supabase
       .from("schedule_equipment_units")
@@ -233,13 +242,14 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
       site_name: row.site_name ?? "",
       company_name: company,
       equipment_name: unit.equipment_name ?? "",
+      facility_name: (unit.facility_name ?? "").trim(),
       unit_index: unit.unit_index,
       record_status: "active",
     };
     if (!current || !current.workers_manual) snapshot.workers = workers;
     if (!current) {
       const category = categoryFromVisitKind(visitKind) || categoryFromWorkContent(workContent);
-      const inserted = await supabase.from("service_records").insert({
+      const insertPayload: Record<string, unknown> = {
         source_kind: "visit",
         schedule_id: scheduleId,
         machine_key: unit.machine_key,
@@ -247,8 +257,16 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
         work_content: workContent,
         machine_number: (unit.machine_number ?? "").trim(),
         ...snapshot,
-      });
-      if (inserted.error) throw new Error(inserted.error.message);
+      };
+      const inserted = await supabase.from("service_records").insert(insertPayload);
+      if (inserted.error && /facility_name/.test(inserted.error.message ?? "")) {
+        const { facility_name: _facility, ...withoutFacility } = insertPayload;
+        void _facility;
+        const retry = await supabase.from("service_records").insert(withoutFacility);
+        if (retry.error) throw new Error(retry.error.message);
+      } else if (inserted.error) {
+        throw new Error(inserted.error.message);
+      }
       continue;
     }
     if (current.record_status === "hidden" || current.record_status === "deleted") {
@@ -264,7 +282,12 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
       const category = categoryFromVisitKind(visitKind) || categoryFromWorkContent(workContent);
       if (category) snapshot.category = category;
     }
-    const updated = await supabase.from("service_records").update(snapshot).eq("id", current.id);
+    let updated = await supabase.from("service_records").update(snapshot).eq("id", current.id);
+    if (updated.error && /facility_name/.test(updated.error.message ?? "")) {
+      const { facility_name: _facility, ...withoutFacility } = snapshot;
+      void _facility;
+      updated = await supabase.from("service_records").update(withoutFacility).eq("id", current.id);
+    }
     if (updated.error) throw new Error(updated.error.message);
   }
 

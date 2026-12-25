@@ -107,6 +107,13 @@ export async function POST(request: Request) {
       .select(SERVICE_RECORD_SELECT_BASE)
       .maybeSingle();
   }
+  if (inserted.error && /facility_name/.test(inserted.error.message ?? "")) {
+    inserted = await guard.supabase
+      .from("service_records")
+      .insert(payload)
+      .select(SERVICE_RECORD_SELECT.replace(",facility_name", ""))
+      .maybeSingle();
+  }
   if (inserted.error) return bffDbError(inserted.error);
   return bffJson({ data: inserted.data });
 }

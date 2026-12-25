@@ -23,6 +23,7 @@ export type ServiceRecord = {
   company_name: string;
   equipment_name: string;
   machine_number: string;
+  facility_name: string;
   category: string;
   category_manual: boolean;
   work_content: string;

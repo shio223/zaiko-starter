@@ -151,6 +151,15 @@ export async function PATCH(request: Request, context: RouteContext) {
       .select(SERVICE_RECORD_SELECT_BASE)
       .maybeSingle();
   }
+  if (saved.error && /facility_name/.test(saved.error.message ?? "")) {
+    saved = await guard.supabase
+      .from("service_records")
+      .update(patch)
+      .eq("id", id)
+      .eq("updated_at", body.updated_at)
+      .select(SERVICE_RECORD_SELECT.replace(",facility_name", ""))
+      .maybeSingle();
+  }
   if (saved.error) return bffDbError(saved.error);
   if (!saved.data) {
     return bffJson({ error: "他の端末で更新されています。最新の内容を確認してください。" }, 409);

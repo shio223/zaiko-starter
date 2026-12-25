@@ -3396,18 +3396,19 @@ body.inventory-scroll-lock {
   }
 
   .service-records-table .col-date { width: 7%; }
-  .service-records-table .col-company { width: 12%; }
-  .service-records-table .col-equipment { width: 9%; }
-  .service-records-table .col-machine { width: 7%; }
+  .service-records-table .col-company { width: 11%; }
+  .service-records-table .col-equipment { width: 8%; }
+  .service-records-table .col-machine { width: 6%; }
+  .service-records-table .col-facility { width: 8%; }
   .service-records-table .col-category { width: 6%; }
-  .service-records-table .col-work { width: 14%; }
-  .service-records-table .col-hours { width: 6%; }
-  .service-records-table .col-contact { width: 7%; }
+  .service-records-table .col-work { width: 13%; }
+  .service-records-table .col-hours { width: 5%; }
+  .service-records-table .col-contact { width: 6%; }
   .service-records-table .col-workers { width: 8%; }
-  .service-records-table .col-report { width: 8%; }
+  .service-records-table .col-report { width: 7%; }
   .service-records-table .col-spass { width: 5%; }
   .service-records-table .col-slip { width: 6%; }
-  .service-records-table .col-notes { width: 5%; }
+  .service-records-table .col-notes { width: 4%; }
 
   .service-records-table th,
   .service-records-table td {
