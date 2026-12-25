@@ -12,7 +12,12 @@ import {
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
 
-export type BffGuardOk = { ok: true; supabase: SupabaseClient; userId: string };
+export type BffGuardOk = {
+  ok: true;
+  supabase: SupabaseClient;
+  userId: string;
+  request: Request;
+};
 export type BffGuardFail = { ok: false; response: NextResponse };
 
 const NO_STORE = { "Cache-Control": "no-store" } as const;
@@ -29,7 +34,7 @@ export async function bffGuard(request: Request): Promise<BffGuardOk | BffGuardF
       ),
     };
   }
-  return { ok: true, supabase: createSupabaseAdmin(), userId: auth.user.userId };
+  return { ok: true, supabase: createSupabaseAdmin(), userId: auth.user.userId, request };
 }
 
 export function bffJson(body: unknown, status = 200): NextResponse {

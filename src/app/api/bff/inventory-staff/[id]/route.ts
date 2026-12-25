@@ -4,6 +4,8 @@ import {
   INVENTORY_STAFF_SELECT,
   INVENTORY_STAFF_TABLE,
 } from "@/lib/supabase/inventory-staff-schema";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -34,6 +36,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   const codeError = validateStaffCode(staffCode);
   const nameError = validateStaffName(staffName);
   if (codeError || nameError) return bffError(codeError ?? nameError ?? "入力内容を確認してください。", 400);
+  const before = await snapshotRow(guard.supabase, INVENTORY_STAFF_TABLE, id);
   const { data, error } = await guard.supabase
     .from(INVENTORY_STAFF_TABLE)
     .update({
@@ -50,6 +53,14 @@ export async function PATCH(request: Request, context: RouteContext) {
     return bffDbError(error);
   }
   if (!data) return bffError("担当者が見つかりません。", 404);
+  await auditWrite(request, {
+    feature: "masters",
+    action: "update",
+    targetId: id,
+    targetName: targetNameFrom(data as Record<string, unknown>, ["staff_name", "staff_code"]),
+    before,
+    after: data,
+  });
   return bffJson({ data });
 }
 
@@ -58,7 +69,16 @@ export async function DELETE(request: Request, context: RouteContext) {
   if (!guard.ok) return guard.response;
   const { id } = await context.params;
   if (!isUuid(id)) return bffError("担当者が指定されていません。", 400);
+  const before = await snapshotRow(guard.supabase, INVENTORY_STAFF_TABLE, id);
   const { error } = await guard.supabase.from(INVENTORY_STAFF_TABLE).delete().eq("id", id);
   if (error) return bffDbError(error);
+  await auditWrite(request, {
+    feature: "masters",
+    action: "delete",
+    targetId: id,
+    targetName: targetNameFrom(before, ["staff_name", "staff_code"]),
+    before,
+    after: null,
+  });
   return bffJson({ ok: true });
 }

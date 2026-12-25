@@ -17,6 +17,8 @@ import {
   previewServiceRecordDelete,
   type ServiceRecordDeleteMode,
 } from "@/lib/service-records/delete-record";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow } from "@/lib/operation-log/record";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -135,6 +137,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     return bffJson({ error: "変更する項目がありません。" }, 400);
   }
 
+  const before = await snapshotRow(guard.supabase, "service_records", id);
   let saved = await guard.supabase
     .from("service_records")
     .update(patch)
@@ -214,9 +217,36 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (!saved.data) {
     return bffJson({ error: "他の端末で更新されています。最新の内容を確認してください。" }, 409);
   }
+  await auditWrite(request, {
+    feature: "service_records",
+    action: "update",
+    targetId: id,
+    targetName: String(
+      (saved.data as { company_name?: string }).company_name ||
+        (before?.company_name as string) ||
+        ""
+    ),
+    before,
+    after: saved.data,
+    summary: slipMarkSummary(before, saved.data as Record<string, unknown>),
+  });
   return bffJson({ data: saved.data });
 }
 
+function slipMarkSummary(
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null
+): string | undefined {
+  const prev = String(before?.slip_mark ?? "");
+  const next = String(after?.slip_mark ?? "");
+  if (prev === next) return undefined;
+  const parts: string[] = [];
+  if (prev === "diagonal") parts.push("伝票番号の斜線を解除");
+  if (prev === "yellow") parts.push("伝票番号の黄色を解除");
+  if (next === "diagonal") parts.push("伝票番号に斜線を設定");
+  if (next === "yellow") parts.push("伝票番号を黄色に設定");
+  return parts.join("、") || "伝票番号の表示を変更";
+}
 
 export async function GET(request: Request, context: RouteContext) {
   const guard = await bffGuard(request);
@@ -246,7 +276,18 @@ export async function DELETE(request: Request, context: RouteContext) {
     body?.mode === "record_and_calendar" ? "record_and_calendar" : "record";
 
   try {
+    const before = await snapshotRow(guard.supabase, "service_records", id);
     await deleteServiceRecord(guard.supabase, id, mode, guard.userId);
+    const after = await snapshotRow(guard.supabase, "service_records", id);
+    await auditWrite(request, {
+      feature: "service_records",
+      action: "delete",
+      targetId: id,
+      targetName: String(before?.company_name ?? ""),
+      before,
+      after,
+      summary: mode === "record_and_calendar" ? "実績とカレンダーを削除" : "実績のみ削除",
+    });
     return bffJson({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "削除できませんでした。";

@@ -5,6 +5,8 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 import { loadEquipmentUnitsByScheduleIds } from "@/lib/supabase/schedule-series";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -40,13 +42,11 @@ export async function POST(request: Request, context: RouteContext) {
   const unitIndex = Number(body.unit_index);
 
   const supabase = createSupabaseAdmin();
-  const current = await supabase.from("schedules").select("id").eq("id", id).maybeSingle();
-  if (current.error) {
-    return NextResponse.json({ error: current.error.message }, { status: 400 });
-  }
-  if (!current.data) {
+  const before = await snapshotRow(supabase, "schedules", id);
+  if (!before || before.deleted_at) {
     return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
   }
+  const beforeUnits = await loadEquipmentUnitsByScheduleIds(supabase, [id]);
   if (machineKey || Number.isInteger(unitIndex)) {
     let query = supabase
       .from("schedule_equipment_units")
@@ -55,7 +55,8 @@ export async function POST(request: Request, context: RouteContext) {
         schedule_changed_reason: body.schedule_changed ? reason : "",
       })
       .eq("schedule_id", id)
-      .is("moved_at", null);
+      .is("moved_at", null)
+      .is("deleted_at", null);
     if (machineKey) {
       if (!isUuid(machineKey)) {
         return NextResponse.json({ error: "機器が指定されていません。" }, { status: 400 });
@@ -64,9 +65,25 @@ export async function POST(request: Request, context: RouteContext) {
     } else {
       query = query.eq("unit_index", unitIndex);
     }
-    const unitUpdated = await query
+    let unitUpdated = await query
       .select("id,unit_index,machine_key,schedule_changed,schedule_changed_reason")
       .maybeSingle();
+    if (unitUpdated.error && /deleted_at/.test(unitUpdated.error.message ?? "")) {
+      let fallbackQuery = supabase
+        .from("schedule_equipment_units")
+        .update({
+          schedule_changed: body.schedule_changed,
+          schedule_changed_reason: body.schedule_changed ? reason : "",
+        })
+        .eq("schedule_id", id)
+        .is("moved_at", null);
+      fallbackQuery = machineKey
+        ? fallbackQuery.eq("machine_key", machineKey)
+        : fallbackQuery.eq("unit_index", unitIndex);
+      unitUpdated = await fallbackQuery
+        .select("id,unit_index,machine_key,schedule_changed,schedule_changed_reason")
+        .maybeSingle();
+    }
     if (unitUpdated.error) {
       const message = unitUpdated.error.message ?? "";
       if (unitUpdated.error.code === "42703" || /schedule_changed|moved_at/.test(message)) {
@@ -96,7 +113,17 @@ export async function POST(request: Request, context: RouteContext) {
       })
       .eq("id", id);
 
+    const after = await snapshotRow(supabase, "schedules", id);
     const afterUnits = await loadEquipmentUnitsByScheduleIds(supabase, [id]);
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "update",
+      targetId: id,
+      targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+      before: { ...before, equipment_units: beforeUnits.bySchedule.get(id) ?? [] },
+      after: { ...(after ?? before), equipment_units: afterUnits.bySchedule.get(id) ?? [] },
+      summary: body.schedule_changed ? "機器の予定変更あり" : "機器の予定変更なし",
+    });
     return NextResponse.json(
       {
         data: {
@@ -145,6 +172,16 @@ export async function POST(request: Request, context: RouteContext) {
   if (!updated.data) {
     return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
   }
+  const after = await snapshotRow(supabase, "schedules", id);
+  await auditWrite(request, {
+    feature: "schedule_today",
+    action: "update",
+    targetId: id,
+    targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+    before,
+    after: after ?? updated.data,
+    summary: body.schedule_changed ? "予定変更あり" : "予定変更なし",
+  });
   return NextResponse.json(
     {
       data: {

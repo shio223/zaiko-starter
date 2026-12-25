@@ -4,6 +4,7 @@ import {
   stopAnnouncement,
 } from "@/lib/announcements/service";
 import { requireAdmin } from "@/lib/device-auth/api-guard";
+import { auditWrite } from "@/lib/operation-log/hooks";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -71,6 +72,16 @@ export async function PATCH(request: Request, ctx: Ctx) {
         { status: 404 }
       );
     }
+    await auditWrite(request, {
+      source: "admin",
+      feature: "announcements",
+      action: "update",
+      targetId: row.id,
+      targetName: row.title,
+      before: { status: "active" },
+      after: { status: row.status, stopped_at: row.stopped_at, title: row.title },
+      summary: "お知らせ配信を停止",
+    });
     return NextResponse.json(
       { ok: true, status: row.status, stoppedAt: row.stopped_at },
       { headers: { "Cache-Control": "no-store" } }

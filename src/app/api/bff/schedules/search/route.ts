@@ -43,6 +43,7 @@ type UnitRow = {
   member_ids?: string[] | null;
   machine_key?: string | null;
   moved_at?: string | null;
+  deleted_at?: string | null;
 };
 
 type ExcelRow = {
@@ -123,7 +124,6 @@ async function loadUnits(supabase: SupabaseClient, scheduleIds: string[]): Promi
       .select(`${UNIT_SELECT},deleted_at`)
       .in("schedule_id", ids)
       .is("moved_at", null)
-      .is("deleted_at", null)
       .order("unit_index", { ascending: true });
     const query = withDeleted.error
       ? await supabase
@@ -275,9 +275,11 @@ export async function GET(request: Request) {
       if (!matchesCompanyQuery(company, [schedule.customer_name, schedule.site_name])) continue;
       const scheduleMemberIds = (schedule.schedule_assignments ?? []).map((item) => item.member_id);
       const scheduleUnits = unitsBySchedule.get(schedule.id) ?? [];
+      const liveUnits = scheduleUnits.filter((unit) => !unit.deleted_at);
+      if (scheduleUnits.length > 0 && liveUnits.length === 0) continue;
       const unitRows =
-        scheduleUnits.length > 0
-          ? scheduleUnits
+        liveUnits.length > 0
+          ? liveUnits
           : [
               {
                 schedule_id: schedule.id,

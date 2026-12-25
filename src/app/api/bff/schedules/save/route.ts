@@ -34,6 +34,16 @@ import {
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
 import { syncServiceRecordsAfterScheduleChange } from "@/lib/service-records/sync";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
+import {
+  calendarActorStamp,
+  hideSchedules,
+  recordCalendarDeletion,
+  recordRemovedUnitsAfterSave,
+  snapshotScheduleBundle,
+} from "@/lib/schedule/logical-delete";
 
 type SaveBody = {
   id?: string | null;
@@ -102,6 +112,10 @@ async function loadOverrides(
 }
 
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "schedules/save", () => postScheduleSave(request));
+}
+
+async function postScheduleSave(request: Request) {
   const auth = await requireAppApiUser(request);
   if (!auth.ok) return auth.response;
   if (!isSupabaseAdminConfigured()) {
@@ -120,6 +134,29 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseAdmin();
+  const snapshotScheduleWithUnits = async (id: string) => {
+    const row = await snapshotRow(supabase, "schedules", id);
+    if (!row) return null;
+    try {
+      const loaded = await loadEquipmentUnitsByScheduleIds(supabase, [id]);
+      return { ...row, equipment_units: loaded.bySchedule.get(id) ?? [] };
+    } catch {
+      return row;
+    }
+  };
+  const beforeSave = body.id ? await snapshotScheduleWithUnits(body.id) : null;
+  const beforeUnitsById = new Map<string, Array<Record<string, unknown>>>();
+  if (body.id) {
+    const seriesBefore = (await seriesColumnsReady(supabase)) ? await loadSeriesRows(supabase, body.id) : [];
+    const beforeIds = seriesBefore.length > 0 ? seriesBefore.map((row) => row.id) : [body.id];
+    const loadedBefore = await loadEquipmentUnitsByScheduleIds(supabase, beforeIds);
+    for (const beforeId of beforeIds) {
+      beforeUnitsById.set(
+        beforeId,
+        (loadedBefore.bySchedule.get(beforeId) ?? []) as unknown as Array<Record<string, unknown>>
+      );
+    }
+  }
   const visit = String(body.schedule.entry_type ?? "visit") === "visit";
   const submittedUnits = body.applyEquipmentUnits
     ? normalizeEquipmentUnits(body.equipmentUnits ?? [])
@@ -128,16 +165,27 @@ export async function POST(request: Request) {
   if (body.id) {
     const current = await supabase
       .from("schedules")
-      .select("id,schedule_date")
+      .select("id,schedule_date,deleted_at")
       .eq("id", body.id)
       .maybeSingle();
-    if (current.error) {
+    if (current.error && /deleted_at/.test(current.error.message ?? "")) {
+      const fallback = await supabase.from("schedules").select("id,schedule_date").eq("id", body.id).maybeSingle();
+      if (fallback.error) {
+        return NextResponse.json({ error: fallback.error.message }, { status: 400 });
+      }
+      if (!fallback.data) {
+        return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
+      }
+    } else if (current.error) {
       return NextResponse.json({ error: current.error.message }, { status: 400 });
-    }
-    if (!current.data) {
+    } else if (!current.data || (current.data as { deleted_at?: string | null }).deleted_at) {
       return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
     }
-    const currentDate = String((current.data as { schedule_date: string }).schedule_date);
+    const currentDate = String(
+      ((current.data as { schedule_date?: string } | null)?.schedule_date ??
+        (beforeSave as { schedule_date?: string } | null)?.schedule_date ??
+        "")
+    );
     const nextDate = String(body.schedule.schedule_date ?? "");
     if (isPastScheduleDate(currentDate) && nextDate && nextDate !== currentDate) {
       return NextResponse.json({ error: PAST_SCHEDULE_DATE_MESSAGE }, { status: 400 });
@@ -380,7 +428,25 @@ export async function POST(request: Request) {
           }
         }
       }
-      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: ids });
+      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: ids, request });
+      if (body.id && body.applyEquipmentUnits && !body.syncMembersOnly) {
+        await recordRemovedUnitsAfterSave(
+          supabase,
+          ids,
+          beforeUnitsById,
+          await calendarActorStamp(request)
+        );
+      }
+      const after = await snapshotScheduleWithUnits(id);
+      await auditWrite(request, {
+        feature: "schedule_today",
+        action: body.id ? "update" : "create",
+        targetId: id,
+        targetName: targetNameFrom(after, ["customer_name", "site_name"]),
+        before: beforeSave,
+        after: { id, savedIds: ids, schedule: after },
+        summary: `予定保存: ${ids.length}件`,
+      });
       return NextResponse.json({ id }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -432,7 +498,25 @@ export async function POST(request: Request) {
       await persistRemaining([savedOne.id]);
       await persistVisitKind([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
-      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedOne.id] });
+      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedOne.id], request });
+      const after = await snapshotScheduleWithUnits(savedOne.id);
+      if (body.id && body.applyEquipmentUnits) {
+        await recordRemovedUnitsAfterSave(
+          supabase,
+          [savedOne.id],
+          beforeUnitsById,
+          await calendarActorStamp(request)
+        );
+      }
+      await auditWrite(request, {
+        feature: "schedule_today",
+        action: body.id ? "update" : "create",
+        targetId: savedOne.id,
+        targetName: targetNameFrom(after, ["customer_name", "site_name"]),
+        before: beforeSave,
+        after: { id: savedOne.id, savedIds: [savedOne.id], schedule: after },
+        summary: "予定保存: 1件",
+      });
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -448,7 +532,17 @@ export async function POST(request: Request) {
       await persistRemaining([savedOne.id]);
       await persistVisitKind([savedOne.id]);
       await syncEquipmentToIds([savedOne.id], savedOne.equipmentEmbedded ? savedOne.id : null);
-      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedOne.id] });
+      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedOne.id], request });
+      const after = await snapshotScheduleWithUnits(savedOne.id);
+      await auditWrite(request, {
+        feature: "schedule_today",
+        action: "create",
+        targetId: savedOne.id,
+        targetName: targetNameFrom(after, ["customer_name", "site_name"]),
+        before: null,
+        after: { id: savedOne.id, savedIds: [savedOne.id], schedule: after },
+        summary: "予定保存: 1件",
+      });
       return NextResponse.json({ id: savedOne.id }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -580,6 +674,7 @@ export async function POST(request: Request) {
         }
         await syncServiceRecordsAfterScheduleChange(supabase, {
           savedIds: saved.map((row) => row.id),
+          request,
         });
         const savedDates = saved.map((row) => row.date);
         const failed = failedDate ?? "不明";
@@ -606,11 +701,31 @@ export async function POST(request: Request) {
     const staleRows = existing.filter((row) => !used.has(row.id));
     const stale = staleRows.filter((row) => !isPastScheduleDate(row.schedule_date)).map((row) => row.id);
     const keptPast = staleRows.filter((row) => isPastScheduleDate(row.schedule_date));
+    const actor = await calendarActorStamp(request);
     if (stale.length > 0) {
-      const removed = await supabase.from("schedules").delete().in("id", stale);
-      if (removed.error) {
-        return NextResponse.json({ error: removed.error.message }, { status: 400 });
+      const staleSnapshots = [];
+      for (const staleId of stale) {
+        staleSnapshots.push(await snapshotScheduleBundle(supabase, staleId));
       }
+      try {
+        await hideSchedules(supabase, stale, actor.deletedBy);
+      } catch (hideError) {
+        return NextResponse.json(
+          { error: hideError instanceof Error ? hideError.message : "対象日を外せませんでした。" },
+          { status: 400 }
+        );
+      }
+      const firstStale = staleSnapshots[0]?.schedule as Record<string, unknown> | undefined;
+      await recordCalendarDeletion(supabase, {
+        kind: "series_day",
+        targetId: stale[0],
+        relatedIds: { schedule_ids: stale },
+        customerName: String(firstStale?.customer_name ?? ""),
+        workDate: String(firstStale?.schedule_date ?? ""),
+        equipment: ((staleSnapshots[0]?.equipment_units as Array<Record<string, unknown>>) ?? []),
+        snapshot: { ids: stale, rows: staleSnapshots },
+        actor,
+      });
     }
     if (keptPast.length > 0) {
       for (const row of keptPast) {
@@ -623,8 +738,35 @@ export async function POST(request: Request) {
 
     const kept = saved.find((row) => existingIds.has(row.id)) ?? saved[0];
     await syncServiceRecordsAfterScheduleChange(supabase, {
-      savedIds: saved.map((row) => row.id),
-      removedIds: stale,
+      savedIds: [...saved.map((row) => row.id), ...stale],
+      request,
+    });
+    if (body.applyEquipmentUnits) {
+      await recordRemovedUnitsAfterSave(
+        supabase,
+        saved.map((row) => row.id),
+        beforeUnitsById.size > 0
+          ? beforeUnitsById
+          : new Map(
+              [...existingUnitLoad.bySchedule.entries()].map(([scheduleId, units]) => [
+                scheduleId,
+                units as unknown as Array<Record<string, unknown>>,
+              ])
+            ),
+        actor
+      );
+    }
+    const savedIds = saved.map((row) => row.id);
+    const primaryId = kept?.id ?? saved[0]?.id ?? "";
+    const after = primaryId ? await snapshotScheduleWithUnits(primaryId) : null;
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: body.id ? "update" : "create",
+      targetId: primaryId || null,
+      targetName: targetNameFrom(after, ["customer_name", "site_name"]),
+      before: beforeSave,
+      after: { id: primaryId, savedIds, removedIds: stale, schedule: after },
+      summary: `予定保存: ${savedIds.length}件`,
     });
     return NextResponse.json({ id: kept?.id ?? saved[0]?.id }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

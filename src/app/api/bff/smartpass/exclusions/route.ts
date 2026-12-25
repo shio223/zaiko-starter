@@ -4,6 +4,7 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -63,6 +64,19 @@ export async function POST(request: Request) {
       ignoreDuplicates: true,
     });
     if (error) return tableError(error.message);
+    await auditWrite(request, {
+      feature: "smartpass",
+      action: "update",
+      targetName: "SmartPass候補除外",
+      summary: `候補除外: ${pairs.length}件`,
+      after: { action, count: pairs.length },
+      details: pairs.map((pair) => ({
+        targetId: pair.product_id,
+        targetName: `${pair.product_id}:${pair.smartpass_item_id}`,
+        action: "update",
+        after: pair,
+      })),
+    });
     return NextResponse.json(
       { ok: true, count: pairs.length },
       { headers: { "Cache-Control": "no-store" } }
@@ -81,6 +95,19 @@ export async function POST(request: Request) {
   const failure = deleted.find((result) => result.error);
   if (failure?.error) return tableError(failure.error.message);
 
+  await auditWrite(request, {
+    feature: "smartpass",
+    action: "restore",
+    targetName: "SmartPass候補除外の復元",
+    summary: `候補除外を復元: ${pairs.length}件`,
+    after: { action, count: pairs.length },
+    details: pairs.map((pair) => ({
+      targetId: pair.product_id,
+      targetName: `${pair.product_id}:${pair.smartpass_item_id}`,
+      action: "restore",
+      after: pair,
+    })),
+  });
   return NextResponse.json(
     { ok: true, count: pairs.length },
     { headers: { "Cache-Control": "no-store" } }

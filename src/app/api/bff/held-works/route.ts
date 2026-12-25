@@ -4,6 +4,9 @@ import { normalizeCaseOwner } from "@/lib/schedule/case-owner";
 import { normalizeEquipmentUnits } from "@/lib/schedule/equipment-units";
 import { heldWorkError, normalizePreferredMonth, type HeldWorkInput } from "@/lib/schedule/held-work";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { snapshotRow } from "@/lib/operation-log/record";
 
 const MISSING =
   "保留工事の準備がまだできていません。supabase/migrations/044_held_works_sales_complete_remaining.sql を適用してください。";
@@ -48,9 +51,20 @@ export async function GET(request: Request) {
     .select(
       "id,customer_name,site_name,notes,red_note,case_owner,is_tentative,is_remaining,preferred_month,parts_waiting,member_ids,equipment_units,schedule_changed,schedule_changed_reason,source_schedule_id,source_machine_key,source_unit_index,source_schedule_date,created_at,updated_at"
     )
+    .is("deleted_at", null)
     .order("created_at", { ascending: false });
   let data: Array<Record<string, unknown>> | null = (first.data ?? null) as Array<Record<string, unknown>> | null;
   let error = first.error;
+  if (error && /deleted_at/.test(error.message ?? "")) {
+    const withoutDeleted = await supabase
+      .from("held_works")
+      .select(
+        "id,customer_name,site_name,notes,red_note,case_owner,is_tentative,is_remaining,preferred_month,parts_waiting,member_ids,equipment_units,schedule_changed,schedule_changed_reason,source_schedule_id,source_machine_key,source_unit_index,source_schedule_date,created_at,updated_at"
+      )
+      .order("created_at", { ascending: false });
+    data = (withoutDeleted.data ?? null) as Array<Record<string, unknown>> | null;
+    error = withoutDeleted.error;
+  }
   if (error && /schedule_changed|source_schedule_id|source_machine_key/.test(error.message ?? "")) {
     const withoutMove = await supabase
       .from("held_works")
@@ -87,6 +101,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "held-works", () => postHeldWork(request));
+}
+
+async function postHeldWork(request: Request) {
   const auth = await requireAppApiUser(request);
   if (!auth.ok) return auth.response;
   if (!isSupabaseAdminConfigured()) return json(503, { error: "サーバー設定が完了していません。" });
@@ -127,5 +145,14 @@ export async function POST(request: Request) {
     return json(400, { error: "保留工事を保存できませんでした。" });
   }
   if (!data?.id) return json(400, { error: "保留工事を保存できませんでした。" });
+  const after = await snapshotRow(supabase, "held_works", data.id);
+  await auditWrite(request, {
+    feature: "held_works",
+    action: "create",
+    targetId: data.id,
+    targetName: String(after?.customer_name ?? input.customer_name ?? ""),
+    before: null,
+    after: after ?? input,
+  });
   return json(200, { id: data.id });
 }

@@ -4,6 +4,8 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -23,6 +25,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const { id } = await context.params;
   const supabase = createSupabaseAdmin();
+  const before = await snapshotRow(supabase, "schedule_members", id);
 
   if (typeof body.name === "string") {
     const name = body.name.trim();
@@ -51,5 +54,14 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  const after = await snapshotRow(supabase, "schedule_members", id);
+  await auditWrite(request, {
+    feature: "schedule_month",
+    action: "update",
+    targetId: id,
+    targetName: targetNameFrom(after ?? before, ["name"]),
+    before,
+    after,
+  });
   return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
 }

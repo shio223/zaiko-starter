@@ -5,6 +5,9 @@ import {
   SERVICE_RECORD_SPASS,
 } from "@/lib/service-records/constants";
 import { SERVICE_RECORD_SELECT, SERVICE_RECORD_SELECT_BASE, SERVICE_RECORD_SELECT_IMPORT } from "@/lib/service-records/record-select";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { targetNameFrom } from "@/lib/operation-log/record";
 
 const CATEGORY = new Set<string>(["", ...SERVICE_RECORD_CATEGORIES]);
 const REPORT = new Set<string>(["", ...SERVICE_RECORD_REPORTS]);
@@ -45,6 +48,10 @@ function hasManualContent(body: Record<string, unknown>, company: string): boole
 }
 
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "service-records/manual", () => postManualServiceRecord(request));
+}
+
+async function postManualServiceRecord(request: Request) {
   const guard = await bffGuard(request);
   if (!guard.ok) return guard.response;
   const denied = await denyDisplayDevice(request);
@@ -128,5 +135,14 @@ export async function POST(request: Request) {
       .maybeSingle();
   }
   if (inserted.error) return bffDbError(inserted.error);
+  const after = (inserted.data ?? null) as Record<string, unknown> | null;
+  await auditWrite(request, {
+    feature: "service_records",
+    action: "create",
+    targetId: typeof after?.id === "string" ? after.id : null,
+    targetName: targetNameFrom(after, ["company_name", "site_name", "customer_name"]),
+    before: null,
+    after: after ?? payload,
+  });
   return bffJson({ data: inserted.data });
 }

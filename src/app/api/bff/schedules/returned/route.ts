@@ -5,6 +5,8 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 /**
  * 帰社状態の更新。
@@ -32,6 +34,7 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseAdmin();
+  const before = await snapshotRow(supabase, "schedules", body.scheduleId);
 
   if (body.returned === true && typeof body.returnedAt === "string") {
     const returnedAt = body.returnedAt.trim();
@@ -71,6 +74,16 @@ export async function POST(request: Request) {
     if (!data) {
       return NextResponse.json({ error: "帰社時刻を保存できませんでした。" }, { status: 400 });
     }
+    const after = await snapshotRow(supabase, "schedules", body.scheduleId);
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "update",
+      targetId: body.scheduleId,
+      targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+      before,
+      after: after ?? data,
+      summary: "帰社時刻を保存",
+    });
     return NextResponse.json(
       { data: { id: data.id, returned_at: data.returned_at } },
       { headers: { "Cache-Control": "no-store" } }
@@ -91,6 +104,16 @@ export async function POST(request: Request) {
     | { id: string; returned_at: string | null }[]
     | null;
   const row = Array.isArray(payload) ? payload[0] : payload;
+  const after = await snapshotRow(supabase, "schedules", body.scheduleId);
+  await auditWrite(request, {
+    feature: "schedule_today",
+    action: "update",
+    targetId: body.scheduleId,
+    targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+    before,
+    after: after ?? row,
+    summary: body.returned ? "帰社" : "未帰社に戻す",
+  });
   return NextResponse.json(
     { data: row },
     { headers: { "Cache-Control": "no-store" } }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { requireUnlockedDevice, resolveScheduleDisplayDevice } from "@/lib/device-auth/api-guard";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
 
 function json(status: number, error: string) {
   return NextResponse.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
@@ -60,5 +61,13 @@ export async function POST(request: Request) {
     upsert: false,
   });
   if (error) return json(503, "画像を保存できません。チャット用の保存先が未準備の可能性があります。");
+  await auditWrite(request, {
+    feature: "support_chat",
+    action: "create",
+    targetId: path,
+    targetName: path,
+    after: { path, size: file.size },
+    summary: "チャット画像を保存",
+  });
   return NextResponse.json({ path }, { headers: { "Cache-Control": "no-store" } });
 }

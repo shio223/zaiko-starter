@@ -7,6 +7,9 @@ import {
   INVENTORY_COUNTS_TABLE,
 } from "@/lib/supabase/inventory-counts-schema";
 import { PRODUCTS_TABLE } from "@/lib/supabase/products-schema";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { snapshotRow } from "@/lib/operation-log/record";
 
 const PAGE = 1000;
 const INSERT_CHUNK = 500;
@@ -63,6 +66,10 @@ export async function GET(request: Request) {
 
 /** 棚卸開始：全製品を明細として登録（サーバー側で製品を読み取り、失敗時は作成した棚卸を巻き戻す） */
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "inventory-counts", () => postInventoryCount(request));
+}
+
+async function postInventoryCount(request: Request) {
   const guard = await bffGuard(request);
   if (!guard.ok) return guard.response;
 
@@ -132,6 +139,17 @@ export async function POST(request: Request) {
       return bffError(linesError.message, 400, { code: linesError.code });
     }
   }
+
+  const after = await snapshotRow(supabase, INVENTORY_COUNTS_TABLE, String(count.id));
+  await auditWrite(request, {
+    feature: "inventory_count",
+    action: "create",
+    targetId: String(count.id),
+    targetName: String((after?.title as string) || title || `棚卸 ${today}`),
+    before: null,
+    after: after ?? { id: count.id, title: title || `棚卸 ${today}`, status: "in_progress" },
+    summary: `棚卸開始（明細 ${products.length}件）`,
+  });
 
   try {
     const result = await loadCountWithLines(supabase, count.id as string);

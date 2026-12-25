@@ -3,8 +3,12 @@ import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { isUuid } from "@/lib/bff/guard";
 import { isPastScheduleDate, PAST_SCHEDULE_DELETE_MESSAGE } from "@/lib/schedule/past-delete";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 import { loadEquipmentUnitsByScheduleIds } from "@/lib/supabase/schedule-series";
 import { syncServiceRecordsAfterScheduleChange } from "@/lib/service-records/sync";
+import { calendarActorStamp, recordCalendarDeletion } from "@/lib/schedule/logical-delete";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -21,6 +25,10 @@ async function denyDisplayDevice(request: Request) {
 }
 
 export async function POST(request: Request, context: RouteContext) {
+  return withBusinessIdempotency(request, "schedules/move-unit", () => postMoveUnit(request, context));
+}
+
+async function postMoveUnit(request: Request, context: RouteContext) {
   const auth = await requireAppApiUser(request);
   if (!auth.ok) return auth.response;
   const denied = await denyDisplayDevice(request);
@@ -52,20 +60,14 @@ export async function POST(request: Request, context: RouteContext) {
     typeof body.schedule_changed_reason === "string" ? body.schedule_changed_reason.trim() : "";
 
   const supabase = createSupabaseAdmin();
-  const current = await supabase
-    .from("schedules")
-    .select("id,schedule_date,deleted_at")
-    .eq("id", id)
-    .maybeSingle();
-  if (current.error) {
-    return NextResponse.json({ error: current.error.message }, { status: 400 });
-  }
-  if (!current.data) {
+  const before = await snapshotRow(supabase, "schedules", id);
+  if (!before || before.deleted_at) {
     return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
   }
-  if (isPastScheduleDate(String((current.data as { schedule_date?: string }).schedule_date ?? ""))) {
+  if (isPastScheduleDate(String(before.schedule_date ?? ""))) {
     return NextResponse.json({ error: PAST_SCHEDULE_DELETE_MESSAGE }, { status: 400 });
   }
+  const beforeUnits = await loadEquipmentUnitsByScheduleIds(supabase, [id]);
 
   const rpcArgs: Record<string, unknown> = {
     p_schedule_id: id,
@@ -101,7 +103,7 @@ export async function POST(request: Request, context: RouteContext) {
 
   const heldId = typeof moved.data === "string" ? moved.data : "";
   try {
-    await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [id] });
+    await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [id], request });
   } catch (syncError) {
     return NextResponse.json(
       {
@@ -115,17 +117,52 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
+  const after = await snapshotRow(supabase, "schedules", id);
   const afterUnits = await loadEquipmentUnitsByScheduleIds(supabase, [id]);
-  const after = await supabase
-    .from("schedules")
-    .select("id,deleted_at")
-    .eq("id", id)
-    .maybeSingle();
+  const held = heldId ? await snapshotRow(supabase, "held_works", heldId) : null;
+  await auditWrite(request, {
+    feature: "schedule_today",
+    action: "update",
+    targetId: id,
+    targetName: targetNameFrom(before, ["customer_name", "site_name"]),
+    before: { ...before, equipment_units: beforeUnits.bySchedule.get(id) ?? [] },
+    after: {
+      schedule: after,
+      equipment_units: afterUnits.bySchedule.get(id) ?? [],
+      held_work: held,
+      moved_machine_key: machineKey,
+    },
+    summary: "機器を保留工事へ移動",
+  });
+  if (heldId) {
+    await auditWrite(request, {
+      feature: "held_works",
+      action: "create",
+      targetId: heldId,
+      targetName: targetNameFrom(held, ["customer_name", "site_name"]),
+      before: null,
+      after: held,
+      summary: "予定の機器から保留工事を作成",
+    });
+  }
+  if (Boolean((after as { deleted_at?: string | null } | null)?.deleted_at)) {
+    const actor = await calendarActorStamp(request);
+    await recordCalendarDeletion(supabase, {
+      kind: "schedule",
+      targetId: id,
+      relatedIds: { schedule_ids: [id], held_work_id: heldId, machine_key: machineKey },
+      customerName: String(before.customer_name ?? ""),
+      workDate: String(before.schedule_date ?? ""),
+      equipment: (beforeUnits.bySchedule.get(id) ?? []) as unknown as Array<Record<string, unknown>>,
+      snapshot: { schedule: before, equipment_units: beforeUnits.bySchedule.get(id) ?? [] },
+      actor,
+    });
+  }
 
   return NextResponse.json(
     {
       heldWorkId: heldId,
-      scheduleHidden: Boolean((after.data as { deleted_at?: string | null } | null)?.deleted_at) || !after.data,
+      scheduleHidden: Boolean((after as { deleted_at?: string | null } | null)?.deleted_at) || !after,
       equipment_units: afterUnits.bySchedule.get(id) ?? [],
     },
     { headers: { "Cache-Control": "no-store" } }

@@ -4,6 +4,8 @@ import {
   INVENTORY_STAFF_SELECT,
   INVENTORY_STAFF_TABLE,
 } from "@/lib/supabase/inventory-staff-schema";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { targetNameFrom } from "@/lib/operation-log/record";
 
 function staffPayload(body: { staff_code?: unknown; staff_name?: unknown }) {
   const staffCode = typeof body.staff_code === "string" ? body.staff_code : "";
@@ -50,5 +52,13 @@ export async function POST(request: Request) {
     }
     return bffDbError(error);
   }
+  await auditWrite(request, {
+    feature: "masters",
+    action: "create",
+    targetId: (data as { id?: string }).id ?? null,
+    targetName: targetNameFrom(data as Record<string, unknown>, ["staff_name", "staff_code"]),
+    before: null,
+    after: data,
+  });
   return bffJson({ data });
 }

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { resolveAnnouncementDevice } from "@/lib/announcements/device-auth";
 import { acknowledgeAnnouncement } from "@/lib/announcements/service";
 import { isSameOriginRequest } from "@/lib/auth/api-auth";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
 
 type Body = { announcementId?: string };
 
@@ -28,6 +30,16 @@ export async function POST(request: Request) {
   }
 
   try {
+    let alreadyAcked = false;
+    if (isSupabaseAdminConfigured()) {
+      const existing = await createSupabaseAdmin()
+        .from("app_announcement_acks")
+        .select("announcement_id")
+        .eq("announcement_id", announcementId)
+        .eq("acked_by_device_id", device.id)
+        .limit(1);
+      alreadyAcked = (existing.data ?? []).length > 0;
+    }
     const result = await acknowledgeAnnouncement({ announcementId, device });
     if (!result.ok) {
       const status =
@@ -40,6 +52,16 @@ export async function POST(request: Request) {
         { error: result.message },
         { status, headers: { "Cache-Control": "no-store" } }
       );
+    }
+    if (!alreadyAcked) {
+      await auditWrite(request, {
+        feature: "announcements",
+        action: "other",
+        targetId: announcementId,
+        targetName: "お知らせ確認",
+        after: { announcementId, acked: true },
+        summary: "お知らせを確認",
+      });
     }
     return NextResponse.json(
       { ok: true },

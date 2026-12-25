@@ -7,6 +7,8 @@ import {
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
 import { syncServiceRecordsAfterScheduleChange } from "@/lib/service-records/sync";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 export async function POST(request: Request) {
   const auth = await requireAppApiUser(request);
@@ -75,7 +77,17 @@ export async function POST(request: Request) {
   }
 
   if (row.was_created) {
-    await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [row.saved_id] });
+    await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [row.saved_id], request });
+    const after = await snapshotRow(supabase, "schedules", row.saved_id);
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "create",
+      targetId: row.saved_id,
+      targetName: targetNameFrom(after, ["customer_name", "site_name"]),
+      before: null,
+      after,
+      summary: "スキャンから予定を登録",
+    });
   }
 
   return NextResponse.json(

@@ -6,6 +6,7 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
 
 type OverrideRow = {
   override_date: string;
@@ -104,6 +105,14 @@ export async function PUT(request: Request) {
 
   const supabase = createSupabaseAdmin();
   const updatedBy = auth.auth.kind === "admin" ? auth.auth.userId : null;
+  const touchedDates = [...new Set([...removeDates, ...upsert.map((item) => item.override_date)])];
+  const beforeRows =
+    touchedDates.length > 0
+      ? await supabase
+          .from("schedule_business_day_overrides")
+          .select("override_date,is_business_day,note")
+          .in("override_date", touchedDates)
+      : { data: [], error: null };
 
   if (removeDates.length > 0) {
     const removed = await supabase
@@ -144,5 +153,36 @@ export async function PUT(request: Request) {
     }
   }
 
+  if (removeDates.length > 0 || upsert.length > 0) {
+    const afterRows =
+      touchedDates.length > 0
+        ? await supabase
+            .from("schedule_business_day_overrides")
+            .select("override_date,is_business_day,note")
+            .in("override_date", touchedDates)
+        : { data: [], error: null };
+    await auditWrite(request, {
+      source: "admin",
+      feature: "schedule_month",
+      action: "update",
+      targetName: "営業日設定",
+      before: beforeRows.data ?? [],
+      after: afterRows.data ?? [],
+      summary: `営業日設定: 更新${upsert.length}件 / 削除${removeDates.length}件`,
+      details: [
+        ...upsert.map((item) => ({
+          targetId: item.override_date,
+          targetName: item.override_date,
+          action: "update",
+          after: item,
+        })),
+        ...removeDates.map((date) => ({
+          targetId: date,
+          targetName: date,
+          action: "delete",
+        })),
+      ],
+    });
+  }
   return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -5,6 +5,8 @@ import {
   isDeviceAuthDevStoreEnabled,
 } from "@/lib/device-auth/config";
 import { purgeRevokedDevice } from "@/lib/device-auth/service";
+import { getDeviceStore } from "@/lib/device-auth/store";
+import { auditWrite } from "@/lib/operation-log/hooks";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -20,6 +22,7 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   const { id } = await context.params;
+  const before = await getDeviceStore().getDevice(id);
   const result = await purgeRevokedDevice({
     deviceId: id,
     actorUserId: auth.auth.userId,
@@ -34,5 +37,23 @@ export async function POST(request: Request, context: RouteContext) {
       { status: 409 }
     );
   }
+  await auditWrite(request, {
+    source: "admin",
+    feature: "devices",
+    action: "delete",
+    targetId: id,
+    targetName: before?.device_label || id,
+    before: before
+      ? {
+          id: before.id,
+          ownership_type: before.ownership_type,
+          device_label: before.device_label,
+          status: before.status,
+          registered_display_name: before.registered_display_name ?? "",
+        }
+      : null,
+    after: null,
+    summary: "登録解除済み端末を完全削除",
+  });
   return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
 }

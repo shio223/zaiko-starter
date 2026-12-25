@@ -3,6 +3,9 @@ import { mapInventoryCountError } from "@/lib/api/inventory-count-errors";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
 import { INVENTORY_COUNT_LINES_TABLE, INVENTORY_COUNTS_TABLE } from "@/lib/supabase/inventory-counts-schema";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { snapshotRow } from "@/lib/operation-log/record";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -15,6 +18,12 @@ type CompleteBody = {
 };
 
 export async function POST(request: Request, context: RouteContext) {
+  return withBusinessIdempotency(request, "inventory-counts/complete", () =>
+    postInventoryCountComplete(request, context)
+  );
+}
+
+async function postInventoryCountComplete(request: Request, context: RouteContext) {
   const auth = await requireAppApiUser(request);
   if (!auth.ok) {
     return auth.response;
@@ -46,6 +55,7 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   const supabase = createSupabaseAdmin();
+  const before = await snapshotRow(supabase, INVENTORY_COUNTS_TABLE, id);
   const { data: header, error: headerError } = await supabase
     .from(INVENTORY_COUNTS_TABLE)
     .select("status")
@@ -107,5 +117,44 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
+  const after = await snapshotRow(supabase, INVENTORY_COUNTS_TABLE, id);
+  const changed: Array<{
+    targetId: string | null;
+    targetName: string;
+    action: string;
+    before: unknown;
+    after: unknown;
+  }> = [];
+  for (let from = 0; ; from += 1000) {
+    const { data: page } = await supabase
+      .from(INVENTORY_COUNT_LINES_TABLE)
+      .select("id,product_id,part_number,product_name,book_quantity,counted_quantity,variance")
+      .eq("inventory_count_id", id)
+      .range(from, from + 999);
+    const rows = page ?? [];
+    for (const line of rows as Array<Record<string, unknown>>) {
+      const book = Number(line.book_quantity ?? 0);
+      const counted = Number(line.counted_quantity ?? 0);
+      if (book === counted) continue;
+      changed.push({
+        targetId: typeof line.product_id === "string" ? line.product_id : String(line.id ?? ""),
+        targetName: String(line.part_number || line.product_name || ""),
+        action: "update",
+        before: { quantity: book, counted_quantity: line.counted_quantity, variance: line.variance },
+        after: { quantity: counted, counted_quantity: line.counted_quantity, variance: line.variance },
+      });
+    }
+    if (rows.length < 1000) break;
+  }
+  await auditWrite(request, {
+    feature: "inventory_count",
+    action: "complete",
+    targetId: id,
+    targetName: String(after?.title ?? before?.title ?? ""),
+    before,
+    after: after ?? data,
+    summary: `棚卸確定（変更 ${changed.length}件）`,
+    details: changed,
+  });
   return NextResponse.json({ data });
 }

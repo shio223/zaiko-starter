@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { isMissingMarkColumn } from "@/lib/supabase/schedule-series";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 const MISSING =
   "売上完を保存する準備がまだできていません。supabase/migrations/044_held_works_sales_complete_remaining.sql を適用してください。";
@@ -40,6 +42,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "お客様先の予定だけ売上完にできます。" }, { status: 400 });
   }
 
+  const before = await snapshotRow(supabase, "schedules", body.id);
   const seriesId = typeof current.data.series_id === "string" ? current.data.series_id : "";
   const patch = body.completed
     ? { sales_completed: true, sales_none: false }
@@ -59,6 +62,16 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  const after = await snapshotRow(supabase, "schedules", body.id);
+  await auditWrite(request, {
+    feature: "schedule_today",
+    action: "update",
+    targetId: body.id,
+    targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+    before,
+    after: after ?? { sales_completed: body.completed },
+    summary: body.completed ? "売上完" : "売上完を解除",
+  });
   return NextResponse.json(
     { ok: true, sales_completed: body.completed },
     { headers: { "Cache-Control": "no-store" } }

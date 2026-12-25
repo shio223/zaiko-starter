@@ -10,6 +10,9 @@ import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/s
 import type { KeyenceApplyResult } from "@/lib/types/keyence-import";
 import { parseKeyenceLogText } from "@/lib/utils/keyence-parser";
 import { sha256Hex } from "@/lib/utils/sha256";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { snapshotRow } from "@/lib/operation-log/record";
 
 type ImportRequestBody = {
   fileName?: string;
@@ -18,6 +21,10 @@ type ImportRequestBody = {
 };
 
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "keyence/import", () => postKeyenceImport(request));
+}
+
+async function postKeyenceImport(request: Request) {
   const auth = await requireAppApiUser(request);
   if (!auth.ok) return auth.response;
   if (!isSupabaseAdminConfigured()) {
@@ -62,6 +69,13 @@ export async function POST(request: Request) {
   const errors: string[] = [];
   const failures: KeyenceApplyResult["failures"] = [];
   let importLogId: string | undefined;
+  const appliedDetails: Array<{
+    targetId: string | null;
+    targetName: string;
+    action: string;
+    before: unknown;
+    after: unknown;
+  }> = [];
 
   try {
     for (const row of parsed.rows) {
@@ -90,6 +104,22 @@ export async function POST(request: Request) {
       }
       if (kind === "applied") {
         success += 1;
+        const afterTx = outcome.transactionId
+          ? await snapshotRow(supabase, "inventory_transactions", outcome.transactionId)
+          : null;
+        appliedDetails.push({
+          targetId: outcome.transactionId,
+          targetName: row.part_number,
+          action: "import",
+          before: afterTx
+            ? { quantity: (afterTx as { previous_stock?: number }).previous_stock ?? null }
+            : null,
+          after: afterTx ?? {
+            part_number: row.part_number,
+            quantity: row.quantity,
+            line_number: row.lineNumber,
+          },
+        });
         continue;
       }
       if (kind === "skipped_mode3") {
@@ -148,5 +178,25 @@ export async function POST(request: Request) {
     importLogId,
     rejectedDuplicate: false,
   };
+  if (success > 0) {
+    await auditWrite(request, {
+      feature: "handheld",
+      action: "import",
+      targetId: importLogId ?? null,
+      targetName: fileName,
+      summary: `KEYENCE取込: 成功${success}件`,
+      after: {
+        fileName,
+        success,
+        alreadyApplied,
+        unregistered,
+        mode3Skipped,
+        failed,
+        skippedOther,
+        importLogId: importLogId ?? null,
+      },
+      details: appliedDetails,
+    });
+  }
   return NextResponse.json(result);
 }

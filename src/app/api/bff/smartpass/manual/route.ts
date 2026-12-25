@@ -8,6 +8,8 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow } from "@/lib/operation-log/record";
 
 const NOT_READY = {
   error:
@@ -49,6 +51,7 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseAdmin();
+  const before = parsed.itemId ? await snapshotRow(supabase, "smartpass_items", parsed.itemId) : null;
   const rpc = await supabase.rpc("apply_smartpass_manual_edit", {
     p_payload: {
       product_id: parsed.productId,
@@ -107,6 +110,24 @@ export async function POST(request: Request) {
     action?: string;
     amount_item_count?: number;
   } | null;
+  const itemId = result?.item_id ?? parsed.itemId;
+  const after = itemId ? await snapshotRow(supabase, "smartpass_items", itemId) : null;
+  const actionName = result?.action === "create" || !parsed.itemId ? "create" : "update";
+  await auditWrite(request, {
+    feature: "smartpass",
+    action: actionName,
+    targetId: itemId,
+    targetName: [parsed.parentPartNumber, parsed.modelNumber, parsed.modelName].filter(Boolean).join(" / "),
+    before,
+    after: after ?? {
+      itemId,
+      action: result?.action ?? null,
+      parentPartNumber: parsed.parentPartNumber,
+      modelNumber: parsed.modelNumber,
+      modelName: parsed.modelName,
+      standardAmount: parsed.standardAmount,
+    },
+  });
   return NextResponse.json(
     {
       itemId: result?.item_id ?? null,

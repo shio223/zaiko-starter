@@ -10,6 +10,9 @@ import {
   STOCK_MOVEMENTS_SELECT,
   STOCK_MOVEMENTS_TABLE,
 } from "@/lib/supabase/stock-movements-schema";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { snapshotRow } from "@/lib/operation-log/record";
 
 /** 入出庫履歴（stock_movements）一覧 */
 export async function GET(request: Request) {
@@ -41,6 +44,10 @@ type Body = {
  * - find-product-id: 品番から製品 id を引く（KEYENCE 取込の存在確認・読取のみ）
  */
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "stock-movements", () => postStockMovement(request));
+}
+
+async function postStockMovement(request: Request) {
   const guard = await bffGuard(request);
   if (!guard.ok) return guard.response;
 
@@ -79,6 +86,7 @@ export async function POST(request: Request) {
     const delta = Math.abs(quantityAfter - quantityBefore);
     if (delta === 0) return bffJson({ ok: true, skipped: true });
 
+    const before = await snapshotRow(guard.supabase, PRODUCTS_TABLE, body.productId);
     const { error: updateError } = await guard.supabase
       .from(PRODUCTS_TABLE)
       .update({ quantity: quantityAfter })
@@ -98,6 +106,16 @@ export async function POST(request: Request) {
     });
     if (error) return bffError(error.message, 400, { code: error.code });
 
+    const after = await snapshotRow(guard.supabase, PRODUCTS_TABLE, body.productId);
+    await auditWrite(request, {
+      feature: "inventory_count",
+      action: "update",
+      targetId: body.productId,
+      targetName: body.partNumber || body.productName,
+      before,
+      after: after ?? { quantity: quantityAfter },
+      summary: "棚卸調整",
+    });
     return bffJson({ ok: true });
   }
 

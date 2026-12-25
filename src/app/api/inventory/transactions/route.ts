@@ -7,6 +7,10 @@ import {
 } from "@/lib/keyence/handheld-line";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
 import type { InventoryTransaction } from "@/lib/types/inventory-transaction";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { PRODUCTS_TABLE } from "@/lib/supabase/products-schema";
 
 type TransactionRequestBody = {
   productId?: string;
@@ -23,6 +27,10 @@ type TransactionRequestBody = {
 };
 
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "inventory/transactions", () => postInventoryTransaction(request));
+}
+
+async function postInventoryTransaction(request: Request) {
   const auth = await requireAppApiUser(request);
   if (!auth.ok) {
     return auth.response;
@@ -110,6 +118,30 @@ export async function POST(request: Request) {
         return NextResponse.json({ alreadyApplied: true });
       }
       if (outcome.result === "applied") {
+        const product = await supabase
+          .from(PRODUCTS_TABLE)
+          .select("id,part_number,name,quantity")
+          .eq("part_number", partNumber)
+          .limit(1)
+          .maybeSingle();
+        const afterProduct = product.data
+          ? await snapshotRow(supabase, PRODUCTS_TABLE, String(product.data.id))
+          : null;
+        const afterTx = outcome.transactionId
+          ? await snapshotRow(supabase, "inventory_transactions", outcome.transactionId)
+          : null;
+        await auditWrite(request, {
+          feature: "stock",
+          action: "create",
+          targetId: afterProduct?.id ? String(afterProduct.id) : outcome.transactionId,
+          targetName: targetNameFrom(afterProduct, ["part_number", "name"]) || partNumber,
+          before: afterTx
+            ? { quantity: (afterTx as { previous_stock?: number }).previous_stock ?? null }
+            : null,
+          after: afterTx ?? afterProduct ?? { partNumber, quantity, transactionType },
+          summary: transactionType === "in" ? "入庫" : "出庫",
+          idempotencyKey,
+        });
         return NextResponse.json({ alreadyApplied: false });
       }
       return NextResponse.json(
@@ -157,5 +189,16 @@ export async function POST(request: Request) {
     );
   }
 
-  return NextResponse.json({ data: data as InventoryTransaction });
+  const tx = data as InventoryTransaction;
+  const afterProduct = tx.product_id ? await snapshotRow(supabase, PRODUCTS_TABLE, tx.product_id) : null;
+  await auditWrite(request, {
+    feature: "stock",
+    action: "create",
+    targetId: tx.product_id ?? tx.id,
+    targetName: tx.part_number || targetNameFrom(afterProduct, ["part_number", "name"]),
+    before: { quantity: tx.previous_stock },
+    after: tx,
+    summary: transactionType === "in" ? "入庫" : "出庫",
+  });
+  return NextResponse.json({ data: tx });
 }

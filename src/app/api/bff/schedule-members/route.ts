@@ -4,6 +4,8 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow } from "@/lib/operation-log/record";
 
 const MEMBERS_SELECT = "id,name,display_order,is_active,created_at,updated_at";
 
@@ -78,5 +80,14 @@ export async function POST(request: Request) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  const after = data?.id ? await snapshotRow(supabase, "schedule_members", String(data.id)) : null;
+  await auditWrite(request, {
+    feature: "schedule_month",
+    action: "create",
+    targetId: data?.id ? String(data.id) : null,
+    targetName: name,
+    before: null,
+    after: after ?? data,
+  });
   return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store" } });
 }

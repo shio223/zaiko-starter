@@ -5,6 +5,8 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 /**
  * その日の訪問予定を工場作業にする / 外す。
@@ -30,11 +32,19 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseAdmin();
-  const current = await supabase
+  let current = await supabase
     .from("schedules")
-    .select("id, entry_type")
+    .select("id, entry_type, deleted_at")
     .eq("id", body.scheduleId)
     .maybeSingle();
+  if (current.error && /deleted_at/.test(current.error.message ?? "")) {
+    const fallback = await supabase
+      .from("schedules")
+      .select("id, entry_type")
+      .eq("id", body.scheduleId)
+      .maybeSingle();
+    current = fallback as typeof current;
+  }
   if (current.error) {
     if (isMissingFactoryWorkColumn(current.error)) {
       return NextResponse.json(
@@ -47,7 +57,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ error: current.error.message }, { status: 400 });
   }
-  if (!current.data) {
+  if (!current.data || (current.data as { deleted_at?: string | null }).deleted_at) {
     return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
   }
   if (current.data.entry_type !== "visit") {
@@ -57,6 +67,7 @@ export async function POST(request: Request) {
     );
   }
 
+  const before = await snapshotRow(supabase, "schedules", body.scheduleId);
   const patch = body.factoryWork
     ? { is_factory_work: true, returned_at: null }
     : { is_factory_work: false };
@@ -85,6 +96,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "工場作業を保存できませんでした。" }, { status: 400 });
   }
 
+  const after = await snapshotRow(supabase, "schedules", body.scheduleId);
+  await auditWrite(request, {
+    feature: "schedule_today",
+    action: "update",
+    targetId: body.scheduleId,
+    targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+    before,
+    after: after ?? data,
+    summary: body.factoryWork ? "工場作業にする" : "工場作業を外す",
+  });
   return NextResponse.json(
     {
       data: {

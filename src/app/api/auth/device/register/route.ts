@@ -11,6 +11,7 @@ import {
 } from "@/lib/device-auth/cookies";
 import { registerDevice } from "@/lib/device-auth/service";
 import type { DeviceType, OwnershipType } from "@/lib/device-auth/types";
+import { auditWrite } from "@/lib/operation-log/hooks";
 
 type Body = {
   ownershipType?: string;
@@ -75,6 +76,37 @@ export async function POST(request: Request) {
       { error: result.message, retryAfterSec: result.retryAfterSec },
       { status, headers: { "Cache-Control": "no-store" } }
     );
+  }
+
+  if (!result.reused) {
+    const deviceName = (result.device.device_label || "").trim() || "（名称なし）";
+    await auditWrite(request, {
+      source: "device",
+      actor: {
+        source: "device",
+        deviceId: result.device.id,
+        deviceName,
+        extensionNumber: (result.device.external_line_number || "").trim() || null,
+        operatorName: (result.device.registered_display_name || "").trim() || null,
+        operatorIdentified: Boolean((result.device.registered_display_name || "").trim()),
+        ownershipType: result.device.ownership_type,
+        actorUserId: null,
+      },
+      feature: "devices",
+      action: "create",
+      targetId: result.device.id,
+      targetName: deviceName,
+      before: null,
+      after: {
+        id: result.device.id,
+        ownership_type: result.device.ownership_type,
+        device_label: result.device.device_label,
+        device_type: result.device.device_type,
+        registered_display_name: result.device.registered_display_name ?? "",
+        external_line_number: result.device.external_line_number,
+      },
+      summary: "端末を登録",
+    });
   }
 
   const response = NextResponse.json(

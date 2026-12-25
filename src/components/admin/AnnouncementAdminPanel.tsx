@@ -347,6 +347,18 @@ export function AnnouncementAdminPanel() {
           >
             端末管理
           </a>
+          <a
+            href="/admin/operation-logs"
+            className="inline-flex min-h-10 items-center rounded-lg border border-[#1d4ed8] bg-[#eff6ff] px-3 text-sm font-bold text-[#1e3a8a]"
+          >
+            操作履歴
+          </a>
+          <a
+            href="/admin/trash"
+            className="inline-flex min-h-10 items-center rounded-lg border border-[#1d4ed8] bg-[#eff6ff] px-3 text-sm font-bold text-[#1e3a8a]"
+          >
+            ゴミ箱
+          </a>
           <button
             type="button"
             onClick={() => void logout()}

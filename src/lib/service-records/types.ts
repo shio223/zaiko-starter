@@ -65,9 +65,11 @@ export function hasManualServiceInput(row: {
   slip_mark?: string;
   notes?: string;
   category_manual?: boolean;
+  facility_name_manual?: boolean;
 }): boolean {
   return Boolean(
     row.category_manual ||
+      row.facility_name_manual ||
       row.machine_number?.trim() ||
       row.customer_contact?.trim() ||
       row.work_hours?.trim() ||

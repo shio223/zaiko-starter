@@ -1,5 +1,7 @@
 import { bffError, bffGuard, bffJson, isMissingDbObject, isUuid } from "@/lib/bff/guard";
 import { PAPER_SCANS_MISSING_MESSAGE } from "@/lib/supabase/paper-scans";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
 
 const TABLE = "paper_scans";
 const BUCKET = "paper-scans";
@@ -57,6 +59,10 @@ function parseJsonObject(value: FormDataEntryValue | null): Record<string, unkno
  * 画像パスはサーバーで決める。画像の保存に失敗しても履歴は残し warning を返す。
  */
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "paper-scans", () => postPaperScan(request));
+}
+
+async function postPaperScan(request: Request) {
   const guard = await bffGuard(request);
   if (!guard.ok) return guard.response;
 
@@ -146,6 +152,23 @@ export async function POST(request: Request) {
     return failure(`スキャン履歴を保存できませんでした：${error.message}`, 400);
   }
 
+  await auditWrite(request, {
+    feature: "paper_scans",
+    action: "create",
+    targetId: batchId,
+    targetName: `紙スキャン ${slipIndex + 1}`,
+    after: {
+      batch_id: batchId,
+      slip_index: slipIndex,
+      original_path: originalPath,
+      slip_path: slipPath,
+      engine: ENGINE,
+      schedule_id: scheduleId,
+      original_bytes: original instanceof Blob ? original.size : 0,
+      slip_bytes: slip instanceof Blob ? slip.size : 0,
+    },
+    summary: "紙スキャンを保存",
+  });
   return bffJson({
     ok: true,
     originalPath,

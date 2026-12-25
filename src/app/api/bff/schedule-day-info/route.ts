@@ -9,6 +9,7 @@ import {
   isUuid,
   readJsonBody,
 } from "@/lib/bff/guard";
+import { auditWrite } from "@/lib/operation-log/hooks";
 
 const OFF_SELECT = "id,request_date,member_id,created_at,created_by,period";
 const OFF_SELECT_LEGACY = "id,request_date,member_id,created_at,created_by";
@@ -100,7 +101,7 @@ export async function POST(request: Request) {
   if (!body) return bffError("リクエスト形式が不正です。", 400);
 
   if (body.action === "save-fixed-off") {
-    return saveFixedOff(guard.supabase, body);
+    return saveFixedOff(request, guard.supabase, body);
   }
 
   if (!isIsoDate(body.date)) return bffError("日付を確認してください。", 400);
@@ -122,7 +123,17 @@ export async function POST(request: Request) {
       p_member_ids: body.memberIds,
       p_periods: periods,
     });
-    if (!withPeriod.error) return bffJson({ ok: true });
+    if (!withPeriod.error) {
+      await auditWrite(request, {
+        feature: "schedule_month",
+        action: "update",
+        targetId: body.date,
+        targetName: body.date,
+        after: { date: body.date, memberIds: body.memberIds, periods },
+        summary: "休み希望を保存",
+      });
+      return bffJson({ ok: true });
+    }
     if (!isMissingDbObject(withPeriod.error) && withPeriod.error.code !== "PGRST202") {
       return bffDbError(withPeriod.error);
     }
@@ -134,11 +145,19 @@ export async function POST(request: Request) {
       p_member_ids: body.memberIds,
     });
     if (error) return bffDbError(error);
+    await auditWrite(request, {
+      feature: "schedule_month",
+      action: "update",
+      targetId: body.date,
+      targetName: body.date,
+      after: { date: body.date, memberIds: body.memberIds },
+      summary: "休み希望を保存",
+    });
     return bffJson({ ok: true });
   }
 
   if (body.action === "set-fixed-off-workday") {
-    return setFixedOffWorkday(guard.supabase, body);
+    return setFixedOffWorkday(request, guard.supabase, body);
   }
 
   if (body.action === "save-day-note") {
@@ -150,6 +169,14 @@ export async function POST(request: Request) {
       p_note: body.note,
     });
     if (error) return bffDbError(error);
+    await auditWrite(request, {
+      feature: "schedule_month",
+      action: "update",
+      targetId: body.date,
+      targetName: body.date,
+      after: { date: body.date, note: body.note },
+      summary: "日付備考を保存",
+    });
     return bffJson({ ok: true });
   }
 
@@ -215,6 +242,7 @@ async function memberExists(supabase: SupabaseClient, memberId: string) {
 }
 
 async function saveFixedOff(
+  request: Request,
   supabase: SupabaseClient,
   body: { memberId?: string; offWeekdays?: number[]; effectiveFrom?: string }
 ) {
@@ -239,6 +267,14 @@ async function saveFixedOff(
       }
       return bffDbError(error);
     }
+    await auditWrite(request, {
+      feature: "schedule_month",
+      action: "delete",
+      targetId: body.memberId,
+      targetName: body.memberId,
+      after: { memberId: body.memberId, offWeekdays: [] },
+      summary: "固定休曜日を解除",
+    });
     return bffJson({ ok: true });
   }
 
@@ -259,10 +295,19 @@ async function saveFixedOff(
     }
     return bffDbError(error);
   }
+  await auditWrite(request, {
+    feature: "schedule_month",
+    action: "update",
+    targetId: body.memberId,
+    targetName: body.memberId,
+    after: { memberId: body.memberId, offWeekdays: weekdays, effectiveFrom: body.effectiveFrom },
+    summary: "固定休曜日を保存",
+  });
   return bffJson({ ok: true });
 }
 
 async function setFixedOffWorkday(
+  request: Request,
   supabase: SupabaseClient,
   body: { memberId?: string; date?: string; working?: boolean }
 ) {
@@ -287,6 +332,14 @@ async function setFixedOffWorkday(
       }
       return bffDbError(error);
     }
+    await auditWrite(request, {
+      feature: "schedule_month",
+      action: "update",
+      targetId: body.memberId,
+      targetName: `${body.memberId} ${body.date}`,
+      after: { memberId: body.memberId, date: body.date, working: true },
+      summary: "固定休の日出勤",
+    });
     return bffJson({ ok: true });
   }
 
@@ -301,5 +354,13 @@ async function setFixedOffWorkday(
     }
     return bffDbError(error);
   }
+  await auditWrite(request, {
+    feature: "schedule_month",
+    action: "update",
+    targetId: body.memberId,
+    targetName: `${body.memberId} ${body.date}`,
+    after: { memberId: body.memberId, date: body.date, working: false },
+    summary: "固定休の日出勤を解除",
+  });
   return bffJson({ ok: true });
 }

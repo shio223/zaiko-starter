@@ -5,6 +5,8 @@ import {
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
 import { PRODUCTS_SELECT, PRODUCTS_TABLE } from "@/lib/supabase/products-schema";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -49,6 +51,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const { id } = await context.params;
   const supabase = createSupabaseAdmin();
+  const before = await snapshotRow(supabase, PRODUCTS_TABLE, id);
   const { data, error } = await supabase
     .from(PRODUCTS_TABLE)
     .update(body)
@@ -59,6 +62,14 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  await auditWrite(request, {
+    feature: "inventory",
+    action: "update",
+    targetId: id,
+    targetName: targetNameFrom(data as Record<string, unknown>, ["name", "part_number"]),
+    before,
+    after: data,
+  });
   return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -71,9 +82,18 @@ export async function DELETE(request: Request, context: RouteContext) {
 
   const { id } = await context.params;
   const supabase = createSupabaseAdmin();
+  const before = await snapshotRow(supabase, PRODUCTS_TABLE, id);
   const { error } = await supabase.from(PRODUCTS_TABLE).delete().eq("id", id);
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  await auditWrite(request, {
+    feature: "inventory",
+    action: "delete",
+    targetId: id,
+    targetName: targetNameFrom(before, ["name", "part_number"]),
+    before,
+    after: null,
+  });
   return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
 }

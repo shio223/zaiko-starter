@@ -7,7 +7,14 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
-import { syncServiceRecordsAfterEmergencyChange } from "@/lib/service-records/sync";
+import {
+  syncServiceRecordsAfterEmergencyChange,
+  syncServiceRecordsAfterScheduleChange,
+} from "@/lib/service-records/sync";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
+import { calendarActorStamp, recordCalendarDeletion } from "@/lib/schedule/logical-delete";
 
 const SELECT_036 =
   "id,schedule_id,customer_name,site_name,equipment_name,inspection_type,notes,returned_at,origin,started_at,received_at,status,created_at,updated_at," +
@@ -117,12 +124,13 @@ export async function GET(request: Request) {
     let { data, error } = await supabase
       .from("schedule_emergencies")
       .select(SELECT_036)
-      .in("schedule_id", scheduleIds);
+      .in("schedule_id", scheduleIds)
+      .is("deleted_at", null);
 
-    if (error && isMissing(error)) {
+    if (error && (isMissing(error) || /deleted_at/.test(error.message ?? ""))) {
       const fallback = await supabase
         .from("schedule_emergencies")
-        .select(SELECT_023)
+        .select(error && /deleted_at/.test(error.message ?? "") ? SELECT_036 : SELECT_023)
         .in("schedule_id", scheduleIds);
       data = fallback.data;
       error = fallback.error;
@@ -157,6 +165,7 @@ export async function GET(request: Request) {
     let { data, error } = await supabase
       .from("schedule_emergencies")
       .select(SELECT_036)
+      .is("deleted_at", null)
       .limit(800);
 
     if (error && isMissing(error)) {
@@ -231,6 +240,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "schedule-emergencies", () => postEmergency(request));
+}
+
+async function postEmergency(request: Request) {
   const auth = await requireAppApiUser(request);
   if (!auth.ok) return auth.response;
   if (!isSupabaseAdminConfigured()) {
@@ -277,7 +290,17 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
-    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)] });
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)], request });
+    const after = await snapshotRow(supabase, "schedule_emergencies", String(data));
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "create",
+      targetId: String(data),
+      targetName: targetNameFrom(after, ["customer_name", "site_name"]),
+      before: null,
+      after,
+      summary: "突発対応を開始",
+    });
     return NextResponse.json({ id: data }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -299,7 +322,17 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
-    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)] });
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)], request });
+    const after = await snapshotRow(supabase, "schedule_emergencies", String(data));
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "create",
+      targetId: String(data),
+      targetName: targetNameFrom(after, ["customer_name", "site_name"]),
+      before: null,
+      after,
+      summary: "単独の突発対応を登録",
+    });
     return NextResponse.json({ id: data }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -313,6 +346,7 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+    const before = await snapshotRow(supabase, "schedule_emergencies", body.id);
     const { data, error } = await supabase.rpc("begin_schedule_emergency", {
       p_id: body.id,
       p_member_ids: memberIds,
@@ -323,7 +357,17 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
-    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)] });
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)], request });
+    const after = await snapshotRow(supabase, "schedule_emergencies", String(data));
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "update",
+      targetId: String(data),
+      targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+      before,
+      after,
+      summary: "突発対応を開始",
+    });
     return NextResponse.json({ id: data }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -331,6 +375,7 @@ export async function POST(request: Request) {
     if (!body.id) {
       return NextResponse.json({ error: "突発対応が指定されていません。" }, { status: 400 });
     }
+    const before = await snapshotRow(supabase, "schedule_emergencies", body.id);
     const { data, error } = await supabase.rpc("unbegin_schedule_emergency", {
       p_id: body.id,
     });
@@ -340,7 +385,17 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
-    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)] });
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [String(data)], request });
+    const after = await snapshotRow(supabase, "schedule_emergencies", String(data));
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "update",
+      targetId: String(data),
+      targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+      before,
+      after,
+      summary: "突発対応の開始を取り消し",
+    });
     return NextResponse.json({ id: data }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -352,6 +407,7 @@ export async function POST(request: Request) {
     if ("case_owner" in payload) {
       payload.case_owner = normalizeCaseOwner(payload.case_owner);
     }
+    const before = await snapshotRow(supabase, "schedule_emergencies", body.id);
     const { error } = await supabase.rpc("save_schedule_emergency", {
       p_id: body.id,
       p_data: payload,
@@ -363,7 +419,17 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
-    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [body.id] });
+    await syncServiceRecordsAfterEmergencyChange(supabase, { savedIds: [body.id], request });
+    const after = await snapshotRow(supabase, "schedule_emergencies", body.id);
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "update",
+      targetId: body.id,
+      targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+      before,
+      after,
+      summary: "突発対応を保存",
+    });
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -371,6 +437,7 @@ export async function POST(request: Request) {
     if (!body.id || typeof body.returned !== "boolean") {
       return NextResponse.json({ error: "入力内容を確認してください。" }, { status: 400 });
     }
+    const before = await snapshotRow(supabase, "schedule_emergencies", body.id);
     if (body.returned === true && typeof body.returnedAt === "string") {
       const { isValidReturnedAtIso } = await import("@/lib/schedule/returned-at");
       const returnedAt = body.returnedAt.trim();
@@ -388,6 +455,16 @@ export async function POST(request: Request) {
           { status: isMissing(error) ? 503 : 400 }
         );
       }
+      const after = await snapshotRow(supabase, "schedule_emergencies", body.id);
+      await auditWrite(request, {
+        feature: "schedule_today",
+        action: "update",
+        targetId: body.id,
+        targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+        before,
+        after,
+        summary: "突発対応の帰社時刻を保存",
+      });
       return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
     }
     const { error } = await supabase.rpc("set_schedule_emergency_returned", {
@@ -400,6 +477,16 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
+    const after = await snapshotRow(supabase, "schedule_emergencies", body.id);
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "update",
+      targetId: body.id,
+      targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+      before,
+      after,
+      summary: body.returned ? "突発対応を帰社" : "突発対応を未帰社に戻す",
+    });
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -432,6 +519,10 @@ export async function POST(request: Request) {
         }
       }
     }
+    const before = await snapshotRow(supabase, "schedule_emergencies", body.id);
+    if (!before || before.deleted_at) {
+      return NextResponse.json({ error: "突発対応が見つかりません。" }, { status: 404 });
+    }
     const { error } = await supabase.rpc("cancel_schedule_emergency", { p_id: body.id });
     if (error) {
       return NextResponse.json(
@@ -439,7 +530,48 @@ export async function POST(request: Request) {
         { status: isMissing(error) ? 503 : 400 }
       );
     }
-    await syncServiceRecordsAfterEmergencyChange(supabase, { removedIds: [body.id] });
+    const actor = await calendarActorStamp(request);
+    const scheduleId = String(before.schedule_id ?? "");
+    await recordCalendarDeletion(supabase, {
+      kind: "emergency",
+      targetId: body.id,
+      relatedIds: {
+        schedule_id: before.origin === "standalone" ? scheduleId : null,
+        emergency_id: body.id,
+      },
+      customerName: String(before.customer_name ?? ""),
+      workDate: null,
+      equipment: [
+        {
+          equipment_name: String(before.equipment_name ?? ""),
+          machine_number: "",
+          facility_name: "",
+        },
+      ],
+      snapshot: before,
+      actor,
+    });
+    if (before.origin === "standalone" && scheduleId) {
+      await supabase
+        .from("schedules")
+        .update({ deleted_by: actor.deletedBy })
+        .eq("id", scheduleId);
+      await syncServiceRecordsAfterScheduleChange(
+        supabase,
+        { savedIds: [scheduleId], request }
+      ).catch(() => undefined);
+    }
+    await syncServiceRecordsAfterEmergencyChange(supabase, { removedIds: [body.id], request });
+    const after = await snapshotRow(supabase, "schedule_emergencies", body.id);
+    await auditWrite(request, {
+      feature: "schedule_today",
+      action: "delete",
+      targetId: body.id,
+      targetName: targetNameFrom(before, ["customer_name", "site_name"]),
+      before,
+      after,
+      summary: "突発対応を取消",
+    });
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   }
 

@@ -15,6 +15,8 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { withBusinessIdempotency } from "@/lib/operation-log/idempotency";
 
 export const maxDuration = 60;
 
@@ -47,6 +49,10 @@ export async function GET(request: Request) {
 
 /** 確認後の取り込み。1つのRPCで追加・金額更新・履歴保存を行い、失敗時は全体を戻す。 */
 export async function POST(request: Request) {
+  return withBusinessIdempotency(request, "smartpass/import", () => postSmartpassImport(request));
+}
+
+async function postSmartpassImport(request: Request) {
   const auth = await requireSmartpassImportAdmin(request);
   if (!auth.ok) return auth.response;
   if (!isSupabaseAdminConfigured()) {
@@ -164,6 +170,43 @@ export async function POST(request: Request) {
     skipped_duplicate_count?: number;
     replayed?: boolean;
   } | null;
+
+  if (result?.replayed !== true) {
+    await auditWrite(request, {
+      feature: "smartpass",
+      action: "import",
+      targetId: result?.import_id ?? null,
+      targetName: plan.filename,
+      summary: `SmartPass取込: 追加${result?.inserted_count ?? 0}件 / 更新${result?.updated_count ?? 0}件`,
+      after: {
+        importId: result?.import_id ?? null,
+        filename: plan.filename,
+        insertedCount: result?.inserted_count ?? 0,
+        updatedCount: result?.updated_count ?? 0,
+        skippedDuplicateCount: result?.skipped_duplicate_count ?? 0,
+      },
+      details: plan.writeRows.map((row) => ({
+        targetName: [row.parent_part_number, row.model_number, row.model_name].filter(Boolean).join(" / "),
+        action: row.expected_exists ? "update" : "create",
+        before: row.expected_exists
+          ? {
+              parent_part_number: row.parent_part_number,
+              model_number: row.model_number,
+              model_name: row.model_name,
+              standard_amount: row.expected_standard_amount,
+              order_amount: row.expected_order_amount,
+            }
+          : null,
+        after: {
+          parent_part_number: row.parent_part_number,
+          model_number: row.model_number,
+          model_name: row.model_name,
+          standard_amount: row.standard_amount,
+          order_amount: row.order_amount,
+        },
+      })),
+    });
+  }
 
   return NextResponse.json(
     {

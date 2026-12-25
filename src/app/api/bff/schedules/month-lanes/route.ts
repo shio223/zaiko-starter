@@ -12,6 +12,8 @@ import { type MonthLaneAssignment } from "@/lib/schedule/month-lanes";
 import type { Schedule } from "@/lib/types/schedule";
 import { groupSchedulesByDate } from "@/lib/utils/schedule";
 import { datesOfMonth, isValidMonthKey, monthKeyOf } from "@/lib/utils/schedule-date";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 const MISSING =
   "予定の並び順を保存する準備がまだできていません。supabase/migrations/052_schedule_month_lanes.sql を適用してください。";
@@ -269,6 +271,16 @@ export async function POST(request: Request) {
     return bffError(saved.error.message, 400);
   }
 
+  const after = await snapshotRow(guard.supabase, "schedules", body.scheduleId);
+  await auditWrite(request, {
+    feature: "schedule_month",
+    action: "update",
+    targetId: body.scheduleId,
+    targetName: targetNameFrom(after, ["customer_name", "site_name"]) || body.scheduleId,
+    before: { lanes: currentAssignments, revision: currentRevision },
+    after: { lanes: planned.assignments, revision: saved.data, month: body.month, targetLane: body.targetLane },
+    summary: "月間予定の表示列を変更",
+  });
   return bffJson({
     revision: typeof saved.data === "string" ? saved.data : currentRevision,
     lanes: planned.assignments,

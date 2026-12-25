@@ -3,6 +3,8 @@ import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { workDatesBetween, type BusinessDayOverridesMap } from "@/lib/schedule/business-days";
 import { promoteDatesError, promoteWorkDates } from "@/lib/schedule/held-work";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 function json(status: number, body: Record<string, unknown>) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -47,6 +49,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!multi && dates.length === 1 && !workDatesBetween(dates[0], dates[0], overrides)?.length) {
     // 1日指定はその日を使う。複数日で作業日が無い場合は promoteWorkDates が null。
   }
+  const before = await snapshotRow(supabase, "held_works", id);
+  if (!before || before.deleted_at) {
+    return json(404, { error: "この保留工事はすでにカレンダーへ移っているか、削除されています。" });
+  }
   const { data, error } = await supabase.rpc("promote_held_work", { p_id: id, p_dates: dates });
   if (error) {
     const message = error.message ?? "";
@@ -69,10 +75,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const rows = await loadSeriesRows(supabase, savedId);
       await syncServiceRecordsAfterScheduleChange(supabase, {
         savedIds: rows.length > 0 ? rows.map((row) => row.id) : [savedId],
+        request,
       });
     } catch {
-      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedId] });
+      await syncServiceRecordsAfterScheduleChange(supabase, { savedIds: [savedId], request });
     }
   }
+  const afterSchedule = savedId ? await snapshotRow(supabase, "schedules", savedId) : null;
+  await auditWrite(request, {
+    feature: "held_works",
+    action: "complete",
+    targetId: id,
+    targetName: targetNameFrom(before, ["customer_name", "site_name"]),
+    before,
+    after: { heldWorkId: id, scheduleId: savedId || data, dates, schedule: afterSchedule },
+    summary: "保留工事をカレンダーへ登録",
+  });
   return json(200, { id: data });
 }

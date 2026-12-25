@@ -53,21 +53,40 @@ export async function loadSeriesRows(
   supabase: SupabaseClient,
   id: string
 ): Promise<SeriesRow[]> {
-  const { data, error } = await supabase
+  let current = await supabase
     .from("schedules")
-    .select("id,schedule_date,series_id")
+    .select("id,schedule_date,series_id,deleted_at")
     .eq("id", id)
     .maybeSingle();
-  if (error) throw new Error(error.message);
-  if (!data) return [];
-  const row = data as SeriesRow;
+  if (current.error && /deleted_at/.test(current.error.message ?? "")) {
+    current = await supabase
+      .from("schedules")
+      .select("id,schedule_date,series_id")
+      .eq("id", id)
+      .maybeSingle();
+  }
+  if (current.error) throw new Error(current.error.message);
+  if (!current.data) return [];
+  const row = current.data as SeriesRow & { deleted_at?: string | null };
+  if (row.deleted_at) return [];
   if (!row.series_id) return [row];
   const siblings = await supabase
     .from("schedules")
-    .select("id,schedule_date,series_id")
-    .eq("series_id", row.series_id);
+    .select("id,schedule_date,series_id,deleted_at")
+    .eq("series_id", row.series_id)
+    .is("deleted_at", null);
+  if (siblings.error && /deleted_at/.test(siblings.error.message ?? "")) {
+    const fallback = await supabase
+      .from("schedules")
+      .select("id,schedule_date,series_id")
+      .eq("series_id", row.series_id);
+    if (fallback.error) throw new Error(fallback.error.message);
+    return (fallback.data ?? []) as SeriesRow[];
+  }
   if (siblings.error) throw new Error(siblings.error.message);
-  return (siblings.data ?? []) as SeriesRow[];
+  return ((siblings.data ?? []) as Array<SeriesRow & { deleted_at?: string | null }>).filter(
+    (item) => !item.deleted_at
+  );
 }
 
 /** 予定ごとの共通担当。連続日程の他の日へはコピーしない。 */
@@ -245,12 +264,23 @@ export async function loadEquipmentUnitsByScheduleIds(
   if (scheduleIds.length === 0) return { status: "ok", bySchedule };
   const withChanged = await supabase
     .from("schedule_equipment_units")
-    .select("schedule_id,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids,machine_key,schedule_changed,schedule_changed_reason,moved_at")
+    .select("schedule_id,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids,machine_key,schedule_changed,schedule_changed_reason,moved_at,deleted_at")
     .in("schedule_id", scheduleIds)
     .is("moved_at", null)
+    .is("deleted_at", null)
     .order("unit_index", { ascending: true });
   let data: Array<Record<string, unknown>> | null = withChanged.data as Array<Record<string, unknown>> | null;
   let error = withChanged.error;
+  if (error && (error.code === "42703" || /deleted_at/.test(error.message))) {
+    const withoutDeleted = await supabase
+      .from("schedule_equipment_units")
+      .select("schedule_id,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids,machine_key,schedule_changed,schedule_changed_reason,moved_at")
+      .in("schedule_id", scheduleIds)
+      .is("moved_at", null)
+      .order("unit_index", { ascending: true });
+    data = withoutDeleted.data as Array<Record<string, unknown>> | null;
+    error = withoutDeleted.error;
+  }
   if (error && (error.code === "42703" || /schedule_changed|moved_at/.test(error.message))) {
     const withFacility = await supabase
       .from("schedule_equipment_units")
@@ -306,8 +336,9 @@ export async function loadEquipmentUnitsByScheduleIds(
       schedule_changed?: boolean | null;
       schedule_changed_reason?: string | null;
       moved_at?: string | null;
+      deleted_at?: string | null;
     };
-    if (item.moved_at) continue;
+    if (item.moved_at || item.deleted_at) continue;
     const list = bySchedule.get(item.schedule_id) ?? [];
     list.push({
       unit_index: Number(item.unit_index),

@@ -5,6 +5,8 @@ import type { RegisteredDevice } from "@/lib/device-auth/types";
 import { supportChatOperatorAllowed } from "@/lib/smartpass/manual-permission";
 import { jstDateKey } from "@/lib/support-chat/time";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { summarizeChatBody } from "@/lib/operation-log/sanitize";
 
 const PAGE = 30;
 const EMOJIS = new Set(["👍", "👀", "✅", "🙏"]);
@@ -396,17 +398,27 @@ export async function POST(request: Request) {
       }
       const { data: row } = await supabase
         .from("support_chat_messages")
-        .select("id")
+        .select("id,request_status")
         .eq("id", id)
         .is("deleted_at", null)
         .maybeSingle();
       if (!row) return json(404, { error: "投稿が見つかりません。" });
+      const beforeStatus = (row as { request_status?: string | null }).request_status ?? null;
       const { error } = await supabase
         .from("support_chat_messages")
         .update({ request_status: status })
         .eq("id", id)
         .is("deleted_at", null);
       if (error) return json(500, { error: "状態を保存できませんでした。" });
+      await auditWrite(request, {
+        feature: "support_chat",
+        action: "update",
+        targetId: id,
+        targetName: "対応状況",
+        before: { request_status: beforeStatus },
+        after: { request_status: status },
+        summary: "チャットの対応状況を変更",
+      });
       return json(200, { ok: true, id, request_status: status });
     }
 
@@ -428,6 +440,15 @@ export async function POST(request: Request) {
           .eq("message_id", id)
           .eq("device_id", device.id)
           .eq("emoji", emoji);
+        await auditWrite(request, {
+          feature: "support_chat",
+          action: "delete",
+          targetId: id,
+          targetName: emoji,
+          before: { emoji },
+          after: null,
+          summary: "リアクションを外す",
+        });
       } else {
         const { error } = await supabase.from("support_chat_reactions").insert({
           message_id: id,
@@ -435,6 +456,15 @@ export async function POST(request: Request) {
           emoji,
         });
         if (error) return json(500, { error: "リアクションを保存できませんでした。" });
+        await auditWrite(request, {
+          feature: "support_chat",
+          action: "create",
+          targetId: id,
+          targetName: emoji,
+          before: null,
+          after: { emoji },
+          summary: "リアクションを付ける",
+        });
       }
       return json(200, { ok: true });
     }
@@ -444,7 +474,7 @@ export async function POST(request: Request) {
       if (!id) return json(400, { error: "対象を確認してください。" });
       const { data: row } = await supabase
         .from("support_chat_messages")
-        .select("sender_device_id")
+        .select("sender_device_id,body,image_path,deleted_at")
         .eq("id", id)
         .maybeSingle();
       if (!row) return json(404, { error: "投稿が見つかりません。" });
@@ -457,6 +487,18 @@ export async function POST(request: Request) {
         .update({ deleted_at: new Date().toISOString(), body: "", image_path: null })
         .eq("id", id);
       if (error) return json(500, { error: "削除できませんでした。" });
+      await auditWrite(request, {
+        feature: "support_chat",
+        action: "delete",
+        targetId: id,
+        targetName: "チャット投稿",
+        before: {
+          ...summarizeChatBody(String((row as { body?: string }).body ?? "")),
+          has_image: Boolean((row as { image_path?: string | null }).image_path),
+        },
+        after: { deleted: true },
+        summary: "チャット投稿を削除",
+      });
       return json(200, { ok: true });
     }
 
@@ -495,6 +537,19 @@ export async function POST(request: Request) {
       await supabase.from("support_chat_reads").upsert({
         device_id: device.id,
         last_read_at: new Date().toISOString(),
+      });
+      await auditWrite(request, {
+        feature: "support_chat",
+        action: "create",
+        targetId: String(created.id),
+        targetName: asRequest ? "依頼" : "チャット投稿",
+        before: null,
+        after: {
+          ...summarizeChatBody(text),
+          has_image: Boolean(imagePath),
+          as_request: asRequest,
+        },
+        summary: asRequest ? "依頼を投稿" : "チャットを投稿",
       });
       return json(200, { ok: true, message: created });
     }

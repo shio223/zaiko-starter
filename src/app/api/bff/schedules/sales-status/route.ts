@@ -3,6 +3,8 @@ import { requireAppApiUser } from "@/lib/auth/api-auth";
 import { isMissingSalesNoneColumn, salesStatusPatch, type SalesStatus } from "@/lib/schedule/sales-status";
 import { isMissingMarkColumn } from "@/lib/supabase/schedule-series";
 import { createSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabase/server-admin";
+import { auditWrite } from "@/lib/operation-log/hooks";
+import { snapshotRow, targetNameFrom } from "@/lib/operation-log/record";
 
 const MISSING =
   "売上状態を保存する準備がまだできていません。supabase/migrations/055_held_works_sales_status.sql を適用してください。";
@@ -45,9 +47,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "お客様先の予定だけ売上状態を変えられます。" }, { status: 400 });
   }
 
+  const before = await snapshotRow(supabase, "schedules", body.id);
   const patch = salesStatusPatch(body.status);
   const seriesId = typeof current.data.series_id === "string" ? current.data.series_id : "";
-  let query = supabase.from("schedules").update(patch);
+  let query = supabase.from("schedules").update(patch).is("deleted_at", null);
   query = seriesId ? query.eq("series_id", seriesId) : query.eq("id", body.id);
   const { error } = await query;
   if (error) {
@@ -56,6 +59,16 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  const after = await snapshotRow(supabase, "schedules", body.id);
+  await auditWrite(request, {
+    feature: "schedule_today",
+    action: "update",
+    targetId: body.id,
+    targetName: targetNameFrom(after ?? before, ["customer_name", "site_name"]),
+    before,
+    after: after ?? patch,
+    summary: `売上状態: ${body.status}`,
+  });
   return NextResponse.json(
     { ok: true, ...patch },
     { headers: { "Cache-Control": "no-store" } }
