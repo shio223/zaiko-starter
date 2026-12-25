@@ -821,6 +821,11 @@ export function TodayBoard() {
             />
           </label>
           <div className="today-date-nav-end">
+            {!isToday && (
+              <button type="button" onClick={() => goToDate(today)} className={NAV_BUTTON_CLASS_TODAY}>
+                {display.lockedDisplay ? "今日に戻る" : "今日"}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => goToDate(addDays(date, 1))}
@@ -828,11 +833,6 @@ export function TodayBoard() {
             >
               次 ▶
             </button>
-            {!isToday && (
-              <button type="button" onClick={() => goToDate(today)} className={NAV_BUTTON_CLASS_TODAY}>
-                {display.lockedDisplay ? "今日に戻る" : "今日"}
-              </button>
-            )}
           </div>
         </div>
         )}

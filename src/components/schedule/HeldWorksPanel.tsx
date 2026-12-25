@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
-import { ScheduleChangedMark } from "@/components/schedule/ScheduleChangedMark";
 import { ScheduleFormDialog } from "@/components/schedule/ScheduleFormDialog";
 import { authedFetch } from "@/lib/api/authed-fetch";
 import { getEquipmentUnits } from "@/lib/schedule/equipment-units";
@@ -174,25 +173,41 @@ export function HeldWorksPanel({ readOnly, onClose }: { readOnly: boolean; onClo
               .map((part) => part?.trim() ?? "")
               .filter((part) => part && part !== heading)
               .join(" / ");
+            const scheduleChanged = Boolean(
+              work.schedule_changed || units.some((unit) => unit.schedule_changed)
+            );
+            const scheduleChangedReason =
+              work.schedule_changed_reason ||
+              units.find((unit) => unit.schedule_changed)?.schedule_changed_reason ||
+              "";
+            const monthBadge = heldMonthBadge(work.preferred_month);
+            const flagCount = (monthBadge ? 1 : 0) + (work.parts_waiting ? 1 : 0) + (scheduleChanged ? 1 : 0);
             return (
             <article
               key={work.id}
               className={`relative min-w-0 rounded-xl border-2 bg-slate-50 p-3 ${selectedId === work.id ? "border-blue-600" : "border-slate-200"}`}
               onClick={() => setSelectedId(work.id)}
             >
-              {(heldMonthBadge(work.preferred_month) || work.parts_waiting) && (
+              {flagCount > 0 && (
                 <span className="absolute right-2 top-2 flex flex-col items-end gap-0.5">
-                  {heldMonthBadge(work.preferred_month) && (
+                  {monthBadge && (
                     <span className="rounded bg-blue-100 px-1 text-[11px] font-bold text-blue-900">
-                      {heldMonthBadge(work.preferred_month)}
+                      {monthBadge}
                     </span>
                   )}
                   {work.parts_waiting && (
                     <span className="rounded bg-orange-100 px-1 text-[11px] font-bold text-orange-900">部品待ち</span>
                   )}
+                  {scheduleChanged && (
+                    <span className="rounded bg-green-600 px-1 text-[11px] font-bold text-white">予定変更</span>
+                  )}
                 </span>
               )}
-              <p className="min-w-0 max-w-full whitespace-normal break-words pr-16 text-sm font-bold leading-snug text-slate-900">
+              <div
+                className={flagCount > 0 ? "pr-16" : undefined}
+                style={flagCount > 0 ? { minHeight: flagCount * 18 } : undefined}
+              >
+              <p className="min-w-0 max-w-full whitespace-normal break-words text-sm font-bold leading-snug text-slate-900">
                 {work.is_tentative && (
                   <span className="mr-0.5 inline-block rounded border border-orange-400 bg-amber-100 px-0.5 text-[11px] font-bold text-orange-800">仮</span>
                 )}
@@ -204,18 +219,12 @@ export function HeldWorksPanel({ readOnly, onClose }: { readOnly: boolean; onClo
               {detail && (
                 <p className="mt-1 min-w-0 max-w-full whitespace-normal break-words text-xs text-slate-600">{detail}</p>
               )}
-              {(work.schedule_changed || units.some((unit) => unit.schedule_changed)) && (
-                <div className="mt-1">
-                  <ScheduleChangedMark
-                    changed
-                    reason={
-                      work.schedule_changed_reason ||
-                      units.find((unit) => unit.schedule_changed)?.schedule_changed_reason ||
-                      ""
-                    }
-                  />
-                </div>
-              )}
+              {scheduleChanged && scheduleChangedReason.trim() ? (
+                <p className="mt-1 text-[11px] font-bold text-green-800">
+                  {scheduleChangedReason.trim()}
+                </p>
+              ) : null}
+              </div>
               {units.map((unit) => {
                 const workText = unit.inspection_type.trim();
                 const name = unit.equipment_name.trim();
