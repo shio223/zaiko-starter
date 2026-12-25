@@ -209,7 +209,7 @@ export function HeldWorksPanel({ readOnly, onClose }: { readOnly: boolean; onClo
                 const facility = (unit.facility_name ?? "").trim();
                 if (!workText && !name && !facility) return null;
                 return (
-                  <div key={unit.unit_index} className="mt-1 flex max-w-full flex-wrap items-start gap-x-1 text-[12px] leading-snug text-slate-900">
+                  <div key={unit.unit_index} className="mt-1 flex w-full min-w-0 max-w-full flex-wrap items-start gap-x-1 text-[12px] leading-snug text-slate-900">
                     {workText ? (
                       <span className="min-w-0 whitespace-normal break-words font-bold text-red-700">
                         {dual ? `${unit.unit_index}台目 ` : ""}

@@ -1536,7 +1536,7 @@ const PlaceRow = memo(function PlaceRow({
                     const facility = (unit.facility_name ?? "").trim();
                     if (!work && !name && !facility) return null;
                     return (
-                      <span key={unit.unit_index} className="flex max-w-full flex-wrap items-start gap-x-1 gap-y-0.5">
+                      <span key={unit.unit_index} className="flex w-full min-w-0 max-w-full flex-wrap items-start gap-x-1 gap-y-0.5">
                         {work ? (
                           <span className={`${boardSubClass(compactView, alwaysDensity)} min-w-0 font-bold text-red-700`}>
                             {dual ? `${unit.unit_index}台目 ` : ""}

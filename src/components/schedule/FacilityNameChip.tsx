@@ -20,18 +20,20 @@ export function EquipmentIdentityChip({
       </span>
     );
   }
+  const fullText = [facility, name].filter(Boolean).join(" / ");
   return (
     <span
-      className={`inline-block max-w-full rounded bg-gray-100 px-1 py-px text-left align-middle font-normal ${sizeClass}`}
+      className={`block w-full min-w-0 max-w-full rounded bg-gray-100 px-1 py-px text-left align-middle font-normal ${sizeClass}`}
+      title={fullText}
     >
       <span
-        className="block whitespace-normal break-words leading-[1.2]"
+        className="block truncate leading-[1.2]"
         style={{ color: "#15803D" }}
       >
         {facility}
       </span>
       {name ? (
-        <span className="block whitespace-normal break-words leading-[1.2] text-gray-700">
+        <span className="block truncate leading-[1.2] text-gray-700">
           {name}
         </span>
       ) : null}

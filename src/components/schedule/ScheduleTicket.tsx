@@ -316,7 +316,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
           const facility = (unit.facility_name ?? "").trim();
           if (!name && !work && !facility) return null;
           return (
-            <div key={unit.unit_index} className={`${gapTop} flex max-w-full flex-wrap items-start gap-x-1 text-[12px] leading-snug text-slate-900`}>
+            <div key={unit.unit_index} className={`${gapTop} flex w-full min-w-0 max-w-full flex-wrap items-start gap-x-1 text-[12px] leading-snug text-slate-900`}>
               {work ? (
                 <span className="min-w-0 whitespace-normal break-words font-bold text-red-700">
                   {dual ? `${unit.unit_index}台目 ` : ""}
