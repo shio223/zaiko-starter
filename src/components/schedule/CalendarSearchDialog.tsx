@@ -7,6 +7,15 @@ import { CASE_OWNERS } from "@/lib/schedule/case-owner";
 import type { CalendarSearchHit } from "@/lib/schedule/calendar-search";
 import { fetchScheduleMembers } from "@/lib/supabase/schedules";
 import type { ScheduleMember } from "@/lib/types/schedule";
+import { formatFullDate, isValidDateKey } from "@/lib/utils/schedule-date";
+
+function searchDateLabel(workDate: string): string {
+  return isValidDateKey(workDate) ? formatFullDate(workDate) : workDate;
+}
+
+function searchField(value: string): string {
+  return value.trim() || "―";
+}
 
 export function CalendarSearchDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
@@ -156,16 +165,17 @@ export function CalendarSearchDialog({ onClose }: { onClose: () => void }) {
               onClick={() => openHit(hit)}
               className="mb-2 w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-3 py-2 text-left hover:bg-sky-50"
             >
-              <p className="text-base font-bold text-slate-900">
-                {hit.work_date}　{hit.company_name || "（名称なし）"}
+              <p className="text-base font-bold text-blue-700">{searchDateLabel(hit.work_date)}</p>
+              <p className="text-base font-bold text-slate-900">{hit.company_name || "（名称なし）"}</p>
+              <p className="text-sm text-slate-700">設備名：{searchField(hit.facility_name)}</p>
+              <p className="flex flex-wrap gap-x-3 text-sm text-slate-700">
+                <span>機械型式：{searchField(hit.equipment_name)}</span>
+                <span>機械番号：{searchField(hit.machine_number)}</span>
               </p>
-              <p className="text-sm text-slate-700">
-                設備名 {hit.facility_name || "—"}　機械型式 {hit.equipment_name || "—"}　機械番号{" "}
-                {hit.machine_number || "—"}
-              </p>
-              <p className="text-sm text-slate-700">作業内容 {hit.work_content || "—"}</p>
-              <p className="text-sm text-slate-700">
-                作業者 {hit.workers || "—"}　ハンコ担当者 {hit.case_owner || "—"}
+              <p className="text-sm text-slate-700">作業内容：{searchField(hit.work_content)}</p>
+              <p className="flex flex-wrap gap-x-3 text-sm text-slate-700">
+                <span>作業者：{searchField(hit.workers)}</span>
+                <span>ハンコ担当者：{searchField(hit.case_owner)}</span>
               </p>
             </button>
           ))}
@@ -205,8 +215,15 @@ export function CalendarSearchButton({
   onClick: () => void;
 }) {
   return (
-    <button type="button" onClick={onClick} className={className} aria-label="予定を検索" title="予定を検索">
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center justify-center gap-0.5 ${className}`}
+      aria-label="予定を検索"
+      title="予定を検索"
+    >
       <SearchNavIcon />
+      <span>検索</span>
     </button>
   );
 }

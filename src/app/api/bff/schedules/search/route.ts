@@ -14,6 +14,7 @@ import {
 import { expandUndatedCalendarDays } from "@/lib/service-records/past-calendar";
 import { PAST_CALENDAR_FROM, PAST_CALENDAR_TO } from "@/lib/service-records/windows";
 import type { ScheduleMember } from "@/lib/types/schedule";
+import { todayDateKey } from "@/lib/utils/schedule-date";
 
 const LIVE_SELECT =
   "id,schedule_date,entry_type,customer_name,site_name,case_owner,deleted_at,schedule_assignments(member_id)";
@@ -70,7 +71,7 @@ async function loadMembers(supabase: SupabaseClient) {
   return (data ?? []) as ScheduleMember[];
 }
 
-async function loadLiveSchedules(supabase: SupabaseClient): Promise<LiveScheduleRow[]> {
+async function loadLiveSchedules(supabase: SupabaseClient, today: string): Promise<LiveScheduleRow[]> {
   const rows: LiveScheduleRow[] = [];
   const pageSize = 500;
   for (let from = 0; from < 8000; from += pageSize) {
@@ -79,6 +80,7 @@ async function loadLiveSchedules(supabase: SupabaseClient): Promise<LiveSchedule
       .select(LIVE_SELECT)
       .eq("entry_type", "visit")
       .gt("schedule_date", PAST_CALENDAR_TO)
+      .lte("schedule_date", today)
       .is("deleted_at", null)
       .order("schedule_date", { ascending: false })
       .range(from, from + pageSize - 1);
@@ -90,6 +92,7 @@ async function loadLiveSchedules(supabase: SupabaseClient): Promise<LiveSchedule
         .select("id,schedule_date,entry_type,customer_name,site_name,case_owner,schedule_assignments(member_id)")
         .eq("entry_type", "visit")
         .gt("schedule_date", PAST_CALENDAR_TO)
+        .lte("schedule_date", today)
         .order("schedule_date", { ascending: false })
         .range(from, from + pageSize - 1);
       data = fallback.data;
@@ -101,6 +104,7 @@ async function loadLiveSchedules(supabase: SupabaseClient): Promise<LiveSchedule
         .select("id,schedule_date,entry_type,customer_name,site_name,deleted_at,schedule_assignments(member_id)")
         .eq("entry_type", "visit")
         .gt("schedule_date", PAST_CALENDAR_TO)
+        .lte("schedule_date", today)
         .is("deleted_at", null)
         .order("schedule_date", { ascending: false })
         .range(from, from + pageSize - 1);
@@ -112,7 +116,7 @@ async function loadLiveSchedules(supabase: SupabaseClient): Promise<LiveSchedule
     rows.push(...batch);
     if (batch.length < pageSize) break;
   }
-  return rows.filter((row) => !row.deleted_at);
+  return rows.filter((row) => !row.deleted_at && row.schedule_date <= today);
 }
 
 async function loadUnits(supabase: SupabaseClient, scheduleIds: string[]): Promise<UnitRow[]> {
@@ -258,7 +262,8 @@ export async function GET(request: Request) {
         ? ({ id: "", name: memberName } as ScheduleMember)
         : null;
 
-    const liveSchedules = await loadLiveSchedules(guard.supabase);
+    const today = todayDateKey();
+    const liveSchedules = await loadLiveSchedules(guard.supabase, today);
     const units = await loadUnits(
       guard.supabase,
       liveSchedules.map((row) => row.id)
@@ -322,6 +327,7 @@ export async function GET(request: Request) {
     const excelRows = await loadExcelRows(guard.supabase);
     for (const row of excelRows) {
       if (!row.work_date) continue;
+      if (row.work_date > today) continue;
       if (!matchesCompanyQuery(company, [row.company_name])) continue;
       if (member && !workersMatchMember(row.workers ?? "", member.name)) continue;
       hits.push({
