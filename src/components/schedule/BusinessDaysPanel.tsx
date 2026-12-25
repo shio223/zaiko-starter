@@ -139,15 +139,14 @@ export function BusinessDaysPanel() {
         <p className="mt-2 text-lg text-slate-700">
           既定：月〜金と第1・第3土曜日が営業日。日曜・その他の土曜・国民の祝日（振替休日・国民の休日含む）は休日。
           祝日と第1・第3土曜が重なる日は祝日を優先して休業です。
-          お盆・年末年始・臨時出勤など、管理者の個別設定が最優先です。
+          お盆・年末年始・臨時出勤など、個別設定が最優先です。
         </p>
         <p className="mt-1 text-base font-bold text-amber-900">
           設定を後から変えても、すでに登録した予定は自動では増えたり消えたりしません。
         </p>
         {!canEdit && (
           <p className="mt-2 text-base font-bold text-slate-800">
-            閲覧のみです。営業日・休日の変更は管理者だけが行えます（管理者ログインが必要です）。
-            予定登録時に休日を作業日へ含める操作は、これまでどおり一般利用者もできます。
+            閲覧のみです。この端末では営業日・休日を変更できません。
           </p>
         )}
       </div>
@@ -305,7 +304,7 @@ export function BusinessDaysPanel() {
             </>
           ) : (
             <p className="rounded-xl bg-slate-100 px-4 py-3 text-base font-bold text-slate-800">
-              この日の設定変更は管理者のみ可能です。
+              この端末では、この日の設定を変更できません。
             </p>
           )}
         </div>

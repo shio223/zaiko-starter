@@ -603,8 +603,9 @@ export function ScheduleFormDialog({
     setError(null);
     try {
       const reason = changedReasonDraft.trim();
+      // 予定変更ポップアップからの保留移動は、確定前でもフラグを引き継ぐ。理由が空でもフラグは残す。
       await moveScheduleUnitToHeldWork(editing.id, unit.machine_key, {
-        schedule_changed: Boolean(unit.schedule_changed) || reason !== "",
+        schedule_changed: true,
         schedule_changed_reason: reason,
       });
       setHoldConfirmOpen(false);
