@@ -9,6 +9,7 @@ export function emptyEquipmentUnit(): ScheduleEquipmentUnit {
     unit_index: 1,
     equipment_name: "",
     machine_number: "",
+    facility_name: "",
     inspection_type: "",
     member_ids: [],
   };
@@ -42,6 +43,7 @@ export function getEquipmentUnits(
       unit_index: 1,
       equipment_name: schedule.equipment_name ?? "",
       machine_number: "",
+      facility_name: "",
       inspection_type: schedule.inspection_type ?? "",
       member_ids: [],
     },
@@ -51,6 +53,8 @@ export function getEquipmentUnits(
     units.push({
       unit_index: 2,
       equipment_name: schedule.equipment_name_2 ?? "",
+      machine_number: "",
+      facility_name: "",
       inspection_type: schedule.inspection_type_2 ?? "",
       member_ids: Array.isArray(schedule.equipment2_member_ids)
         ? schedule.equipment2_member_ids
@@ -73,6 +77,7 @@ export function normalizeEquipmentUnits(
         unit_index: index + 1,
         equipment_name: String(unit.equipment_name ?? "").trim(),
         machine_number: String(unit.machine_number ?? "").trim(),
+        facility_name: String(unit.facility_name ?? "").trim(),
         inspection_type: String(unit.inspection_type ?? "").trim(),
         member_ids: Array.isArray(unit.member_ids)
           ? [...new Set(unit.member_ids.filter((id): id is string => typeof id === "string" && Boolean(id)))]

@@ -25,6 +25,7 @@ export function ticketCopyDraft(schedule: Schedule, date: string): TicketCopyDra
     unit_index: unit.unit_index,
     equipment_name: unit.equipment_name,
     machine_number: unit.machine_number ?? "",
+    facility_name: unit.facility_name ?? "",
     inspection_type: unit.inspection_type,
     member_ids: [] as string[],
   }));

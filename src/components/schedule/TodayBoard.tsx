@@ -44,6 +44,7 @@ import {
   scheduleWithEmergencyOverlay,
   synthesizeScheduleForCarryOver,
 } from "@/lib/schedule/emergency-display";
+import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
 import {
   getEquipmentUnits,
   multiEquipmentLabel,
@@ -1532,20 +1533,21 @@ const PlaceRow = memo(function PlaceRow({
                   {equipmentUnitsForRow.map((unit) => {
                     const work = unit.inspection_type.trim();
                     const name = unit.equipment_name.trim();
-                    if (!work && !name) return null;
+                    const facility = (unit.facility_name ?? "").trim();
+                    if (!work && !name && !facility) return null;
                     return (
-                      <span key={unit.unit_index} className="flex max-w-full flex-wrap items-baseline gap-x-1 gap-y-0.5">
+                      <span key={unit.unit_index} className="flex max-w-full flex-wrap items-start gap-x-1 gap-y-0.5">
                         {work ? (
                           <span className={`${boardSubClass(compactView, alwaysDensity)} min-w-0 font-bold text-red-700`}>
                             {dual ? `${unit.unit_index}台目 ` : ""}
                             {work}
                           </span>
                         ) : null}
-                        {name ? (
-                          <span className="inline-block max-w-full truncate rounded bg-gray-100 px-1 py-px align-middle text-[10px] font-normal leading-[1.4] text-gray-700 md:text-[12px] lg:text-[14px]">
-                            {name}
-                          </span>
-                        ) : null}
+                        <EquipmentIdentityChip
+                          facilityName={facility}
+                          equipmentName={name}
+                          sizeClass="text-[10px] md:text-[12px] lg:text-[14px]"
+                        />
                       </span>
                     );
                   })}

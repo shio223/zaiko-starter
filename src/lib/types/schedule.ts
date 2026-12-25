@@ -28,6 +28,8 @@ export type ScheduleEquipmentUnit = {
   equipment_name: string;
   /** 機械番号。任意。既存の equipment_name は機械型式として維持する */
   machine_number?: string;
+  /** 設備名。任意。機械型式・機械番号とは別項目 */
+  facility_name?: string;
   inspection_type: string;
   /** 空配列＝予定共通の member_ids を使う */
   member_ids: string[];

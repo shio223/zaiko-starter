@@ -57,6 +57,7 @@ type SaveBody = {
     unit_index?: number;
     equipment_name?: string;
     machine_number?: string;
+    facility_name?: string;
     inspection_type?: string;
     member_ids?: string[];
     machine_key?: string;

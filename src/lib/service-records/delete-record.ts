@@ -365,6 +365,7 @@ async function applyAtomicDelete(
         unit_index: index + 1,
         equipment_name: unit.equipment_name,
         machine_number: unit.machine_number ?? "",
+        facility_name: unit.facility_name ?? "",
         inspection_type: unit.inspection_type,
         member_ids: unit.member_ids,
         ...(unit.machine_key ? { machine_key: unit.machine_key } : {}),

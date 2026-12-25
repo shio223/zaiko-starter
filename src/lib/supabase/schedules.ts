@@ -105,6 +105,7 @@ type ScheduleRow = Omit<
     unit_index?: number;
     equipment_name?: string;
     machine_number?: string | null;
+    facility_name?: string | null;
     inspection_type?: string;
     member_ids?: string[] | null;
     machine_key?: string | null;
@@ -189,6 +190,7 @@ function toSchedule(row: ScheduleRow): Schedule {
         unit_index: Number(unit.unit_index ?? index + 1),
         equipment_name: String(unit.equipment_name ?? ""),
         machine_number: String(unit.machine_number ?? ""),
+        facility_name: String(unit.facility_name ?? ""),
         inspection_type: String(unit.inspection_type ?? ""),
         member_ids: Array.isArray(unit.member_ids)
           ? unit.member_ids.filter((id): id is string => typeof id === "string" && Boolean(id))

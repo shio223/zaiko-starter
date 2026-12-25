@@ -8,6 +8,7 @@ import { formatTimeRange } from "@/lib/utils/schedule-date";
 import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
+import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
 import { ScheduleChangedMark } from "@/components/schedule/ScheduleChangedMark";
 import { SalesCompleteStamp } from "@/components/schedule/SalesCompleteStamp";
 import { SalesNoneStamp } from "@/components/schedule/SalesNoneStamp";
@@ -312,20 +313,21 @@ export const ScheduleTicket = memo(function ScheduleTicket({
         equipmentUnits.map((unit) => {
           const name = unit.equipment_name.trim();
           const work = unit.inspection_type.trim();
-          if (!name && !work) return null;
+          const facility = (unit.facility_name ?? "").trim();
+          if (!name && !work && !facility) return null;
           return (
-            <div key={unit.unit_index} className={`${gapTop} flex max-w-full flex-wrap items-baseline gap-x-1 text-[12px] leading-snug text-slate-900`}>
+            <div key={unit.unit_index} className={`${gapTop} flex max-w-full flex-wrap items-start gap-x-1 text-[12px] leading-snug text-slate-900`}>
               {work ? (
                 <span className="min-w-0 whitespace-normal break-words font-bold text-red-700">
                   {dual ? `${unit.unit_index}台目 ` : ""}
                   {work}
                 </span>
               ) : null}
-              {name ? (
-                <span className="max-w-full truncate rounded bg-gray-100 px-1 text-[10px] font-normal leading-snug text-gray-700">
-                  {name}
-                </span>
-              ) : null}
+              <EquipmentIdentityChip
+                facilityName={facility}
+                equipmentName={name}
+                sizeClass="text-[10px]"
+              />
             </div>
           );
         })}

@@ -54,19 +54,32 @@ import type { ScheduleEquipmentUnit } from "@/lib/types/schedule";
 type EquipmentUnitForm = {
   equipment_name: string;
   machine_number: string;
+  facility_name: string;
   inspection_type: string;
   separateMembers: boolean;
   member_ids: string[];
   machine_key?: string;
 };
 
+function emptyUnitForm(): EquipmentUnitForm {
+  return {
+    equipment_name: "",
+    machine_number: "",
+    facility_name: "",
+    inspection_type: "",
+    separateMembers: false,
+    member_ids: [],
+  };
+}
+
 function toUnitForms(
   units: ScheduleEquipmentUnit[]
 ): EquipmentUnitForm[] {
-  const list = units.length > 0 ? units : [{ unit_index: 1, equipment_name: "", machine_number: "", inspection_type: "", member_ids: [] }];
+  const list = units.length > 0 ? units : [{ unit_index: 1, equipment_name: "", machine_number: "", facility_name: "", inspection_type: "", member_ids: [] }];
   return list.map((unit, index) => ({
     equipment_name: unit.equipment_name,
     machine_number: unit.machine_number ?? "",
+    facility_name: unit.facility_name ?? "",
     inspection_type: unit.inspection_type,
     separateMembers: index > 0 && unit.member_ids.length > 0,
     member_ids: unit.member_ids,
@@ -267,6 +280,7 @@ export function ScheduleFormDialog({
     const first: EquipmentUnitForm = {
       equipment_name: ocr?.equipment_name ?? "",
       machine_number: "",
+      facility_name: "",
       inspection_type:
         ocr?.inspection_type ??
         (initialKind === "delivery" ? "納品" : initialKind === "patrol" ? "巡回" : ""),
@@ -279,6 +293,7 @@ export function ScheduleFormDialog({
         {
           equipment_name: ocr.equipment_name_2,
           machine_number: "",
+          facility_name: "",
           inspection_type: ocr.inspection_type_2 ?? "",
           separateMembers: Boolean(ocr.equipment2_member_ids?.length),
           member_ids: ocr.equipment2_member_ids ?? [],
@@ -349,9 +364,13 @@ export function ScheduleFormDialog({
   }, [multiDay, startDate, endDate, overrides, includeHolidayDates]);
 
   useEffect(() => {
-    setIncludeHolidayDates((current) =>
-      current.filter((day) => workPreview.holidays.includes(day))
-    );
+    setIncludeHolidayDates((current) => {
+      const next = current.filter((day) => workPreview.holidays.includes(day));
+      if (next.length === current.length && next.every((day, index) => day === current[index])) {
+        return current;
+      }
+      return next;
+    });
   }, [workPreview.holidays]);
 
   // 入力を直したら、前回の入力エラー表示は消す
@@ -448,15 +467,16 @@ export function ScheduleFormDialog({
       if (current.length >= MAX_EQUIPMENT_UNITS) return current;
       return [
         ...current,
-        { equipment_name: "", machine_number: "", inspection_type: "", separateMembers: false, member_ids: [] },
+        emptyUnitForm(),
       ];
     });
   };
 
   const removeEquipmentUnit = (index: number) => {
     setEquipmentUnits((current) => {
-      if (current.length <= 1 || index === 0) return current;
-      return current.filter((_, i) => i !== index);
+      if (index < 0 || index >= current.length) return current;
+      const next = current.filter((_, i) => i !== index);
+      return next.length > 0 ? next : [emptyUnitForm()];
     });
   };
 
@@ -569,6 +589,7 @@ export function ScheduleFormDialog({
           equipmentUnits.map((unit) => ({
             equipment_name: unit.equipment_name,
             machine_number: unit.machine_number,
+            facility_name: unit.facility_name,
             inspection_type: unit.inspection_type,
             member_ids: blankNewVisitSeries || !unit.separateMembers ? [] : unit.member_ids,
             ...(editing && unit.machine_key ? { machine_key: unit.machine_key } : {}),
@@ -1218,15 +1239,13 @@ export function ScheduleFormDialog({
                       <p className="text-lg font-bold text-slate-900">
                         {multi ? `${index + 1}台目の機器` : "作業・機器"}
                       </p>
-                      {index > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => removeEquipmentUnit(index)}
-                          className="min-h-12 rounded-xl border-2 border-slate-300 bg-white px-4 text-lg font-bold text-slate-700"
-                        >
-                          この機器を削除
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeEquipmentUnit(index)}
+                        className="min-h-12 rounded-xl border-2 border-red-300 bg-white px-4 text-lg font-bold text-red-700"
+                      >
+                        この機器を削除
+                      </button>
                     </div>
                     <section>
                       <label htmlFor={`schedule-equipment-${index}`} className={LABEL_CLASS}>
@@ -1256,6 +1275,22 @@ export function ScheduleFormDialog({
                           updateUnit(index, { machine_number: event.target.value })
                         }
                         placeholder={index === 0 ? "例：12345" : `${index + 1}台目の機械番号`}
+                        className={INPUT_CLASS}
+                      />
+                    </section>
+                    <section>
+                      <label htmlFor={`schedule-facility-name-${index}`} className={LABEL_CLASS}>
+                        設備名
+                        <span className="ml-2 text-lg font-normal text-slate-600">（任意）</span>
+                      </label>
+                      <input
+                        id={`schedule-facility-name-${index}`}
+                        type="text"
+                        value={unit.facility_name}
+                        onChange={(event) =>
+                          updateUnit(index, { facility_name: event.target.value })
+                        }
+                        placeholder="第1工場 コンプレッサー1号機"
                         className={INPUT_CLASS}
                       />
                     </section>

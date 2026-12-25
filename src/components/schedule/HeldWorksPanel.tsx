@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
 import { ScheduleFormDialog } from "@/components/schedule/ScheduleFormDialog";
 import { authedFetch } from "@/lib/api/authed-fetch";
+import { getEquipmentUnits } from "@/lib/schedule/equipment-units";
 import { heldAsSchedule, heldMonthBadge, promoteDatesError, promoteWorkDates, type HeldWork, type HeldWorkInput } from "@/lib/schedule/held-work";
 import { publishCopiedTicket } from "@/lib/schedule/ticket-clipboard";
 import { fetchScheduleMembers } from "@/lib/supabase/schedules";
@@ -165,8 +167,9 @@ export function HeldWorksPanel({ readOnly, onClose }: { readOnly: boolean; onClo
           {works.length === 0 && <p className="text-sm text-slate-600">保留中の工事はありません。</p>}
           {works.map((work) => {
             const heading = scheduleTitle(heldAsSchedule(work));
-            const unit = work.equipment_units[0];
-            const detail = [work.customer_name, work.site_name, unit?.equipment_name, unit?.inspection_type]
+            const units = getEquipmentUnits(heldAsSchedule(work));
+            const dual = units.length >= 2;
+            const detail = [work.customer_name, work.site_name]
               .map((part) => part?.trim() ?? "")
               .filter((part) => part && part !== heading)
               .join(" / ");
@@ -200,6 +203,27 @@ export function HeldWorksPanel({ readOnly, onClose }: { readOnly: boolean; onClo
               {detail && (
                 <p className="mt-1 min-w-0 max-w-full whitespace-normal break-words text-xs text-slate-600">{detail}</p>
               )}
+              {units.map((unit) => {
+                const workText = unit.inspection_type.trim();
+                const name = unit.equipment_name.trim();
+                const facility = (unit.facility_name ?? "").trim();
+                if (!workText && !name && !facility) return null;
+                return (
+                  <div key={unit.unit_index} className="mt-1 flex max-w-full flex-wrap items-start gap-x-1 text-[12px] leading-snug text-slate-900">
+                    {workText ? (
+                      <span className="min-w-0 whitespace-normal break-words font-bold text-red-700">
+                        {dual ? `${unit.unit_index}台目 ` : ""}
+                        {workText}
+                      </span>
+                    ) : null}
+                    <EquipmentIdentityChip
+                      facilityName={facility}
+                      equipmentName={name}
+                      sizeClass="text-[10px]"
+                    />
+                  </div>
+                );
+              })}
               {work.case_owner && <p className="mt-1 text-xs text-slate-600">ハンコ: {work.case_owner}</p>}
               {!readOnly && (
                 <div className="mt-2 flex flex-wrap gap-1">
