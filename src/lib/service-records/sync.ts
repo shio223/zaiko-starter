@@ -256,6 +256,7 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
       continue;
     }
     if (!current.work_content_manual) snapshot.work_content = workContent;
+    // 手動修正した機械番号は、カレンダー同期で上書きしない
     if (!current.machine_number_manual && !(current.machine_number ?? "").trim()) {
       snapshot.machine_number = (unit.machine_number ?? "").trim();
     }
