@@ -3465,6 +3465,53 @@ body.inventory-scroll-lock {
   background: #fce7f3;
 }
 
+.service-records-table td.is-slip-cell {
+  position: relative;
+}
+
+.service-records-table tr td.is-slip-yellow,
+.service-records-table tr.is-trial td.is-slip-yellow,
+.service-records-table tr.is-future td.is-slip-yellow,
+.service-records-table tr.is-selected td.is-slip-yellow,
+.service-records-table tr.is-deleted td.is-slip-yellow {
+  background: #fde047;
+}
+
+.service-records-table tr td.is-slip-diagonal,
+.service-records-table tr.is-trial td.is-slip-diagonal,
+.service-records-table tr.is-future td.is-slip-diagonal,
+.service-records-table tr.is-selected td.is-slip-diagonal,
+.service-records-table tr.is-deleted td.is-slip-diagonal {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cline x1='0' y1='0' x2='100' y2='100' stroke='%23000000' stroke-width='1.2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: 100% 100%;
+}
+
+.service-records-slip-marks {
+  margin: 8px 0 0;
+}
+
+.service-records-slip-marks button {
+  min-height: 36px;
+  min-width: 72px;
+  margin-right: 8px;
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  background: #fff;
+  padding: 4px 12px;
+  font-size: 16px;
+  font-weight: bold;
+}
+
+.service-records-slip-marks button.is-yellow {
+  background: #fde047;
+}
+
+.service-records-slip-marks button.is-active {
+  outline: 2px solid #0f172a;
+}
+
 .service-records-table tr.is-deleted td {
   color: #64748b;
   text-decoration: line-through;

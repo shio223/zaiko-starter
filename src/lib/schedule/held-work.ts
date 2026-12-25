@@ -16,6 +16,12 @@ export type HeldWork = {
   parts_waiting: boolean;
   member_ids: string[];
   equipment_units: ScheduleEquipmentUnit[];
+  schedule_changed?: boolean;
+  schedule_changed_reason?: string;
+  source_schedule_id?: string | null;
+  source_machine_key?: string | null;
+  source_unit_index?: number | null;
+  source_schedule_date?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -112,6 +118,11 @@ export function heldAsSchedule(work: HeldWork): Schedule {
     is_remaining: work.is_remaining,
     sales_completed: false,
     sales_none: false,
+    schedule_changed: Boolean(work.schedule_changed || units.some((unit) => unit.schedule_changed)),
+    schedule_changed_reason:
+      work.schedule_changed_reason ||
+      units.find((unit) => unit.schedule_changed)?.schedule_changed_reason ||
+      "",
     preferred_month: work.preferred_month,
     parts_waiting: work.parts_waiting,
     series_id: null,

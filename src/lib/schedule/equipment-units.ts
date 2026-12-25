@@ -83,6 +83,10 @@ export function normalizeEquipmentUnits(
           ? [...new Set(unit.member_ids.filter((id): id is string => typeof id === "string" && Boolean(id)))]
           : [],
         ...(machineKey ? { machine_key: machineKey } : {}),
+        schedule_changed: Boolean(unit.schedule_changed),
+        schedule_changed_reason: unit.schedule_changed
+          ? String(unit.schedule_changed_reason ?? "").trim()
+          : "",
       };
     });
   return cleaned.length > 0 ? cleaned : [emptyEquipmentUnit()];

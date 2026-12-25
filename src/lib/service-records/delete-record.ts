@@ -368,6 +368,8 @@ async function applyAtomicDelete(
         facility_name: unit.facility_name ?? "",
         inspection_type: unit.inspection_type,
         member_ids: unit.member_ids,
+        schedule_changed: Boolean(unit.schedule_changed),
+        schedule_changed_reason: unit.schedule_changed ? String(unit.schedule_changed_reason ?? "") : "",
         ...(unit.machine_key ? { machine_key: unit.machine_key } : {}),
       }))
     : null;

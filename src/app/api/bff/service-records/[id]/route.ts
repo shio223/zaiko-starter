@@ -51,13 +51,13 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   let current = await guard.supabase
     .from("service_records")
-    .select("id,updated_at,record_status,category_manual,source_kind,import_locked,work_date")
+    .select("id,updated_at,record_status,category_manual,source_kind,import_locked,work_date,slip_number")
     .eq("id", id)
     .maybeSingle();
   if (current.error && /import_locked|source_kind/.test(current.error.message ?? "")) {
     current = await guard.supabase
       .from("service_records")
-      .select("id,updated_at,record_status,category_manual")
+      .select("id,updated_at,record_status,category_manual,slip_number")
       .eq("id", id)
       .maybeSingle();
   }
@@ -80,7 +80,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const sourceKind = (current.data as { source_kind?: string }).source_kind ?? "";
   const editable = sourceKind === "manual" ? SERVICE_RECORD_MANUAL_EDITABLE : SERVICE_RECORD_EDITABLE;
-  const allowed = new Set<string>(editable);
+  const allowed = new Set<string>([...editable, "slip_mark"]);
   for (const key of Object.keys(body)) {
     if (key === "updated_at") continue;
     if (!allowed.has(key)) {
@@ -112,6 +112,23 @@ export async function PATCH(request: Request, context: RouteContext) {
       patch.site_name = value;
       patch.customer_name = value;
     }
+  }
+  if ("slip_mark" in body) {
+    const mark = typeof body.slip_mark === "string" ? body.slip_mark.trim() : "";
+    if (mark !== "" && mark !== "diagonal" && mark !== "yellow") {
+      return bffJson({ error: "伝票番号の表示を確認してください。" }, 400);
+    }
+    patch.slip_mark = mark;
+  }
+  const currentSlip = String((current.data as { slip_number?: string }).slip_number ?? "").trim();
+  const nextSlip =
+    typeof patch.slip_number === "string"
+      ? patch.slip_number
+      : typeof body.slip_number === "string"
+        ? body.slip_number.trim()
+        : null;
+  if (nextSlip && nextSlip !== currentSlip) {
+    patch.slip_mark = "";
   }
   if (Object.keys(patch).length === 0) {
     return bffJson({ error: "変更する項目がありません。" }, 400);
@@ -160,12 +177,32 @@ export async function PATCH(request: Request, context: RouteContext) {
       .select(SERVICE_RECORD_SELECT.replace(",facility_name", ""))
       .maybeSingle();
   }
+  if (saved.error && /slip_mark/.test(saved.error.message ?? "")) {
+    if ("slip_mark" in patch) {
+      return bffJson(
+        {
+          error:
+            "伝票番号の斜線・黄色を保存する準備がまだできていません。supabase/migrations/068_service_record_category_s_and_slip_mark.sql の適用が必要です。",
+        },
+        503
+      );
+    }
+    const withoutMark = SERVICE_RECORD_SELECT.replace(",slip_mark", "");
+    saved = await guard.supabase
+      .from("service_records")
+      .update(patch)
+      .eq("id", id)
+      .eq("updated_at", body.updated_at)
+      .select(withoutMark)
+      .maybeSingle();
+  }
   if (saved.error) return bffDbError(saved.error);
   if (!saved.data) {
     return bffJson({ error: "他の端末で更新されています。最新の内容を確認してください。" }, 409);
   }
   return bffJson({ data: saved.data });
 }
+
 
 export async function GET(request: Request, context: RouteContext) {
   const guard = await bffGuard(request);

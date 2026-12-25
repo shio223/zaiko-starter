@@ -25,6 +25,7 @@ const ScheduleFormDialog = dynamic(
 import { useScheduleData } from "@/components/schedule/useScheduleData";
 import { usePastCalendarTickets } from "@/components/schedule/usePastCalendarTickets";
 import { PAST_CALENDAR_TO } from "@/lib/service-records/windows";
+import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
 import { SalesNoneStamp } from "@/components/schedule/SalesNoneStamp";
 import { ScheduleChangedMark } from "@/components/schedule/ScheduleChangedMark";
 import type { ScheduleVisitKind } from "@/lib/schedule/visit-kind";
@@ -44,7 +45,6 @@ import {
   scheduleWithEmergencyOverlay,
   synthesizeScheduleForCarryOver,
 } from "@/lib/schedule/emergency-display";
-import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
 import {
   getEquipmentUnits,
   multiEquipmentLabel,
@@ -837,13 +837,6 @@ export function TodayBoard() {
           >
             ＋事務所
           </button>
-          <button
-            type="button"
-            onClick={() => openPlace("off")}
-            className={`${ADD_BTN_CLASS} border-slate-500 bg-white text-slate-700 hover:bg-slate-50`}
-          >
-            ＋休み
-          </button>
           <div className="relative min-w-0 flex-1">
             <button
               type="button"
@@ -1003,7 +996,7 @@ export function TodayBoard() {
             <div className="mb-4 rounded-2xl border-2 border-dashed border-slate-300 bg-white px-6 py-10 text-center">
               <p className="text-2xl font-bold text-slate-600">この日の予定はまだありません</p>
               {!readOnly && (
-                <p className="mt-2 text-xl text-slate-500">「＋ 事務所」「＋ 休み」「＋ その他」から登録できます</p>
+                <p className="mt-2 text-xl text-slate-500">「＋ 事務所」「＋ その他」から登録できます。休みは月間予定の休み欄から登録します</p>
               )}
             </div>
           )}
@@ -1445,7 +1438,7 @@ const PlaceRow = memo(function PlaceRow({
             {schedule.sales_none && !schedule.sales_completed && schedule.entry_type === "visit" && (
               <SalesNoneStamp />
             )}
-            {schedule.schedule_changed && (
+            {schedule.schedule_changed && !equipmentUnitsForRow.some((unit) => unit.schedule_changed) && (
               <ScheduleChangedMark
                 changed
                 reason={schedule.schedule_changed_reason}
@@ -1548,6 +1541,14 @@ const PlaceRow = memo(function PlaceRow({
                           equipmentName={name}
                           sizeClass="text-[10px] md:text-[12px] lg:text-[14px]"
                         />
+                        {unit.schedule_changed ? (
+                          <span className="inline-flex max-w-full flex-wrap items-baseline text-[10px] font-bold text-green-800 md:text-[12px]">
+                            <span className="rounded bg-green-100 px-0.5">予定変更</span>
+                            {unit.schedule_changed_reason?.trim() ? (
+                              <span className="ml-1 truncate">{unit.schedule_changed_reason.trim()}</span>
+                            ) : null}
+                          </span>
+                        ) : null}
                       </span>
                     );
                   })}

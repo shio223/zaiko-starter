@@ -12,6 +12,8 @@ export type SeriesDayUnit = {
   inspection_type: string;
   member_ids: string[];
   machine_key?: string;
+  schedule_changed?: boolean;
+  schedule_changed_reason?: string;
 };
 
 export function assigneesForSeriesDay(input: {
@@ -39,6 +41,8 @@ function copyUnits(units: SeriesDayUnit[]): SeriesDayUnit[] {
     inspection_type: unit.inspection_type,
     member_ids: [...unit.member_ids],
     ...(unit.machine_key ? { machine_key: unit.machine_key } : {}),
+    schedule_changed: Boolean(unit.schedule_changed),
+    schedule_changed_reason: unit.schedule_changed ? String(unit.schedule_changed_reason ?? "") : "",
   }));
 }
 
@@ -68,5 +72,11 @@ export function equipmentUnitsForSeriesDay(input: {
     ...(input.sameDate && input.anchor && unit.machine_key
       ? { machine_key: unit.machine_key }
       : {}),
+    // 予定変更は開いている日だけ。別日へは引き継がない
+    schedule_changed: Boolean(input.sameDate && input.anchor && unit.schedule_changed),
+    schedule_changed_reason:
+      input.sameDate && input.anchor && unit.schedule_changed
+        ? String(unit.schedule_changed_reason ?? "")
+        : "",
   }));
 }

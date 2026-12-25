@@ -28,6 +28,8 @@ export function ticketCopyDraft(schedule: Schedule, date: string): TicketCopyDra
     facility_name: unit.facility_name ?? "",
     inspection_type: unit.inspection_type,
     member_ids: [] as string[],
+    schedule_changed: Boolean(unit.schedule_changed),
+    schedule_changed_reason: unit.schedule_changed ? String(unit.schedule_changed_reason ?? "") : "",
   }));
   return {
     schedule_date: date,

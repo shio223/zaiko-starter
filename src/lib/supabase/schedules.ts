@@ -109,6 +109,8 @@ type ScheduleRow = Omit<
     inspection_type?: string;
     member_ids?: string[] | null;
     machine_key?: string | null;
+    schedule_changed?: boolean | null;
+    schedule_changed_reason?: string | null;
   }> | null;
   is_factory_work?: boolean | null;
   schedule_assignments: { member_id: string }[] | null;
@@ -198,6 +200,8 @@ function toSchedule(row: ScheduleRow): Schedule {
         ...(typeof unit.machine_key === "string" && unit.machine_key
           ? { machine_key: unit.machine_key }
           : {}),
+        schedule_changed: Boolean(unit.schedule_changed),
+        schedule_changed_reason: String(unit.schedule_changed_reason ?? ""),
       }))
     : [];
   return {
@@ -528,21 +532,60 @@ export async function deleteSchedule(id: string): Promise<void> {
 export async function setScheduleChanged(
   id: string,
   scheduleChanged: boolean,
-  reason = ""
-): Promise<{ id: string; schedule_changed: boolean; schedule_changed_reason: string }> {
+  reason = "",
+  unit?: { machine_key?: string; unit_index?: number }
+): Promise<{
+  id: string;
+  schedule_changed: boolean;
+  schedule_changed_reason: string;
+  equipment_units?: Array<{
+    unit_index: number;
+    machine_key?: string;
+    schedule_changed?: boolean;
+    schedule_changed_reason?: string;
+  }>;
+}> {
   const res = await authedFetch(`/api/bff/schedules/${encodeURIComponent(id)}/changed`, {
     method: "POST",
     body: JSON.stringify({
       schedule_changed: scheduleChanged,
       schedule_changed_reason: scheduleChanged ? reason : "",
+      ...(unit?.machine_key ? { machine_key: unit.machine_key } : {}),
+      ...(unit?.unit_index ? { unit_index: unit.unit_index } : {}),
     }),
   });
   const body = await readBffJson<{
-    data: { id: string; schedule_changed: boolean; schedule_changed_reason?: string };
+    data: {
+      id: string;
+      schedule_changed: boolean;
+      schedule_changed_reason?: string;
+      equipment_units?: Array<{
+        unit_index: number;
+        machine_key?: string;
+        schedule_changed?: boolean;
+        schedule_changed_reason?: string;
+      }>;
+    };
   }>(res);
   return {
     id: body.data.id,
     schedule_changed: Boolean(body.data.schedule_changed),
     schedule_changed_reason: String(body.data.schedule_changed_reason ?? ""),
+    equipment_units: body.data.equipment_units,
+  };
+}
+
+export async function moveScheduleUnitToHeldWork(
+  id: string,
+  machineKey: string
+): Promise<{ heldWorkId: string; scheduleHidden: boolean }> {
+  const res = await authedFetch(`/api/bff/schedules/${encodeURIComponent(id)}/move-unit`, {
+    method: "POST",
+    body: JSON.stringify({ machine_key: machineKey }),
+  });
+  const body = await readBffJson<{ heldWorkId?: string; scheduleHidden?: boolean; error?: string }>(res);
+  return {
+    heldWorkId: String(body.heldWorkId ?? ""),
+    scheduleHidden: Boolean(body.scheduleHidden),
   };
 }

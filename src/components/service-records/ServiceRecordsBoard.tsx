@@ -139,7 +139,12 @@ export function ServiceRecordsBoard() {
   const [missing, setMissing] = useState(false);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
-  const [editing, setEditing] = useState<{ id: string; key: ServiceRecordEditableKey; value: string } | null>(
+  const [editing, setEditing] = useState<{
+    id: string;
+    key: ServiceRecordEditableKey;
+    value: string;
+    slipMark?: string;
+  } | null>(
     null
   );
   const editingRef = useRef(editing);
@@ -217,7 +222,12 @@ export function ServiceRecordsBoard() {
   const startEdit = (row: ServiceRecord, key: ServiceRecordColumnKey) => {
     if (!canEdit) return;
     if (!canEditKey(row, key)) return;
-    setEditing({ id: row.id, key: key as ServiceRecordEditableKey, value: String(row[key] ?? "") });
+    setEditing({
+      id: row.id,
+      key: key as ServiceRecordEditableKey,
+      value: String(row[key] ?? ""),
+      slipMark: key === "slip_number" ? String(row.slip_mark ?? "") : undefined,
+    });
   };
 
   const cancelEdit = () => {
@@ -236,9 +246,19 @@ export function ServiceRecordsBoard() {
     setBusy(true);
     setError(null);
     try {
+      const originalSlip = String(row.slip_number ?? "").trim();
+      const slipNumber = editing.key === "slip_number" ? editing.value.trim() : "";
+      const payload: Record<string, string> = {
+        updated_at: row.updated_at,
+        [editing.key]: editing.value,
+      };
+      if (editing.key === "slip_number") {
+        const enteredNewNumber = slipNumber !== "" && slipNumber !== originalSlip;
+        payload.slip_mark = enteredNewNumber ? "" : String(editing.slipMark ?? "");
+      }
       const res = await authedFetch(`/api/bff/service-records/${encodeURIComponent(row.id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ updated_at: row.updated_at, [editing.key]: editing.value }),
+        body: JSON.stringify(payload),
       });
       const body = (await res.json()) as { data?: ServiceRecord; error?: string };
       if (!res.ok || !body.data) {
@@ -633,6 +653,36 @@ export function ServiceRecordsBoard() {
                 onChange={(event) => setEditing({ ...editing, value: event.target.value })}
               />
             )}
+            {editing.key === "slip_number" ? (
+              <div className="service-records-slip-marks">
+                <button
+                  type="button"
+                  className={editing.slipMark === "diagonal" ? "is-active" : ""}
+                  onClick={() =>
+                    setEditing({
+                      ...editing,
+                      slipMark: editing.slipMark === "diagonal" ? "" : "diagonal",
+                    })
+                  }
+                  disabled={busy}
+                >
+                  ＼
+                </button>
+                <button
+                  type="button"
+                  className={`is-yellow${editing.slipMark === "yellow" ? " is-active" : ""}`}
+                  onClick={() =>
+                    setEditing({
+                      ...editing,
+                      slipMark: editing.slipMark === "yellow" ? "" : "yellow",
+                    })
+                  }
+                  disabled={busy}
+                >
+                  黄色
+                </button>
+              </div>
+            ) : null}
             <div className="service-records-edit-actions">
               <button type="button" onClick={() => void confirmEdit()} disabled={busy}>
                 確定
@@ -801,10 +851,14 @@ export function ServiceRecordsBoard() {
                             wrap ? " is-wrap" : ""
                           }${col.key === "spass_status" ? " is-spass-cell" : ""}${
                             col.key === "spass_status" && pink ? " is-spass-confirmed" : ""
-                          }`}
+                          }${col.key === "slip_number" ? " is-slip-cell" : ""}${
+                            col.key === "slip_number" && row.slip_mark === "diagonal" ? " is-slip-diagonal" : ""
+                          }${col.key === "slip_number" && row.slip_mark === "yellow" ? " is-slip-yellow" : ""}`}
                           onClick={() => startEdit(row, col.key)}
                         >
-                          {String(row[col.key] ?? "")}
+                          {col.key === "slip_number" && row.slip_mark === "diagonal"
+                            ? ""
+                            : String(row[col.key] ?? "")}
                         </td>
                       );
                     })}

@@ -2,6 +2,7 @@ export const SERVICE_RECORD_CATEGORIES = [
   "整備",
   "突発",
   "試運転",
+  "試運転（S）",
   "クレーム",
   "ｸﾚｰﾑ",
   "巡回",

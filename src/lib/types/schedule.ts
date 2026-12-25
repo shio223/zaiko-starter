@@ -35,6 +35,10 @@ export type ScheduleEquipmentUnit = {
   member_ids: string[];
   /** 予定内の機械を永続識別する。新規行は保存時に採番する */
   machine_key?: string;
+  /** 機器単位の予定変更。予定単位の既存フラグとは別に持つ */
+  schedule_changed?: boolean;
+  /** 機器単位の予定変更理由 */
+  schedule_changed_reason?: string;
 };
 
 export type Schedule = {

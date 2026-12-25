@@ -36,6 +36,8 @@ export type ServiceRecord = {
   report_status: string;
   spass_status: string;
   slip_number: string;
+  /** 伝票番号セルの表示。diagonal=斜線、yellow=黄色。番号本文とは別 */
+  slip_mark?: string;
   notes: string;
   unit_index: number;
   record_status: ServiceRecordStatus;
@@ -59,6 +61,7 @@ export function hasManualServiceInput(row: {
   report_status?: string;
   spass_status?: string;
   slip_number?: string;
+  slip_mark?: string;
   notes?: string;
   category_manual?: boolean;
 }): boolean {
@@ -70,6 +73,7 @@ export function hasManualServiceInput(row: {
       row.report_status?.trim() ||
       row.spass_status?.trim() ||
       row.slip_number?.trim() ||
+      (row.slip_mark ?? "").trim() ||
       row.notes?.trim()
   );
 }

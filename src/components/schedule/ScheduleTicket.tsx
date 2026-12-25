@@ -8,10 +8,10 @@ import { formatTimeRange } from "@/lib/utils/schedule-date";
 import { visitToneClass } from "@/lib/utils/schedule-colors";
 import { memo } from "react";
 import { CaseOwnerStamp, stampBoxForTicketWidth } from "@/components/schedule/CaseOwnerStamp";
-import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
 import { ScheduleChangedMark } from "@/components/schedule/ScheduleChangedMark";
 import { SalesCompleteStamp } from "@/components/schedule/SalesCompleteStamp";
 import { SalesNoneStamp } from "@/components/schedule/SalesNoneStamp";
+import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
 import { heldMonthBadge } from "@/lib/schedule/held-work";
 import { monthFactoryWorkBackground, monthSeriesPaint, monthVisitPaint } from "@/lib/schedule/month-card-tone";
 import { seriesAccent, seriesLabel, seriesSoftBackground } from "@/lib/schedule/series-display";
@@ -230,7 +230,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
           </span>
         )}
-        {schedule.schedule_changed && showHeader && (
+        {schedule.schedule_changed && showHeader && !equipmentUnits.some((unit) => unit.schedule_changed) && (
           <ScheduleChangedMark
             changed
             reason={schedule.schedule_changed_reason}
@@ -328,6 +328,14 @@ export const ScheduleTicket = memo(function ScheduleTicket({
                 equipmentName={name}
                 sizeClass="text-[10px]"
               />
+              {unit.schedule_changed ? (
+                <span className="inline-flex max-w-full flex-wrap items-baseline text-[10px] font-bold text-green-800">
+                  <span className="rounded bg-green-100 px-0.5">予定変更</span>
+                  {unit.schedule_changed_reason?.trim() ? (
+                    <span className="ml-1 truncate">{unit.schedule_changed_reason.trim()}</span>
+                  ) : null}
+                </span>
+              ) : null}
             </div>
           );
         })}
@@ -350,22 +358,53 @@ export const ScheduleTicket = memo(function ScheduleTicket({
       {monthVisit ? null : dual ? (
           <>
             {equipmentUnits.map((unit) =>
-              unit.equipment_name || unit.inspection_type ? (
+              unit.equipment_name || unit.inspection_type || (unit.facility_name ?? "").trim() ? (
                 <div
                   key={`f-eq-${unit.unit_index}`}
-                  className={`${gapTop} text-[12px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}
+                  className={`${gapTop} flex max-w-full flex-wrap items-start gap-x-1 text-[12px] text-slate-800 ${PLACE_TEXT}`}
                 >
-                  <span className="font-bold">{unit.unit_index}:</span>{" "}
-                  {[unit.equipment_name, unit.inspection_type].filter(Boolean).join(" / ")}
+                  <span className="min-w-0 whitespace-normal break-words">
+                    <span className="font-bold">{unit.unit_index}:</span>{" "}
+                    {unit.inspection_type}
+                  </span>
+                  <EquipmentIdentityChip
+                    facilityName={unit.facility_name ?? ""}
+                    equipmentName={unit.equipment_name}
+                    sizeClass="text-[10px]"
+                  />
+                  {unit.schedule_changed ? (
+                    <span className="inline-flex max-w-full flex-wrap items-baseline text-[10px] font-bold text-green-800">
+                      <span className="rounded bg-green-100 px-0.5">予定変更</span>
+                      {unit.schedule_changed_reason?.trim() ? (
+                        <span className="ml-1 truncate">{unit.schedule_changed_reason.trim()}</span>
+                      ) : null}
+                    </span>
+                  ) : null}
                 </div>
               ) : null
             )}
           </>
       ) : (
         !monthView &&
-        schedule.equipment_name && (
-          <div className={`${gapTop} text-[13px] text-slate-800 ${PLACE_TEXT} ${clampSmall}`}>
-            機器：{schedule.equipment_name}
+        (schedule.equipment_name || (equipmentUnits[0]?.facility_name ?? "").trim()) && (
+          <div className={`${gapTop} flex max-w-full flex-wrap items-start gap-x-1 text-[13px] text-slate-800 ${PLACE_TEXT}`}>
+            {(equipmentUnits[0]?.facility_name ?? "").trim() ? (
+              <EquipmentIdentityChip
+                facilityName={equipmentUnits[0]?.facility_name ?? ""}
+                equipmentName={schedule.equipment_name}
+                sizeClass="text-[10px]"
+              />
+            ) : schedule.equipment_name ? (
+              <span className={clampSmall}>機器：{schedule.equipment_name}</span>
+            ) : null}
+            {equipmentUnits[0]?.schedule_changed ? (
+              <span className="inline-flex max-w-full flex-wrap items-baseline text-[10px] font-bold text-green-800">
+                <span className="rounded bg-green-100 px-0.5">予定変更</span>
+                {equipmentUnits[0]?.schedule_changed_reason?.trim() ? (
+                  <span className="ml-1 truncate">{equipmentUnits[0].schedule_changed_reason.trim()}</span>
+                ) : null}
+              </span>
+            ) : null}
           </div>
         )
       )}
@@ -483,7 +522,7 @@ export const ScheduleTicket = memo(function ScheduleTicket({
             <CaseOwnerStamp name={schedule.case_owner} boxPx={stampBox} />
           </span>
         )}
-        {schedule.schedule_changed && showHeader && (
+        {schedule.schedule_changed && showHeader && !equipmentUnits.some((unit) => unit.schedule_changed) && (
           <ScheduleChangedMark
             changed
             reason={schedule.schedule_changed_reason}

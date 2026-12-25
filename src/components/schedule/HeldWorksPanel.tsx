@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { EquipmentIdentityChip } from "@/components/schedule/FacilityNameChip";
+import { ScheduleChangedMark } from "@/components/schedule/ScheduleChangedMark";
 import { ScheduleFormDialog } from "@/components/schedule/ScheduleFormDialog";
 import { authedFetch } from "@/lib/api/authed-fetch";
 import { getEquipmentUnits } from "@/lib/schedule/equipment-units";
@@ -203,6 +204,18 @@ export function HeldWorksPanel({ readOnly, onClose }: { readOnly: boolean; onClo
               {detail && (
                 <p className="mt-1 min-w-0 max-w-full whitespace-normal break-words text-xs text-slate-600">{detail}</p>
               )}
+              {(work.schedule_changed || units.some((unit) => unit.schedule_changed)) && (
+                <div className="mt-1">
+                  <ScheduleChangedMark
+                    changed
+                    reason={
+                      work.schedule_changed_reason ||
+                      units.find((unit) => unit.schedule_changed)?.schedule_changed_reason ||
+                      ""
+                    }
+                  />
+                </div>
+              )}
               {units.map((unit) => {
                 const workText = unit.inspection_type.trim();
                 const name = unit.equipment_name.trim();
@@ -221,6 +234,14 @@ export function HeldWorksPanel({ readOnly, onClose }: { readOnly: boolean; onClo
                       equipmentName={name}
                       sizeClass="text-[10px]"
                     />
+                    {unit.schedule_changed ? (
+                      <span className="inline-flex max-w-full flex-wrap items-baseline text-[10px] font-bold text-green-800">
+                        <span className="rounded bg-green-100 px-0.5">予定変更</span>
+                        {unit.schedule_changed_reason?.trim() ? (
+                          <span className="ml-1 truncate">{unit.schedule_changed_reason.trim()}</span>
+                        ) : null}
+                      </span>
+                    ) : null}
                   </div>
                 );
               })}

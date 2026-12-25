@@ -5,6 +5,7 @@ import {
   createSupabaseAdmin,
   isSupabaseAdminConfigured,
 } from "@/lib/supabase/server-admin";
+import { loadEquipmentUnitsByScheduleIds } from "@/lib/supabase/schedule-series";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -19,9 +20,14 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "予定が指定されていません。" }, { status: 400 });
   }
 
-  let body: { schedule_changed?: boolean; schedule_changed_reason?: unknown };
+  let body: {
+    schedule_changed?: boolean;
+    schedule_changed_reason?: unknown;
+    machine_key?: unknown;
+    unit_index?: unknown;
+  };
   try {
-    body = (await request.json()) as { schedule_changed?: boolean; schedule_changed_reason?: unknown };
+    body = (await request.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: "リクエスト形式が不正です。" }, { status: 400 });
   }
@@ -30,8 +36,81 @@ export async function POST(request: Request, context: RouteContext) {
   }
   const reason =
     typeof body.schedule_changed_reason === "string" ? body.schedule_changed_reason.trim() : "";
+  const machineKey = typeof body.machine_key === "string" ? body.machine_key.trim() : "";
+  const unitIndex = Number(body.unit_index);
 
   const supabase = createSupabaseAdmin();
+  const current = await supabase.from("schedules").select("id").eq("id", id).maybeSingle();
+  if (current.error) {
+    return NextResponse.json({ error: current.error.message }, { status: 400 });
+  }
+  if (!current.data) {
+    return NextResponse.json({ error: "予定が見つかりません。" }, { status: 404 });
+  }
+  if (machineKey || Number.isInteger(unitIndex)) {
+    let query = supabase
+      .from("schedule_equipment_units")
+      .update({
+        schedule_changed: body.schedule_changed,
+        schedule_changed_reason: body.schedule_changed ? reason : "",
+      })
+      .eq("schedule_id", id)
+      .is("moved_at", null);
+    if (machineKey) {
+      if (!isUuid(machineKey)) {
+        return NextResponse.json({ error: "機器が指定されていません。" }, { status: 400 });
+      }
+      query = query.eq("machine_key", machineKey);
+    } else {
+      query = query.eq("unit_index", unitIndex);
+    }
+    const unitUpdated = await query
+      .select("id,unit_index,machine_key,schedule_changed,schedule_changed_reason")
+      .maybeSingle();
+    if (unitUpdated.error) {
+      const message = unitUpdated.error.message ?? "";
+      if (unitUpdated.error.code === "42703" || /schedule_changed|moved_at/.test(message)) {
+        return NextResponse.json(
+          {
+            error:
+              "機器単位の予定変更を保存する準備がまだできていません。supabase/migrations/067_unit_changed_and_held_move.sql の適用が必要です。",
+          },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json({ error: message || "予定変更を保存できませんでした。" }, { status: 400 });
+    }
+    if (!unitUpdated.data) {
+      return NextResponse.json({ error: "対象の機器が見つかりません。" }, { status: 404 });
+    }
+
+    const loaded = await loadEquipmentUnitsByScheduleIds(supabase, [id]);
+    const units = loaded.bySchedule.get(id) ?? [];
+    const anyChanged = units.some((unit) => unit.schedule_changed);
+    const firstReason = units.find((unit) => unit.schedule_changed)?.schedule_changed_reason ?? "";
+    await supabase
+      .from("schedules")
+      .update({
+        schedule_changed: anyChanged,
+        schedule_changed_reason: anyChanged ? firstReason : "",
+      })
+      .eq("id", id);
+
+    const afterUnits = await loadEquipmentUnitsByScheduleIds(supabase, [id]);
+    return NextResponse.json(
+      {
+        data: {
+          id,
+          schedule_changed: anyChanged,
+          schedule_changed_reason: anyChanged ? firstReason : "",
+          unit: unitUpdated.data,
+          equipment_units: afterUnits.bySchedule.get(id) ?? [],
+        },
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   const patch = {
     schedule_changed: body.schedule_changed,
     schedule_changed_reason: body.schedule_changed ? reason : "",

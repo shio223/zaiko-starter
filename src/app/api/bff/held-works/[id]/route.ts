@@ -38,10 +38,23 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       (Array.isArray(body.equipment_units) ? body.equipment_units : []) as never
     ),
   };
+  const changedUnits = input.equipment_units.filter((unit) => unit.schedule_changed);
+  const heldPatch = {
+    ...input,
+    schedule_changed: changedUnits.length > 0 || body.schedule_changed === true,
+    schedule_changed_reason:
+      changedUnits[0]?.schedule_changed_reason ||
+      (typeof body.schedule_changed_reason === "string" ? body.schedule_changed_reason.trim() : ""),
+  };
   const invalid = heldWorkError(input);
   if (invalid) return json(400, { error: invalid });
   const supabase = createSupabaseAdmin();
-  let { error } = await supabase.from("held_works").update(input).eq("id", id);
+  let { error } = await supabase.from("held_works").update(heldPatch).eq("id", id);
+  if (error && /schedule_changed/.test(error.message ?? "")) {
+    const withoutChanged = { ...input };
+    const retriedChanged = await supabase.from("held_works").update(withoutChanged).eq("id", id);
+    error = retriedChanged.error;
+  }
   if (error && /preferred_month|parts_waiting/.test(error.message ?? "")) {
     if (input.preferred_month != null || input.parts_waiting) {
       return json(503, {

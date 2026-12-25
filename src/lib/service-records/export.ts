@@ -35,10 +35,13 @@ export function serviceRecordsToExcelXml(rows: ServiceRecord[]): string {
   ).join("");
   const body = rows
     .map((row) => {
-      const cells = SERVICE_RECORD_COLUMNS.map(
-        (col) =>
-          `<Cell><Data ss:Type="String">${xmlCell(cellValue(row, col.key))}</Data></Cell>`
-      ).join("");
+      const cells = SERVICE_RECORD_COLUMNS.map((col) => {
+        const mark = col.key === "slip_number" ? String(row.slip_mark ?? "") : "";
+        const style =
+          mark === "diagonal" ? ` ss:StyleID="slipDiagonal"` : mark === "yellow" ? ` ss:StyleID="slipYellow"` : "";
+        const text = mark === "diagonal" ? "" : cellValue(row, col.key);
+        return `<Cell${style}><Data ss:Type="String">${xmlCell(text)}</Data></Cell>`;
+      }).join("");
       return `<Row>${cells}</Row>`;
     })
     .join("");
@@ -47,6 +50,12 @@ export function serviceRecordsToExcelXml(rows: ServiceRecord[]): string {
     `<?mso-application progid="Excel.Sheet"?>\n` +
     `<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" ` +
     `xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">` +
+    `<Styles>` +
+    `<Style ss:ID="slipDiagonal"><Borders>` +
+    `<Border ss:Position="DiagonalRight" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#000000"/>` +
+    `</Borders></Style>` +
+    `<Style ss:ID="slipYellow"><Interior ss:Color="#FFFF00" ss:Pattern="Solid"/></Style>` +
+    `</Styles>` +
     `<Worksheet ss:Name="サービス実績"><Table>` +
     `<Row>${header}</Row>${body}</Table></Worksheet></Workbook>`
   );

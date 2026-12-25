@@ -7,6 +7,7 @@ import {
   deleteSchedule,
   isRedNoteSupported,
   saveSchedule,
+  moveScheduleUnitToHeldWork,
   setScheduleChanged,
   setScheduleFactoryWork,
   type ScheduleSaveError,
@@ -59,6 +60,8 @@ type EquipmentUnitForm = {
   separateMembers: boolean;
   member_ids: string[];
   machine_key?: string;
+  schedule_changed: boolean;
+  schedule_changed_reason: string;
 };
 
 function emptyUnitForm(): EquipmentUnitForm {
@@ -69,6 +72,8 @@ function emptyUnitForm(): EquipmentUnitForm {
     inspection_type: "",
     separateMembers: false,
     member_ids: [],
+    schedule_changed: false,
+    schedule_changed_reason: "",
   };
 }
 
@@ -83,6 +88,8 @@ function toUnitForms(
     inspection_type: unit.inspection_type,
     separateMembers: index > 0 && unit.member_ids.length > 0,
     member_ids: unit.member_ids,
+    schedule_changed: Boolean(unit.schedule_changed),
+    schedule_changed_reason: unit.schedule_changed ? String(unit.schedule_changed_reason ?? "") : "",
     ...(unit.machine_key ? { machine_key: unit.machine_key } : {}),
   }));
 }
@@ -264,7 +271,10 @@ export function ScheduleFormDialog({
   );
   const [changedBusy, setChangedBusy] = useState(false);
   const [changedDialogOpen, setChangedDialogOpen] = useState(false);
+  const [changedUnitIndex, setChangedUnitIndex] = useState<number | null>(null);
   const [changedReasonDraft, setChangedReasonDraft] = useState(editing?.schedule_changed_reason ?? "");
+  const [holdConfirmOpen, setHoldConfirmOpen] = useState(false);
+  const [holdBusy, setHoldBusy] = useState(false);
   const [pasteDate, setPasteDate] = useState(target.date);
   const [caseOwner, setCaseOwner] = useState(
     normalizeCaseOwner(editing?.case_owner ?? ocr?.case_owner) ?? ""
@@ -286,6 +296,8 @@ export function ScheduleFormDialog({
         (initialKind === "delivery" ? "納品" : initialKind === "patrol" ? "巡回" : ""),
       separateMembers: false,
       member_ids: [],
+      schedule_changed: false,
+      schedule_changed_reason: "",
     };
     if (ocr?.equipment_name_2?.trim()) {
       return [
@@ -297,6 +309,8 @@ export function ScheduleFormDialog({
           inspection_type: ocr.inspection_type_2 ?? "",
           separateMembers: Boolean(ocr.equipment2_member_ids?.length),
           member_ids: ocr.equipment2_member_ids ?? [],
+          schedule_changed: false,
+          schedule_changed_reason: "",
         },
       ];
     }
@@ -531,26 +545,72 @@ export function ScheduleFormDialog({
     return null;
   };
 
-  const openChangedDialog = () => {
+  const openChangedDialog = (unitIndex: number) => {
     if (readOnly || heldMode || changedBusy || !editing) return;
-    setChangedReasonDraft(scheduleChangedReason);
+    const unit = equipmentUnits[unitIndex];
+    setChangedUnitIndex(unitIndex);
+    setChangedReasonDraft(unit?.schedule_changed_reason ?? "");
+    setHoldConfirmOpen(false);
     setChangedDialogOpen(true);
   };
 
   const saveScheduleChanged = async (next: boolean, reason: string) => {
-    if (readOnly || heldMode || changedBusy || !editing) return;
+    if (readOnly || heldMode || changedBusy || !editing || changedUnitIndex == null) return;
+    const unit = equipmentUnits[changedUnitIndex];
+    if (!unit) return;
     setChangedBusy(true);
     setError(null);
     try {
-      const saved = await setScheduleChanged(editing.id, next, reason);
+      const saved = await setScheduleChanged(editing.id, next, reason, {
+        machine_key: unit.machine_key,
+        unit_index: changedUnitIndex + 1,
+      });
       setScheduleChangedState(saved.schedule_changed);
       setScheduleChangedReason(saved.schedule_changed_reason);
+      setEquipmentUnits((current) =>
+        current.map((item, index) =>
+          index === changedUnitIndex
+            ? {
+                ...item,
+                schedule_changed: next,
+                schedule_changed_reason: next ? reason.trim() : "",
+              }
+            : item
+        )
+      );
       setChangedDialogOpen(false);
+      setChangedUnitIndex(null);
       onFactoryChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "予定変更を更新できませんでした。");
     } finally {
       setChangedBusy(false);
+    }
+  };
+
+  const moveChangedUnitToHeld = async () => {
+    if (readOnly || heldMode || holdBusy || !editing || changedUnitIndex == null) return;
+    const unit = equipmentUnits[changedUnitIndex];
+    if (!unit?.machine_key) {
+      setError("保存済みの機器だけ保留工事へ移せます。");
+      return;
+    }
+    if (isPastScheduleDate(editing.schedule_date)) {
+      setError("昨日以前の予定は削除できません。");
+      return;
+    }
+    setHoldBusy(true);
+    setError(null);
+    try {
+      await moveScheduleUnitToHeldWork(editing.id, unit.machine_key);
+      setHoldConfirmOpen(false);
+      setChangedDialogOpen(false);
+      setChangedUnitIndex(null);
+      onSaved?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保留工事へ移せませんでした。");
+    } finally {
+      setHoldBusy(false);
     }
   };
 
@@ -592,6 +652,8 @@ export function ScheduleFormDialog({
             facility_name: unit.facility_name,
             inspection_type: unit.inspection_type,
             member_ids: blankNewVisitSeries || !unit.separateMembers ? [] : unit.member_ids,
+            schedule_changed: unit.schedule_changed,
+            schedule_changed_reason: unit.schedule_changed ? unit.schedule_changed_reason : "",
             ...(editing && unit.machine_key ? { machine_key: unit.machine_key } : {}),
           }))
         )
@@ -829,7 +891,9 @@ export function ScheduleFormDialog({
             <section>
               <span className={LABEL_CLASS}>予定区分</span>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-3 md:grid-cols-6">
-                {(Object.keys(SCHEDULE_ENTRY_TYPE_LABELS) as ScheduleEntryType[]).map((type) => {
+                {(Object.keys(SCHEDULE_ENTRY_TYPE_LABELS) as ScheduleEntryType[])
+                  .filter((type) => type !== "off" || editing?.entry_type === "off" || entryType === "off")
+                  .map((type) => {
                   const selected = entryType === type;
                   const colors = ENTRY_TYPE_BUTTON_CLASSES[type];
                   return (
@@ -1024,21 +1088,6 @@ export function ScheduleFormDialog({
                       <span className="mt-1 block text-lg text-slate-700">{formatFullDate(endDate)}</span>
                     )}
                   </label>
-                  {editing && !heldMode && (
-                    <button
-                      type="button"
-                      disabled={readOnly || changedBusy}
-                      aria-pressed={scheduleChanged}
-                      onClick={() => openChangedDialog()}
-                      className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold disabled:opacity-60 ${
-                        scheduleChanged
-                          ? "border-green-800 bg-green-600 text-white"
-                          : "border-green-600 bg-white text-green-700"
-                      }`}
-                    >
-                      {changedBusy ? "…" : "予定変更"}
-                    </button>
-                  )}
                 </div>
               ) : (
                 <>
@@ -1057,25 +1106,10 @@ export function ScheduleFormDialog({
                       onChange={(event) => setDate(event.target.value)}
                       className={`${INPUT_CLASS} sm:max-w-xs`}
                     />
-                    {editing && !heldMode && (
-                      <button
-                        type="button"
-                        disabled={readOnly || changedBusy}
-                        aria-pressed={scheduleChanged}
-                        onClick={() => openChangedDialog()}
-                        className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold disabled:opacity-60 ${
-                          scheduleChanged
-                            ? "border-green-800 bg-green-600 text-white"
-                            : "border-green-600 bg-white text-green-700"
-                        }`}
-                      >
-                        {changedBusy ? "…" : "予定変更"}
-                      </button>
-                    )}
                   </div>
                 </>
               )}
-              {editing && scheduleChanged && scheduleChangedReason.trim() ? (
+              {editing && scheduleChanged && scheduleChangedReason.trim() && !equipmentUnits.some((unit) => unit.schedule_changed) ? (
                 <p className="mt-2 text-base font-bold text-green-800">
                   予定変更：{scheduleChangedReason.trim()}
                 </p>
@@ -1239,14 +1273,36 @@ export function ScheduleFormDialog({
                       <p className="text-lg font-bold text-slate-900">
                         {multi ? `${index + 1}台目の機器` : "作業・機器"}
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => removeEquipmentUnit(index)}
-                        className="min-h-12 rounded-xl border-2 border-red-300 bg-white px-4 text-lg font-bold text-red-700"
-                      >
-                        この機器を削除
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {editing && !heldMode && entryType === "visit" ? (
+                          <button
+                            type="button"
+                            disabled={readOnly || changedBusy}
+                            aria-pressed={unit.schedule_changed}
+                            onClick={() => openChangedDialog(index)}
+                            className={`min-h-12 rounded-xl border-2 px-4 text-lg font-bold disabled:opacity-60 ${
+                              unit.schedule_changed
+                                ? "border-green-800 bg-green-600 text-white"
+                                : "border-green-600 bg-white text-green-700"
+                            }`}
+                          >
+                            {changedBusy ? "…" : "予定変更"}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => removeEquipmentUnit(index)}
+                          className="min-h-12 rounded-xl border-2 border-red-300 bg-white px-4 text-lg font-bold text-red-700"
+                        >
+                          この機器を削除
+                        </button>
+                      </div>
                     </div>
+                    {unit.schedule_changed ? (
+                      <p className="text-base font-bold text-green-800">
+                        予定変更{unit.schedule_changed_reason.trim() ? `：${unit.schedule_changed_reason.trim()}` : ""}
+                      </p>
+                    ) : null}
                     <section>
                       <label htmlFor={`schedule-equipment-${index}`} className={LABEL_CLASS}>
                         機械型式
@@ -1622,11 +1678,11 @@ export function ScheduleFormDialog({
           </div>
         </div>
       </div>
-      {changedDialogOpen && editing && (
+      {changedDialogOpen && editing && changedUnitIndex != null && (
         <div
           className="fixed left-0 top-0 z-[60] flex h-full w-full items-center justify-center bg-slate-900/40 px-3"
           role="presentation"
-          onClick={() => !changedBusy && setChangedDialogOpen(false)}
+          onClick={() => !changedBusy && !holdBusy && setChangedDialogOpen(false)}
         >
           <div
             role="dialog"
@@ -1635,45 +1691,99 @@ export function ScheduleFormDialog({
             className="w-full max-w-md rounded-2xl border-2 border-green-700 bg-white p-4 shadow-lg"
             onClick={(event) => event.stopPropagation()}
           >
-            <p className="mb-2 text-xl font-bold text-green-800">予定変更</p>
-            <label htmlFor="schedule-changed-reason" className="mb-2 block text-base font-bold text-slate-800">
-              理由（任意）
-            </label>
-            <textarea
-              id="schedule-changed-reason"
-              value={changedReasonDraft}
-              onChange={(event) => setChangedReasonDraft(event.target.value)}
-              rows={3}
-              className="mb-3 w-full rounded-xl border-2 border-slate-300 px-3 py-2 text-lg"
-            />
-            <div className="flex flex-wrap gap-2">
+            <div className="mb-2 flex items-start justify-between gap-2">
+              <p className="text-xl font-bold text-green-800">
+                予定変更
+                {equipmentUnits.length > 1 ? `（${changedUnitIndex + 1}台目）` : ""}
+              </p>
               <button
                 type="button"
-                disabled={changedBusy}
-                onClick={() => void saveScheduleChanged(true, changedReasonDraft)}
-                className="min-h-12 rounded-xl border-2 border-green-800 bg-green-600 px-4 text-lg font-bold text-white disabled:opacity-60"
+                disabled={changedBusy || holdBusy || readOnly}
+                onClick={() => setHoldConfirmOpen(true)}
+                className="min-h-10 rounded-xl border-2 border-orange-500 bg-orange-50 px-3 text-sm font-bold text-orange-900 disabled:opacity-60"
               >
-                確定
+                保留工事に追加
               </button>
-              <button
-                type="button"
-                disabled={changedBusy}
-                onClick={() => setChangedDialogOpen(false)}
-                className="min-h-12 rounded-xl border-2 border-slate-400 bg-white px-4 text-lg font-bold text-slate-700 disabled:opacity-60"
-              >
-                キャンセル
-              </button>
-              {scheduleChanged && (
-                <button
-                  type="button"
-                  disabled={changedBusy}
-                  onClick={() => void saveScheduleChanged(false, "")}
-                  className="min-h-12 rounded-xl border-2 border-slate-500 bg-slate-50 px-4 text-lg font-bold text-slate-800 disabled:opacity-60"
-                >
-                  予定変更を解除
-                </button>
-              )}
             </div>
+            {holdConfirmOpen ? (
+              <div className="mb-3 rounded-xl border-2 border-orange-300 bg-orange-50 p-3">
+                <p className="text-base font-bold text-slate-900">この機器を保留工事へ移しますか？</p>
+                <p className="mt-2 text-sm text-slate-800">
+                  対象機器：
+                  {[
+                    equipmentUnits[changedUnitIndex]?.equipment_name,
+                    equipmentUnits[changedUnitIndex]?.machine_number,
+                    equipmentUnits[changedUnitIndex]?.facility_name,
+                    equipmentUnits[changedUnitIndex]?.inspection_type,
+                  ]
+                    .map((part) => String(part ?? "").trim())
+                    .filter(Boolean)
+                    .join(" / ") || `${changedUnitIndex + 1}台目`}
+                </p>
+                <p className="mt-1 text-sm text-slate-700">
+                  お客様名・出頭先・依頼者は元の予定から引き継ぎます。成功後、この機器だけカレンダーから外します。
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={holdBusy}
+                    onClick={() => void moveChangedUnitToHeld()}
+                    className="min-h-12 rounded-xl border-2 border-orange-700 bg-orange-600 px-4 text-lg font-bold text-white disabled:opacity-60"
+                  >
+                    {holdBusy ? "…" : "移動する"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={holdBusy}
+                    onClick={() => setHoldConfirmOpen(false)}
+                    className="min-h-12 rounded-xl border-2 border-slate-400 bg-white px-4 text-lg font-bold text-slate-700 disabled:opacity-60"
+                  >
+                    キャンセル
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <label htmlFor="schedule-changed-reason" className="mb-2 block text-base font-bold text-slate-800">
+                  理由（任意）
+                </label>
+                <textarea
+                  id="schedule-changed-reason"
+                  value={changedReasonDraft}
+                  onChange={(event) => setChangedReasonDraft(event.target.value)}
+                  rows={3}
+                  className="mb-3 w-full rounded-xl border-2 border-slate-300 px-3 py-2 text-lg"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={changedBusy}
+                    onClick={() => void saveScheduleChanged(true, changedReasonDraft)}
+                    className="min-h-12 rounded-xl border-2 border-green-800 bg-green-600 px-4 text-lg font-bold text-white disabled:opacity-60"
+                  >
+                    確定
+                  </button>
+                  <button
+                    type="button"
+                    disabled={changedBusy}
+                    onClick={() => setChangedDialogOpen(false)}
+                    className="min-h-12 rounded-xl border-2 border-slate-400 bg-white px-4 text-lg font-bold text-slate-700 disabled:opacity-60"
+                  >
+                    キャンセル
+                  </button>
+                  {equipmentUnits[changedUnitIndex]?.schedule_changed && (
+                    <button
+                      type="button"
+                      disabled={changedBusy}
+                      onClick={() => void saveScheduleChanged(false, "")}
+                      className="min-h-12 rounded-xl border-2 border-slate-500 bg-slate-50 px-4 text-lg font-bold text-slate-800 disabled:opacity-60"
+                    >
+                      予定変更を解除
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

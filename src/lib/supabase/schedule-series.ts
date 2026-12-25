@@ -175,6 +175,8 @@ export type EquipmentUnitWrite = {
   inspection_type: string;
   member_ids: string[];
   machine_key?: string;
+  schedule_changed?: boolean;
+  schedule_changed_reason?: string;
 };
 
 export async function writeDualEquipment(
@@ -241,13 +243,23 @@ export async function loadEquipmentUnitsByScheduleIds(
 ): Promise<{ status: "ok" | "missing"; bySchedule: Map<string, EquipmentUnitWrite[]> }> {
   const bySchedule = new Map<string, EquipmentUnitWrite[]>();
   if (scheduleIds.length === 0) return { status: "ok", bySchedule };
-  const withFacility = await supabase
+  const withChanged = await supabase
     .from("schedule_equipment_units")
-    .select("schedule_id,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids,machine_key")
+    .select("schedule_id,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids,machine_key,schedule_changed,schedule_changed_reason,moved_at")
     .in("schedule_id", scheduleIds)
+    .is("moved_at", null)
     .order("unit_index", { ascending: true });
-  let data: Array<Record<string, unknown>> | null = withFacility.data as Array<Record<string, unknown>> | null;
-  let error = withFacility.error;
+  let data: Array<Record<string, unknown>> | null = withChanged.data as Array<Record<string, unknown>> | null;
+  let error = withChanged.error;
+  if (error && (error.code === "42703" || /schedule_changed|moved_at/.test(error.message))) {
+    const withFacility = await supabase
+      .from("schedule_equipment_units")
+      .select("schedule_id,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids,machine_key")
+      .in("schedule_id", scheduleIds)
+      .order("unit_index", { ascending: true });
+    data = withFacility.data as Array<Record<string, unknown>> | null;
+    error = withFacility.error;
+  }
   if (error && (error.code === "42703" || error.message.includes("facility_name"))) {
     const withNumber = await supabase
       .from("schedule_equipment_units")
@@ -291,7 +303,11 @@ export async function loadEquipmentUnitsByScheduleIds(
       inspection_type: string;
       member_ids: string[] | null;
       machine_key?: string | null;
+      schedule_changed?: boolean | null;
+      schedule_changed_reason?: string | null;
+      moved_at?: string | null;
     };
+    if (item.moved_at) continue;
     const list = bySchedule.get(item.schedule_id) ?? [];
     list.push({
       unit_index: Number(item.unit_index),
@@ -301,6 +317,8 @@ export async function loadEquipmentUnitsByScheduleIds(
       inspection_type: String(item.inspection_type ?? ""),
       member_ids: Array.isArray(item.member_ids) ? item.member_ids : [],
       ...(item.machine_key ? { machine_key: String(item.machine_key) } : {}),
+      schedule_changed: Boolean(item.schedule_changed),
+      schedule_changed_reason: String(item.schedule_changed_reason ?? ""),
     });
     bySchedule.set(item.schedule_id, list);
   }
@@ -315,6 +333,8 @@ function unitsRpcPayload(units: EquipmentUnitWrite[], includeKeys: boolean) {
     facility_name: unit.facility_name ?? "",
     inspection_type: unit.inspection_type,
     member_ids: unit.member_ids,
+    schedule_changed: Boolean(unit.schedule_changed),
+    schedule_changed_reason: unit.schedule_changed ? String(unit.schedule_changed_reason ?? "") : "",
     ...(includeKeys && unit.machine_key ? { machine_key: unit.machine_key } : {}),
   }));
 }

@@ -27,6 +27,7 @@ type RecordRow = {
   report_status: string;
   spass_status: string;
   slip_number: string;
+  slip_mark?: string;
   notes: string;
   category_manual: boolean;
   work_content_manual?: boolean;
@@ -83,9 +84,9 @@ async function markGone(
   match: { schedule_id?: string; emergency_id?: string; machine_key?: string }
 ): Promise<void> {
   const selectLocked =
-    "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,record_status,work_date,source_kind,import_locked";
+    "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,slip_mark,notes,category_manual,record_status,work_date,source_kind,import_locked";
   const selectBase =
-    "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,record_status,work_date,source_kind";
+    "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,slip_mark,notes,category_manual,record_status,work_date,source_kind";
   const run = (columns: string) => {
     let query = supabase.from("service_records").select(columns);
     if (match.schedule_id) query = query.eq("schedule_id", match.schedule_id).eq("source_kind", "visit");
@@ -101,6 +102,16 @@ async function markGone(
     const fallback = await run(selectBase);
     data = fallback.data;
     error = fallback.error;
+  }
+  if (error && /slip_mark/.test(error.message ?? "")) {
+    const fallback = await run(selectLocked.replace(",slip_mark", ""));
+    data = fallback.data;
+    error = fallback.error;
+    if (error && /import_locked/.test(error.message ?? "")) {
+      const fallbackBase = await run(selectBase.replace(",slip_mark", ""));
+      data = fallbackBase.data;
+      error = fallbackBase.error;
+    }
   }
   if (error) throw new Error(error.message);
   for (const row of (data ?? []) as unknown as Array<RecordRow & { work_date?: string; source_kind?: string; import_locked?: boolean }>) {
@@ -167,16 +178,34 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
 
   let units = await supabase
     .from("schedule_equipment_units")
-    .select("machine_key,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids")
+    .select("machine_key,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids,moved_at")
     .eq("schedule_id", scheduleId)
+    .is("moved_at", null)
     .order("unit_index", { ascending: true });
   if (units.error && /facility_name/.test(units.error.message ?? "")) {
     const fallbackFacility = await supabase
       .from("schedule_equipment_units")
+      .select("machine_key,unit_index,equipment_name,machine_number,inspection_type,member_ids,moved_at")
+      .eq("schedule_id", scheduleId)
+      .is("moved_at", null)
+      .order("unit_index", { ascending: true });
+    units = fallbackFacility as typeof units;
+  }
+  if (units.error && /machine_number|moved_at/.test(units.error.message ?? "")) {
+    const fallbackUnits = await supabase
+      .from("schedule_equipment_units")
+      .select("machine_key,unit_index,equipment_name,machine_number,facility_name,inspection_type,member_ids")
+      .eq("schedule_id", scheduleId)
+      .order("unit_index", { ascending: true });
+    units = fallbackUnits as typeof units;
+  }
+  if (units.error && /facility_name/.test(units.error.message ?? "")) {
+    const fallbackUnits = await supabase
+      .from("schedule_equipment_units")
       .select("machine_key,unit_index,equipment_name,machine_number,inspection_type,member_ids")
       .eq("schedule_id", scheduleId)
       .order("unit_index", { ascending: true });
-    units = fallbackFacility as typeof units;
+    units = fallbackUnits as typeof units;
   }
   if (units.error && /machine_number/.test(units.error.message ?? "")) {
     const fallbackUnits = await supabase
@@ -205,7 +234,7 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
   let existing = await supabase
     .from("service_records")
     .select(
-      "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,work_content_manual,machine_number_manual,workers_manual,record_status"
+      "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,slip_mark,notes,category_manual,work_content_manual,machine_number_manual,workers_manual,record_status"
     )
     .eq("source_kind", "visit")
     .eq("schedule_id", scheduleId);
@@ -213,11 +242,21 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
     const fallbackExisting = await supabase
       .from("service_records")
       .select(
-        "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,record_status"
+        "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,slip_mark,notes,category_manual,record_status"
       )
       .eq("source_kind", "visit")
       .eq("schedule_id", scheduleId);
     existing = fallbackExisting as typeof existing;
+  }
+  if (existing.error && /slip_mark/.test(existing.error.message ?? "")) {
+    const fallbackMark = await supabase
+      .from("service_records")
+      .select(
+        "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,notes,category_manual,record_status"
+      )
+      .eq("source_kind", "visit")
+      .eq("schedule_id", scheduleId);
+    existing = fallbackMark as typeof existing;
   }
   if (existing.error) throw new Error(existing.error.message);
   const byKey = new Map(

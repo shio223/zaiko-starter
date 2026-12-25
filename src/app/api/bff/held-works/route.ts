@@ -43,12 +43,24 @@ export async function GET(request: Request) {
   if (!auth.ok) return auth.response;
   if (!isSupabaseAdminConfigured()) return json(503, { error: "サーバー設定が完了していません。" });
   const supabase = createSupabaseAdmin();
-  const { data, error } = await supabase
+  const first = await supabase
     .from("held_works")
     .select(
-      "id,customer_name,site_name,notes,red_note,case_owner,is_tentative,is_remaining,preferred_month,parts_waiting,member_ids,equipment_units,created_at,updated_at"
+      "id,customer_name,site_name,notes,red_note,case_owner,is_tentative,is_remaining,preferred_month,parts_waiting,member_ids,equipment_units,schedule_changed,schedule_changed_reason,source_schedule_id,source_machine_key,source_unit_index,source_schedule_date,created_at,updated_at"
     )
     .order("created_at", { ascending: false });
+  let data: Array<Record<string, unknown>> | null = (first.data ?? null) as Array<Record<string, unknown>> | null;
+  let error = first.error;
+  if (error && /schedule_changed|source_schedule_id|source_machine_key/.test(error.message ?? "")) {
+    const withoutMove = await supabase
+      .from("held_works")
+      .select(
+        "id,customer_name,site_name,notes,red_note,case_owner,is_tentative,is_remaining,preferred_month,parts_waiting,member_ids,equipment_units,created_at,updated_at"
+      )
+      .order("created_at", { ascending: false });
+    data = (withoutMove.data ?? null) as Array<Record<string, unknown>> | null;
+    error = withoutMove.error;
+  }
   if (error) {
     if (missingTable(error)) return json(200, { ready: false, data: [] });
     const fallback = await supabase

@@ -61,6 +61,8 @@ type SaveBody = {
     inspection_type?: string;
     member_ids?: string[];
     machine_key?: string;
+    schedule_changed?: boolean;
+    schedule_changed_reason?: string;
   }>;
   applyEquipmentUnits?: boolean;
 };
