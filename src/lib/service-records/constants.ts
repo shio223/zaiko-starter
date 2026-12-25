@@ -47,6 +47,7 @@ export type ServiceRecordColumnKey = (typeof SERVICE_RECORD_COLUMNS)[number]["ke
 
 export const SERVICE_RECORD_EDITABLE = [
   "machine_number",
+  "facility_name",
   "category",
   "work_content",
   "work_hours",
@@ -69,6 +70,7 @@ export type ServiceRecordEditableKey = (typeof SERVICE_RECORD_MANUAL_EDITABLE)[n
 
 export const SERVICE_RECORD_INPUT_HEADERS = [
   "machine_number",
+  "facility_name",
   "category",
   "work_content",
   "work_hours",

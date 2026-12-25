@@ -31,6 +31,7 @@ function hasManualContent(body: Record<string, unknown>, company: string): boole
     company ||
       textOf(body.equipment_name) ||
       textOf(body.machine_number) ||
+      textOf(body.facility_name) ||
       textOf(body.category) ||
       textOf(body.work_content) ||
       textOf(body.work_hours) ||
@@ -71,6 +72,8 @@ export async function POST(request: Request) {
     company_name: company,
     equipment_name: textOf(body.equipment_name),
     machine_number: textOf(body.machine_number),
+    facility_name: textOf(body.facility_name),
+    facility_name_manual: Boolean(textOf(body.facility_name)),
     category,
     category_manual: Boolean(category),
     work_content: textOf(body.work_content),
@@ -90,8 +93,18 @@ export async function POST(request: Request) {
     .insert(payload)
     .select(SERVICE_RECORD_SELECT)
     .maybeSingle();
+  if (inserted.error && /facility_name_manual/.test(inserted.error.message ?? "")) {
+    const { facility_name_manual: _fm, ...withoutFacilityManual } = payload;
+    void _fm;
+    inserted = await guard.supabase
+      .from("service_records")
+      .insert(withoutFacilityManual)
+      .select(SERVICE_RECORD_SELECT.replace(",facility_name_manual", ""))
+      .maybeSingle();
+  }
   if (inserted.error && /work_content_manual|machine_number_manual/.test(inserted.error.message ?? "")) {
-    const { work_content_manual: _wc, machine_number_manual: _mn, ...withoutFlags } = payload;
+    const { work_content_manual: _wc, machine_number_manual: _mn, facility_name_manual: _fm, ...withoutFlags } = payload;
+    void _fm;
     void _wc;
     void _mn;
     inserted = await guard.supabase

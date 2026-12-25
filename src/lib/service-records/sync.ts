@@ -32,6 +32,7 @@ type RecordRow = {
   category_manual: boolean;
   work_content_manual?: boolean;
   machine_number_manual?: boolean;
+  facility_name_manual?: boolean;
   workers_manual?: boolean;
   record_status: string;
 };
@@ -234,10 +235,20 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
   let existing = await supabase
     .from("service_records")
     .select(
-      "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,slip_mark,notes,category_manual,work_content_manual,machine_number_manual,workers_manual,record_status"
+      "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,slip_mark,notes,category_manual,work_content_manual,machine_number_manual,facility_name_manual,workers_manual,record_status"
     )
     .eq("source_kind", "visit")
     .eq("schedule_id", scheduleId);
+  if (existing.error && /facility_name_manual/.test(existing.error.message ?? "")) {
+    const fallbackFacilityManual = await supabase
+      .from("service_records")
+      .select(
+        "id,machine_key,machine_number,customer_contact,work_hours,report_status,spass_status,slip_number,slip_mark,notes,category_manual,work_content_manual,machine_number_manual,workers_manual,record_status"
+      )
+      .eq("source_kind", "visit")
+      .eq("schedule_id", scheduleId);
+    existing = fallbackFacilityManual as typeof existing;
+  }
   if (existing.error && /work_content_manual|machine_number_manual|workers_manual/.test(existing.error.message ?? "")) {
     const fallbackExisting = await supabase
       .from("service_records")
@@ -281,10 +292,10 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
       site_name: row.site_name ?? "",
       company_name: company,
       equipment_name: unit.equipment_name ?? "",
-      facility_name: (unit.facility_name ?? "").trim(),
       unit_index: unit.unit_index,
       record_status: "active",
     };
+    if (!current?.facility_name_manual) snapshot.facility_name = (unit.facility_name ?? "").trim();
     if (!current || !current.workers_manual) snapshot.workers = workers;
     if (!current) {
       const category = categoryFromVisitKind(visitKind) || categoryFromWorkContent(workContent);
@@ -295,6 +306,7 @@ async function syncSchedule(supabase: SupabaseClient, scheduleId: string): Promi
         category,
         work_content: workContent,
         machine_number: (unit.machine_number ?? "").trim(),
+        facility_name: (unit.facility_name ?? "").trim(),
         ...snapshot,
       };
       const inserted = await supabase.from("service_records").insert(insertPayload);

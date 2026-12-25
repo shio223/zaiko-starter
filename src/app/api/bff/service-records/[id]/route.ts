@@ -107,6 +107,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (key === "category") patch.category_manual = true;
     if (key === "work_content") patch.work_content_manual = true;
     if (key === "machine_number") patch.machine_number_manual = true;
+    if (key === "facility_name") patch.facility_name_manual = true;
     if (key === "workers") patch.workers_manual = true;
     if (key === "company_name") {
       patch.site_name = value;
@@ -141,16 +142,29 @@ export async function PATCH(request: Request, context: RouteContext) {
     .eq("updated_at", body.updated_at)
     .select(SERVICE_RECORD_SELECT)
     .maybeSingle();
+  if (saved.error && /facility_name_manual/.test(saved.error.message ?? "")) {
+    const { facility_name_manual: _fm, ...withoutFacilityManual } = patch;
+    void _fm;
+    saved = await guard.supabase
+      .from("service_records")
+      .update(withoutFacilityManual)
+      .eq("id", id)
+      .eq("updated_at", body.updated_at)
+      .select(SERVICE_RECORD_SELECT.replace(",facility_name_manual", ""))
+      .maybeSingle();
+  }
   if (saved.error && /work_content_manual|machine_number_manual|workers_manual/.test(saved.error.message ?? "")) {
     const {
       work_content_manual: _wc,
       machine_number_manual: _mn,
       workers_manual: _wm,
+      facility_name_manual: _fm,
       ...withoutFlags
     } = patch;
     void _wc;
     void _mn;
     void _wm;
+    void _fm;
     saved = await guard.supabase
       .from("service_records")
       .update(withoutFlags)

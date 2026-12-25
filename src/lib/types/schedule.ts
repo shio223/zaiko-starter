@@ -92,6 +92,8 @@ export type Schedule = {
   display_only?: boolean;
   /** 表示専用チケットの作業者名。社員マスタの担当者IDが無いときに使う */
   display_workers?: string;
+  /** 過去実績チケットに含まれるサービス実績ID。検索結果から詳細を開くときに使う */
+  source_record_ids?: string[];
   /** 保留工事の希望月。カレンダー予定では使わない */
   preferred_month?: number | null;
   /** 保留工事の部品待ち。カレンダー予定では使わない */

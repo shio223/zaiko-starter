@@ -602,7 +602,11 @@ export function ScheduleFormDialog({
     setHoldBusy(true);
     setError(null);
     try {
-      await moveScheduleUnitToHeldWork(editing.id, unit.machine_key);
+      const reason = changedReasonDraft.trim();
+      await moveScheduleUnitToHeldWork(editing.id, unit.machine_key, {
+        schedule_changed: Boolean(unit.schedule_changed) || reason !== "",
+        schedule_changed_reason: reason,
+      });
       setHoldConfirmOpen(false);
       setChangedDialogOpen(false);
       setChangedUnitIndex(null);

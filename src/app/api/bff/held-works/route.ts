@@ -75,7 +75,15 @@ export async function GET(request: Request) {
       data: (fallback.data ?? []).map((row) => ({ ...row, preferred_month: null, parts_waiting: false })),
     });
   }
-  return json(200, { ready: true, data: data ?? [] });
+  return json(200, {
+    ready: true,
+    data: (data ?? []).map((row) => ({
+      ...row,
+      equipment_units: normalizeEquipmentUnits(
+        (Array.isArray(row.equipment_units) ? row.equipment_units : []) as never
+      ),
+    })),
+  });
 }
 
 export async function POST(request: Request) {

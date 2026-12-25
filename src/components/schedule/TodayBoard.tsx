@@ -196,6 +196,8 @@ export function TodayBoard() {
   const display = useScheduleDisplay();
   const today = todayDateKey();
   const paramDate = searchParams.get("date");
+  const paramOpen = searchParams.get("open");
+  const pendingOpenRef = useRef(paramOpen);
   const [clockDate, setClockDate] = useState(today);
   const [heldDate, setHeldDate] = useState<string | null>(null);
   const japanDayRef = useRef(today);
@@ -267,7 +269,7 @@ export function TodayBoard() {
     };
   }, [applyHeldDate, display.lockedDisplay, officeAlwaysOn]);
 
-  const date = officeAlwaysOn
+  const date = officeAlwaysOn && !(paramOpen && isValidDateKey(paramDate))
     ? clockDate
     : heldDate ?? (isValidDateKey(paramDate) ? paramDate : today);
   const isToday = date === todayDateKey();
@@ -677,6 +679,24 @@ export function TodayBoard() {
   }, [reload]);
 
   const closeDialog = useCallback(() => setDialog(null), []);
+  useEffect(() => {
+    if (paramOpen) pendingOpenRef.current = paramOpen;
+  }, [paramOpen]);
+  useEffect(() => {
+    const openId = pendingOpenRef.current;
+    if (!openId || loading) return;
+    const recordId = openId.startsWith("past-record:") ? openId.slice("past-record:".length) : "";
+    const found = boardSchedules.find((schedule) => {
+      if (schedule.id === openId) return true;
+      if (recordId && (schedule.source_id === recordId || schedule.source_record_ids?.includes(recordId))) {
+        return true;
+      }
+      return false;
+    });
+    if (!found) return;
+    pendingOpenRef.current = null;
+    setDialog({ schedule: found, date });
+  }, [boardSchedules, date, loading]);
   const closeScan = useCallback(() => setScanOpen(false), []);
   /** 紙スキャンで全件登録して閉じたときの件数（完了表示用） */
   const [scanDone, setScanDone] = useState<number | null>(null);

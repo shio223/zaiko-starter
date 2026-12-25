@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { CalendarSearchButton, CalendarSearchDialog } from "@/components/schedule/CalendarSearchDialog";
 import { HeldWorksPanel } from "@/components/schedule/HeldWorksPanel";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -113,6 +114,7 @@ function LockedDisplayShell({
   display,
   monthPage,
   onOpenHeld,
+  onOpenSearch,
 }: {
   children: ReactNode;
   pathname: string;
@@ -120,6 +122,7 @@ function LockedDisplayShell({
   display: DisplayState;
   monthPage: boolean;
   onOpenHeld: () => void;
+  onOpenSearch: () => void;
 }) {
   const { deviceLabel } = useAuthLock();
   return (
@@ -154,6 +157,10 @@ function LockedDisplayShell({
             <HeldWorksReceivedLabel className="text-slate-600" />
             保留工事
           </button>
+          <CalendarSearchButton
+            onClick={onOpenSearch}
+            className={`${TAB_BTN} border-2 border-sky-700 bg-white text-sky-900`}
+          />
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-2 px-0.5 sm:mt-1">
           <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 sm:text-sm">
@@ -196,9 +203,11 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
     });
   }, [router]);
   const [heldOpen, setHeldOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const heldPanel = heldOpen ? (
     <HeldWorksPanel readOnly={Boolean(display.readOnly)} onClose={() => setHeldOpen(false)} />
   ) : null;
+  const searchPanel = searchOpen ? <CalendarSearchDialog onClose={() => setSearchOpen(false)} /> : null;
   const onMembers = pathname === "/schedule/members";
   const onBusinessDays = pathname === "/schedule/business-days";
   const paperScanAvailable =
@@ -221,10 +230,12 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
         display={display}
         monthPage={monthPage}
         onOpenHeld={() => setHeldOpen(true)}
+        onOpenSearch={() => setSearchOpen(true)}
       >
         {children}
       </LockedDisplayShell>
       {heldPanel}
+      {searchPanel}
       </>
     );
   }
@@ -263,11 +274,16 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
             <HeldWorksReceivedLabel compact className="text-slate-600" />
             保留工事
           </button>
+          <CalendarSearchButton
+            onClick={() => setSearchOpen(true)}
+            className="min-h-12 rounded-xl border-2 border-sky-700 bg-white px-4 text-lg font-bold text-sky-900"
+          />
         </div>
         <main className={monthPage ? "month-page-main px-1 py-1 sm:px-4 sm:py-2" : "today-always-main px-1 py-1 sm:px-4 sm:py-2"}>
           {children}
         </main>
         {heldPanel}
+        {searchPanel}
       </div>
     );
   }
@@ -371,6 +387,12 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
               <CameraNavIcon />
               <span>紙スキャン</span>
             </button>
+            {(pathname === "/schedule" || pathname === "/schedule/month") && (
+              <CalendarSearchButton
+                onClick={() => setSearchOpen(true)}
+                className={`${TAB_BTN} border-2 border-sky-700 bg-white text-sky-900 hover:bg-sky-50`}
+              />
+            )}
           </div>
 
           <StatusLine lastUpdatedAt={display.lastUpdatedAt} connection={display.connection} />
@@ -387,6 +409,7 @@ function ScheduleShellFrame({ children }: { children: ReactNode }) {
         {children}
       </main>
       {heldPanel}
+      {searchPanel}
     </div>
   );
 }

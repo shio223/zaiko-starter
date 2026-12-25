@@ -33,9 +33,13 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "予定が指定されていません。" }, { status: 400 });
   }
 
-  let body: { machine_key?: unknown };
+  let body: { machine_key?: unknown; schedule_changed?: unknown; schedule_changed_reason?: unknown };
   try {
-    body = (await request.json()) as { machine_key?: unknown };
+    body = (await request.json()) as {
+      machine_key?: unknown;
+      schedule_changed?: unknown;
+      schedule_changed_reason?: unknown;
+    };
   } catch {
     return NextResponse.json({ error: "リクエスト形式が不正です。" }, { status: 400 });
   }
@@ -43,6 +47,9 @@ export async function POST(request: Request, context: RouteContext) {
   if (!isUuid(machineKey)) {
     return NextResponse.json({ error: "移動する機器を指定してください。" }, { status: 400 });
   }
+  const hasChanged = typeof body.schedule_changed === "boolean";
+  const changedReason =
+    typeof body.schedule_changed_reason === "string" ? body.schedule_changed_reason.trim() : "";
 
   const supabase = createSupabaseAdmin();
   const current = await supabase
@@ -60,10 +67,24 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json({ error: PAST_SCHEDULE_DELETE_MESSAGE }, { status: 400 });
   }
 
-  const moved = await supabase.rpc("move_schedule_unit_to_held_work", {
+  const rpcArgs: Record<string, unknown> = {
     p_schedule_id: id,
     p_machine_key: machineKey,
-  });
+  };
+  if (hasChanged) {
+    rpcArgs.p_schedule_changed = body.schedule_changed;
+    rpcArgs.p_schedule_changed_reason = body.schedule_changed ? changedReason : "";
+  }
+  const moved = await supabase.rpc("move_schedule_unit_to_held_work", rpcArgs);
+  if (moved.error && hasChanged && /p_schedule_changed|could not find/i.test(moved.error.message ?? "")) {
+    return NextResponse.json(
+      {
+        error:
+          "保留工事への予定変更の引き継ぎ準備がまだできていません。supabase/migrations/071_held_move_unsaved_changed.sql の適用が必要です。",
+      },
+      { status: 503 }
+    );
+  }
   if (moved.error) {
     const message = moved.error.message ?? "";
     if (moved.error.code === "PGRST202" || moved.error.code === "42883" || message.includes("move_schedule_unit_to_held_work")) {

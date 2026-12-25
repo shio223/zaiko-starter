@@ -3,7 +3,7 @@ import type { ServiceRecord } from "@/lib/service-records/types";
 import { isHiddenCalendarDerivedRecord } from "@/lib/service-records/windows";
 
 export const SERVICE_RECORD_SELECT =
-  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,facility_name,category,category_manual,work_content,work_content_manual,machine_number_manual,work_hours,customer_contact,workers,workers_manual,report_status,spass_status,slip_number,slip_mark,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
+  "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,facility_name,facility_name_manual,category,category_manual,work_content,work_content_manual,machine_number_manual,work_hours,customer_contact,workers,workers_manual,report_status,spass_status,slip_number,slip_mark,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
 
 export const SERVICE_RECORD_SELECT_IMPORT =
   "id,source_kind,schedule_id,machine_key,emergency_id,work_date,customer_name,site_name,company_name,equipment_name,machine_number,facility_name,category,category_manual,work_content,work_hours,customer_contact,workers,report_status,spass_status,slip_number,slip_mark,notes,unit_index,record_status,updated_at,work_date_text,source_month,source_file,source_sheet,source_row,matched_schedule_id,matched_emergency_id,import_locked";
@@ -26,7 +26,16 @@ function withoutFacilityName(columns: string): string {
 
 function missingFacilityName(error: { message?: string; code?: string } | null): boolean {
   if (!error) return false;
-  return /facility_name/.test(error.message ?? "");
+  return /facility_name/.test(error.message ?? "") && !/facility_name_manual/.test(error.message ?? "");
+}
+
+function missingFacilityManual(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  return /facility_name_manual/.test(error.message ?? "");
+}
+
+function withoutFacilityManual(columns: string): string {
+  return columns.replace(",facility_name_manual", "");
 }
 
 function missingManualFlags(error: { message?: string; code?: string } | null): boolean {
@@ -56,8 +65,11 @@ export async function loadServiceRecordsForMonth(
       .order("unit_index", { ascending: true });
 
   let dated = await loadDated(SERVICE_RECORD_SELECT);
+  if (dated.error && missingFacilityManual(dated.error)) {
+    dated = await loadDated(withoutFacilityManual(SERVICE_RECORD_SELECT));
+  }
   if (dated.error && missingFacilityName(dated.error)) {
-    dated = await loadDated(withoutFacilityName(SERVICE_RECORD_SELECT));
+    dated = await loadDated(withoutFacilityName(withoutFacilityManual(SERVICE_RECORD_SELECT)));
   }
   if (dated.error && /slip_mark/.test(dated.error.message ?? "")) {
     dated = await loadDated(withoutSlipMark(SERVICE_RECORD_SELECT));
@@ -129,8 +141,11 @@ export async function loadServiceRecordsForMonth(
       .order("source_row", { ascending: true });
 
   let undated = await loadUndated(SERVICE_RECORD_SELECT);
+  if (undated.error && missingFacilityManual(undated.error)) {
+    undated = await loadUndated(withoutFacilityManual(SERVICE_RECORD_SELECT));
+  }
   if (undated.error && missingFacilityName(undated.error)) {
-    undated = await loadUndated(withoutFacilityName(SERVICE_RECORD_SELECT));
+    undated = await loadUndated(withoutFacilityName(withoutFacilityManual(SERVICE_RECORD_SELECT)));
   }
   if (undated.error && /slip_mark/.test(undated.error.message ?? "")) {
     undated = await loadUndated(withoutSlipMark(SERVICE_RECORD_SELECT));

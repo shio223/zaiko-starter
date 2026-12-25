@@ -200,6 +200,7 @@ export function serviceRecordsToPastTickets(rows: ServiceRecord[]): Schedule[] {
         display_only: true,
         display_workers: first.workers,
         source_id: first.id,
+        source_record_ids: ordered.map((row) => row.id),
       })
     );
   }

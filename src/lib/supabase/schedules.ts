@@ -577,11 +577,20 @@ export async function setScheduleChanged(
 
 export async function moveScheduleUnitToHeldWork(
   id: string,
-  machineKey: string
+  machineKey: string,
+  changed?: { schedule_changed: boolean; schedule_changed_reason: string }
 ): Promise<{ heldWorkId: string; scheduleHidden: boolean }> {
   const res = await authedFetch(`/api/bff/schedules/${encodeURIComponent(id)}/move-unit`, {
     method: "POST",
-    body: JSON.stringify({ machine_key: machineKey }),
+    body: JSON.stringify({
+      machine_key: machineKey,
+      ...(changed
+        ? {
+            schedule_changed: changed.schedule_changed,
+            schedule_changed_reason: changed.schedule_changed_reason,
+          }
+        : {}),
+    }),
   });
   const body = await readBffJson<{ heldWorkId?: string; scheduleHidden?: boolean; error?: string }>(res);
   return {

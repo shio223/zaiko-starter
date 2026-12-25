@@ -704,9 +704,7 @@ export function ServiceRecordsBoard() {
               return (
                 <label key={col.key}>
                   <span>{col.label}</span>
-                  {col.key === "facility_name" ? (
-                    <input value="" disabled readOnly />
-                  ) : col.key === "work_date" ? (
+                  {col.key === "work_date" ? (
                     <input
                       type="date"
                       value={manualDraft.work_date}
